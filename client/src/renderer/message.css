@@ -1,0 +1,28 @@
+/* iLock teacher-message popup — Material Web card + Compose M3E tokens. */
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+md-elevated-card.msg-wrap {
+  display: flex; flex-direction: row; align-items: center; gap: 14px;
+  width: calc(100% - 16px); height: calc(100% - 16px); margin: 8px; padding: 16px 18px; overflow: hidden;
+  color: var(--md-sys-color-on-surface);
+  --md-elevated-card-container-color: color-mix(in srgb, var(--md-sys-color-surface-container-high) 96%, transparent);
+  --md-elevated-card-container-shape: var(--md-sys-shape-corner-extra-large);
+  --md-elevated-card-container-elevation: var(--md-sys-elevation-level3);
+  animation: msgIn 300ms var(--md-sys-motion-easing-emphasized-decelerate) both;
+}
+@keyframes msgIn { from { opacity: 0; transform: translateY(16px) scale(.96); } to { opacity: 1; transform: none; } }
+.msg-icon {
+  flex: none; width: 44px; height: 44px; display: grid; place-items: center;
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);
+}
+.msg-content { flex: 1; min-width: 0; }
+.msg-meta { display: flex; align-items: center; gap: 8px; color: var(--md-sys-color-on-surface-variant); font-size: 12px; line-height: 16px; font-weight: 500; }
+.msg-from { color: var(--md-sys-color-on-surface-variant); }
+.msg-level { flex: none; padding: 1px 8px; border-radius: var(--md-sys-shape-corner-full); background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); font-size: 10px; line-height: 14px; font-weight: 500; }
+.msg-level:empty { display: none; }
+.msg-title { margin-top: 2px; color: var(--md-sys-color-on-surface); font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: 0.15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-body { margin-top: 2px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; line-height: 19px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; word-break: break-word; }
+.msg-wrap.important .msg-icon { background: var(--md-sys-color-warning-container); color: var(--md-sys-color-on-warning-container); }
+.msg-wrap.important .msg-level { background: color-mix(in srgb, var(--md-sys-color-warning) 22%, transparent); color: var(--md-sys-color-warning); }
+.msg-wrap.urgent .msg-icon { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
+.msg-wrap.urgent .msg-level { background: color-mix(in srgb, var(--md-sys-color-error) 22%, transparent); color: var(--md-sys-color-error); }

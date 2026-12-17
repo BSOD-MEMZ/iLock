@@ -1,0 +1,13 @@
+{
+  "name": "ilock-ui-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Screenshot verification harness for the iLock admin panel, lock screen, settings window and message popup",
+  "type": "module",
+  "scripts": {
+    "shots": "node ui-shots.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

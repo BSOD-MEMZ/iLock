@@ -1,0 +1,346 @@
+/* ============================================================================
+ * iLock · Compose Material 3 Expressive for the Web
+ * ----------------------------------------------------------------------------
+ * Hand-ported from androidx.compose.material3 (androidx-main, 2025):
+ *   - ColorScheme baseline light/dark roles (ColorLightTokens / ColorDarkTokens)
+ *   - Shapes (ShapeTokens.kt): 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48 / full
+ *   - Typography baseline + Emphasized (TypeScaleTokens.kt, 16 styles)
+ *   - MotionScheme.expressive() / .standard() springs (ExpressiveMotionTokens,
+ *     StandardMotionTokens) and the Material easing set (MotionTokens.kt)
+ *   - Material Web (@material/web 2.5.0) is mapped onto the same tokens so the
+ *     standard components, not bespoke CSS, carry the interaction design.
+ *
+ * The spring curves are pre-sampled into CSS linear() easing functions from
+ * the Compose spring(dampingRatio, stiffness) parameters. Compose's
+ * MaterialExpressiveTheme() defaults to expressive(), so that is the default
+ * here; .m3e-motion-standard opts a subtree into the standard (calmer) scheme.
+ * ========================================================================== */
+
+/* Compose's TypefaceTokens.Brand / Plain both resolve to the system SansSerif
+ * family (Roboto on Android). Roboto is vendored as a variable WOFF2; CJK and
+ * other scripts fall back to the local system fonts below. */
+@font-face {
+  font-family: "Roboto";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/roboto-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Roboto";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/roboto-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* ---------------------------------------------------------- ColorScheme.light */
+  --md-sys-color-primary: #6750a4;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #eaddff;
+  --md-sys-color-on-primary-container: #21005d;
+  --md-sys-color-secondary: #625b71;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: #e8def8;
+  --md-sys-color-on-secondary-container: #1d192b;
+  --md-sys-color-tertiary: #7d5260;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #ffd8e4;
+  --md-sys-color-on-tertiary-container: #31111d;
+  --md-sys-color-error: #b3261e;
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: #f9dedc;
+  --md-sys-color-on-error-container: #410e0b;
+  --md-sys-color-background: #fef7ff;
+  --md-sys-color-on-background: #1d1b20;
+  --md-sys-color-surface: #fef7ff;
+  --md-sys-color-on-surface: #1d1b20;
+  --md-sys-color-surface-variant: #e7e0ec;
+  --md-sys-color-on-surface-variant: #49454f;
+  --md-sys-color-outline: #79747e;
+  --md-sys-color-outline-variant: #cac4d0;
+  --md-sys-color-surface-dim: #ded8e1;
+  --md-sys-color-surface-bright: #fef7ff;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f7f2fa;
+  --md-sys-color-surface-container: #f3edf7;
+  --md-sys-color-surface-container-high: #ece6f0;
+  --md-sys-color-surface-container-highest: #e6e0e9;
+  --md-sys-color-inverse-surface: #322f35;
+  --md-sys-color-inverse-on-surface: #f5eff7;
+  --md-sys-color-inverse-primary: #d0bcff;
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-shadow: #000000;
+
+  /* iLock semantic extensions (not part of Material's color roles). */
+  --md-sys-color-success: #146c2e;
+  --md-sys-color-on-success: #ffffff;
+  --md-sys-color-success-container: #a6f4b9;
+  --md-sys-color-on-success-container: #00210b;
+  --md-sys-color-warning: #735c00;
+  --md-sys-color-on-warning: #ffffff;
+  --md-sys-color-warning-container: #ffe08a;
+  --md-sys-color-on-warning-container: #261a00;
+
+  /* ---------------------------------------------------------- ShapeTokens.kt */
+  --md-sys-shape-corner-none: 0px;
+  --md-sys-shape-corner-extra-small: 4px;
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-large-increased: 20px;
+  --md-sys-shape-corner-extra-large: 28px;
+  --md-sys-shape-corner-extra-large-increased: 32px;
+  --md-sys-shape-corner-extra-extra-large: 48px;
+  --md-sys-shape-corner-full: 9999px;
+
+  /* ---------------------------------------------------------- Elevation */
+  --md-sys-elevation-level0: none;
+  --md-sys-elevation-level1: 0 1px 2px rgba(0, 0, 0, .3), 0 1px 3px 1px rgba(0, 0, 0, .15);
+  --md-sys-elevation-level2: 0 1px 2px rgba(0, 0, 0, .3), 0 2px 6px 2px rgba(0, 0, 0, .15);
+  --md-sys-elevation-level3: 0 4px 8px 3px rgba(0, 0, 0, .15), 0 1px 3px rgba(0, 0, 0, .3);
+  --md-sys-elevation-level4: 0 6px 10px 4px rgba(0, 0, 0, .15), 0 2px 3px rgba(0, 0, 0, .3);
+  --md-sys-elevation-level5: 0 8px 12px 6px rgba(0, 0, 0, .15), 0 4px 4px rgba(0, 0, 0, .3);
+
+  /* ---------------------------------------------------------- MotionTokens.kt */
+  --md-sys-motion-easing-linear: linear;
+  --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
+  --md-sys-motion-easing-standard-decelerate: cubic-bezier(0, 0, 0, 1);
+  --md-sys-motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+
+  /* Emphasized duration tokens: short 50-200, medium 250-400, long 450-600, extra-long 700-1000. */
+  --md-sys-motion-duration-short1: 50ms;
+  --md-sys-motion-duration-short2: 100ms;
+  --md-sys-motion-duration-short3: 150ms;
+  --md-sys-motion-duration-short4: 200ms;
+  --md-sys-motion-duration-medium1: 250ms;
+  --md-sys-motion-duration-medium2: 300ms;
+  --md-sys-motion-duration-medium3: 350ms;
+  --md-sys-motion-duration-medium4: 400ms;
+  --md-sys-motion-duration-long1: 450ms;
+  --md-sys-motion-duration-long2: 500ms;
+  --md-sys-motion-duration-long3: 550ms;
+  --md-sys-motion-duration-long4: 600ms;
+  --md-sys-motion-duration-extra-long1: 700ms;
+  --md-sys-motion-duration-extra-long2: 800ms;
+  --md-sys-motion-duration-extra-long3: 900ms;
+  --md-sys-motion-duration-extra-long4: 1000ms;
+
+  /* MotionScheme.expressive() springs, sampled from Compose spring(k, ζ). */
+  --md-sys-motion-spring-fast-spatial: linear(0, 0.135, 0.411, 0.69, 0.902, 1.03, 1.086, 1.093, 1.074, 1.047, 1.022, 1.004, 0.995, 0.991, 0.992, 0.994, 0.996, 0.999, 1, 1.001, 1.001, 1.001, 1, 1, 1);
+  --md-sys-motion-spring-default-spatial: linear(0, 0.066, 0.213, 0.383, 0.546, 0.685, 0.796, 0.878, 0.935, 0.973, 0.996, 1.008, 1.014, 1.015, 1.014, 1.012, 1.009, 1.007, 1.005, 1.003, 1.002, 1.001, 1, 1, 1);
+  --md-sys-motion-spring-slow-spatial: linear(0, 0.06, 0.194, 0.354, 0.511, 0.649, 0.761, 0.848, 0.912, 0.956, 0.985, 1.002, 1.011, 1.015, 1.015, 1.014, 1.011, 1.009, 1.007, 1.005, 1.003, 1.002, 1.001, 1.001, 1);
+  --md-sys-motion-spring-fast-effects: linear(0, 0.094, 0.274, 0.456, 0.609, 0.726, 0.813, 0.874, 0.916, 0.945, 0.964, 0.977, 0.985, 0.99, 0.994, 0.996, 0.998, 0.998, 0.999, 0.999, 1, 1, 1, 1, 1);
+  --md-sys-motion-spring-default-effects: linear(0, 0.09, 0.264, 0.442, 0.594, 0.713, 0.801, 0.864, 0.908, 0.939, 0.96, 0.973, 0.983, 0.989, 0.993, 0.995, 0.997, 0.998, 0.999, 0.999, 1, 1, 1, 1, 1);
+  --md-sys-motion-spring-slow-effects: linear(0, 0.082, 0.243, 0.413, 0.562, 0.682, 0.774, 0.841, 0.89, 0.925, 0.949, 0.965, 0.977, 0.984, 0.99, 0.993, 0.995, 0.997, 0.998, 0.999, 0.999, 0.999, 1, 1, 1);
+
+  /* Expressive spring durations: sampled until the spring settles. */
+  --md-sys-motion-duration-fast-spatial: 500ms;
+  --md-sys-motion-duration-default-spatial: 500ms;
+  --md-sys-motion-duration-slow-spatial: 650ms;
+  --md-sys-motion-duration-fast-effects: 200ms;
+  --md-sys-motion-duration-default-effects: 300ms;
+  --md-sys-motion-duration-slow-effects: 400ms;
+
+  /* ------------------------------------------------------------------ Type */
+  --m3e-font-plain: "Roboto", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --m3e-font-brand: "Roboto", "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --m3e-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
+
+  /* Material Web mapping (@material/web 2.5.0). */
+  --md-ref-typeface-plain: var(--m3e-font-plain);
+  --md-ref-typeface-brand: var(--m3e-font-brand);
+  --md-ref-typeface-weight-regular: 400;
+  --md-ref-typeface-weight-medium: 500;
+  --md-ref-typeface-weight-bold: 700;
+
+  /* Short aliases used by the app layout CSS. */
+  --primary: var(--md-sys-color-primary);
+  --on-primary: var(--md-sys-color-on-primary);
+  --primary-container: var(--md-sys-color-primary-container);
+  --on-primary-container: var(--md-sys-color-on-primary-container);
+  --secondary: var(--md-sys-color-secondary);
+  --on-secondary: var(--md-sys-color-on-secondary);
+  --secondary-container: var(--md-sys-color-secondary-container);
+  --on-secondary-container: var(--md-sys-color-on-secondary-container);
+  --tertiary: var(--md-sys-color-tertiary);
+  --on-tertiary: var(--md-sys-color-on-tertiary);
+  --tertiary-container: var(--md-sys-color-tertiary-container);
+  --on-tertiary-container: var(--md-sys-color-on-tertiary-container);
+  --error: var(--md-sys-color-error);
+  --on-error: var(--md-sys-color-on-error);
+  --error-container: var(--md-sys-color-error-container);
+  --on-error-container: var(--md-sys-color-on-error-container);
+  --success: var(--md-sys-color-success);
+  --on-success: var(--md-sys-color-on-success);
+  --success-container: var(--md-sys-color-success-container);
+  --on-success-container: var(--md-sys-color-on-success-container);
+  --warning: var(--md-sys-color-warning);
+  --on-warning: var(--md-sys-color-on-warning);
+  --warning-container: var(--md-sys-color-warning-container);
+  --on-warning-container: var(--md-sys-color-on-warning-container);
+  --surface: var(--md-sys-color-surface);
+  --surface-dim: var(--md-sys-color-surface-dim);
+  --surface-bright: var(--md-sys-color-surface-bright);
+  --surface-container-lowest: var(--md-sys-color-surface-container-lowest);
+  --surface-container-low: var(--md-sys-color-surface-container-low);
+  --surface-container: var(--md-sys-color-surface-container);
+  --surface-container-high: var(--md-sys-color-surface-container-high);
+  --surface-container-highest: var(--md-sys-color-surface-container-highest);
+  --on-surface: var(--md-sys-color-on-surface);
+  --on-surface-variant: var(--md-sys-color-on-surface-variant);
+  --outline: var(--md-sys-color-outline);
+  --outline-variant: var(--md-sys-color-outline-variant);
+  --inverse-surface: var(--md-sys-color-inverse-surface);
+  --inverse-on-surface: var(--md-sys-color-inverse-on-surface);
+  --inverse-primary: var(--md-sys-color-inverse-primary);
+
+  --font: var(--m3e-font-plain);
+  --font-display: var(--m3e-font-brand);
+  --mono: var(--m3e-font-mono);
+
+  --shape-xs: var(--md-sys-shape-corner-extra-small);
+  --shape-sm: var(--md-sys-shape-corner-small);
+  --shape-md: var(--md-sys-shape-corner-medium);
+  --shape-lg: var(--md-sys-shape-corner-large);
+  --shape-xl: var(--md-sys-shape-corner-extra-large);
+  --shape-2xl: var(--md-sys-shape-corner-extra-extra-large);
+  --shape-full: var(--md-sys-shape-corner-full);
+  --ease-spring: var(--md-sys-motion-easing-emphasized);
+  --ease-standard: var(--md-sys-motion-easing-standard);
+
+  --elev-1: var(--md-sys-elevation-level1);
+  --elev-2: var(--md-sys-elevation-level2);
+  --elev-3: var(--md-sys-elevation-level3);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* ---------------------------------------------------------- ColorScheme.dark */
+    --md-sys-color-primary: #d0bcff;
+    --md-sys-color-on-primary: #381e72;
+    --md-sys-color-primary-container: #4f378b;
+    --md-sys-color-on-primary-container: #eaddff;
+    --md-sys-color-secondary: #ccc2dc;
+    --md-sys-color-on-secondary: #332d41;
+    --md-sys-color-secondary-container: #4a4458;
+    --md-sys-color-on-secondary-container: #e8def8;
+    --md-sys-color-tertiary: #efb8c8;
+    --md-sys-color-on-tertiary: #492532;
+    --md-sys-color-tertiary-container: #633b48;
+    --md-sys-color-on-tertiary-container: #ffd8e4;
+    --md-sys-color-error: #f2b8b5;
+    --md-sys-color-on-error: #601410;
+    --md-sys-color-error-container: #8c1d18;
+    --md-sys-color-on-error-container: #f9dedc;
+    --md-sys-color-background: #141218;
+    --md-sys-color-on-background: #e6e0e9;
+    --md-sys-color-surface: #141218;
+    --md-sys-color-on-surface: #e6e0e9;
+    --md-sys-color-surface-variant: #49454f;
+    --md-sys-color-on-surface-variant: #cac4d0;
+    --md-sys-color-outline: #938f99;
+    --md-sys-color-outline-variant: #49454f;
+    --md-sys-color-surface-dim: #141218;
+    --md-sys-color-surface-bright: #3b383e;
+    --md-sys-color-surface-container-lowest: #0f0d13;
+    --md-sys-color-surface-container-low: #1d1b20;
+    --md-sys-color-surface-container: #211f26;
+    --md-sys-color-surface-container-high: #2b2930;
+    --md-sys-color-surface-container-highest: #36343b;
+    --md-sys-color-inverse-surface: #e6e0e9;
+    --md-sys-color-inverse-on-surface: #313033;
+    --md-sys-color-inverse-primary: #6750a4;
+    --md-sys-color-scrim: #000000;
+    --md-sys-color-shadow: #000000;
+
+    --md-sys-color-success: #8bd8a0;
+    --md-sys-color-on-success: #003915;
+    --md-sys-color-success-container: #005321;
+    --md-sys-color-on-success-container: #a6f4b9;
+    --md-sys-color-warning: #f2c94c;
+    --md-sys-color-on-warning: #3f2e00;
+    --md-sys-color-warning-container: #5b4300;
+    --md-sys-color-on-warning-container: #ffe08a;
+
+    --md-sys-elevation-level1: 0 1px 2px rgba(0, 0, 0, .30), 0 1px 3px 1px rgba(0, 0, 0, .15);
+    --md-sys-elevation-level2: 0 1px 2px rgba(0, 0, 0, .30), 0 2px 6px 2px rgba(0, 0, 0, .15);
+    --md-sys-elevation-level3: 0 4px 8px 3px rgba(0, 0, 0, .15), 0 1px 3px rgba(0, 0, 0, .30);
+  }
+}
+
+/* Standard (calmer) motion scheme, opt-in per subtree. */
+.m3e-motion-standard {
+  --md-sys-motion-spring-fast-spatial: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-spring-default-spatial: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-spring-slow-spatial: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ------------------------------------------------------------------ reset */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--m3e-font-plain);
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--md-sys-color-primary); }
+.hidden { display: none !important; }
+.m3e-mono { font-family: var(--m3e-font-mono); }
+
+button:focus-visible, [tabindex]:focus-visible {
+  outline: 3px solid var(--md-sys-color-secondary);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------- Typography scale
+ * Compose Material3 Typography + TypographyEmphasized, as utility classes.
+ * Use these on headings/copy instead of ad-hoc font-size/weight declarations. */
+[class^="m3e-type-"] { margin: 0; }
+.m3e-type-display-large { font-family: var(--m3e-font-brand); font-size: 57px; line-height: 64px; font-weight: 400; letter-spacing: -0.25px; }
+.m3e-type-display-medium { font-family: var(--m3e-font-brand); font-size: 45px; line-height: 52px; font-weight: 400; letter-spacing: 0; }
+.m3e-type-display-small { font-family: var(--m3e-font-brand); font-size: 36px; line-height: 44px; font-weight: 400; letter-spacing: 0; }
+.m3e-type-headline-large { font-family: var(--m3e-font-brand); font-size: 32px; line-height: 40px; font-weight: 400; letter-spacing: 0; }
+.m3e-type-headline-medium { font-family: var(--m3e-font-brand); font-size: 28px; line-height: 36px; font-weight: 400; letter-spacing: 0; }
+.m3e-type-headline-small { font-family: var(--m3e-font-brand); font-size: 24px; line-height: 32px; font-weight: 400; letter-spacing: 0; }
+.m3e-type-title-large { font-family: var(--m3e-font-brand); font-size: 22px; line-height: 28px; font-weight: 400; letter-spacing: 0; }
+.m3e-type-title-medium { font-family: var(--m3e-font-plain); font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: 0.15px; }
+.m3e-type-title-small { font-family: var(--m3e-font-plain); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0.1px; }
+.m3e-type-body-large { font-family: var(--m3e-font-plain); font-size: 16px; line-height: 24px; font-weight: 400; letter-spacing: 0.5px; }
+.m3e-type-body-medium { font-family: var(--m3e-font-plain); font-size: 14px; line-height: 20px; font-weight: 400; letter-spacing: 0.25px; }
+.m3e-type-body-small { font-family: var(--m3e-font-plain); font-size: 12px; line-height: 16px; font-weight: 400; letter-spacing: 0.4px; }
+.m3e-type-label-large { font-family: var(--m3e-font-plain); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0.1px; }
+.m3e-type-label-medium { font-family: var(--m3e-font-plain); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; }
+.m3e-type-label-small { font-family: var(--m3e-font-plain); font-size: 11px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px; }
+
+.m3e-type-display-large-emphasized { font-family: var(--m3e-font-brand); font-size: 57px; line-height: 64px; font-weight: 500; letter-spacing: -0.25px; }
+.m3e-type-display-medium-emphasized { font-family: var(--m3e-font-brand); font-size: 45px; line-height: 52px; font-weight: 500; letter-spacing: 0; }
+.m3e-type-display-small-emphasized { font-family: var(--m3e-font-brand); font-size: 36px; line-height: 44px; font-weight: 500; letter-spacing: 0; }
+.m3e-type-headline-large-emphasized { font-family: var(--m3e-font-brand); font-size: 32px; line-height: 40px; font-weight: 500; letter-spacing: 0; }
+.m3e-type-headline-medium-emphasized { font-family: var(--m3e-font-brand); font-size: 28px; line-height: 36px; font-weight: 500; letter-spacing: 0; }
+.m3e-type-headline-small-emphasized { font-family: var(--m3e-font-brand); font-size: 24px; line-height: 32px; font-weight: 500; letter-spacing: 0; }
+.m3e-type-title-large-emphasized { font-family: var(--m3e-font-brand); font-size: 22px; line-height: 28px; font-weight: 500; letter-spacing: 0; }
+.m3e-type-title-medium-emphasized { font-family: var(--m3e-font-plain); font-size: 16px; line-height: 24px; font-weight: 700; letter-spacing: 0.15px; }
+.m3e-type-title-small-emphasized { font-family: var(--m3e-font-plain); font-size: 14px; line-height: 20px; font-weight: 700; letter-spacing: 0.1px; }
+.m3e-type-body-large-emphasized { font-family: var(--m3e-font-plain); font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: 0.5px; }
+.m3e-type-body-medium-emphasized { font-family: var(--m3e-font-plain); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0.25px; }
+.m3e-type-body-small-emphasized { font-family: var(--m3e-font-plain); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.4px; }
+.m3e-type-label-large-emphasized { font-family: var(--m3e-font-plain); font-size: 14px; line-height: 20px; font-weight: 700; letter-spacing: 0.1px; }
+.m3e-type-label-medium-emphasized { font-family: var(--m3e-font-plain); font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.5px; }
+.m3e-type-label-small-emphasized { font-family: var(--m3e-font-plain); font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: 0.5px; }
+

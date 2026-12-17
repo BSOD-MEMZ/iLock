@@ -1,0 +1,73 @@
+"""Persistent server settings with defaults."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from typing import Any
+
+DEFAULTS: dict[str, Any] = {
+    "timezone": "Asia/Shanghai",
+    "enrollment_key": "",
+    "unlock_password_hash": "",
+    "unlock_duration_minutes": 15,
+    "offline_timeout_seconds": 25,
+    "lock_notice": "上课时间，请专注课堂",
+    "web_monitor_enabled": True,
+    "blocklist": [],
+    "blocklist_updated_at": "",
+    "public_server_url": "",
+    "school_name": "iLock 课堂",
+    "screen_interval_ms": 1500,
+    "screen_width": 480,
+    "screen_quality": 55,
+    "admin_session_days": 7,
+    "max_upload_bytes": 5 * 1024 * 1024,
+}
+
+# Settings that are safe to send to clients (never secrets).
+CLIENT_SETTING_KEYS = ["timezone", "lock_notice", "web_monitor_enabled", "blocklist"]
+
+
+class Config:
+    """JSON encoded key/value settings backed by the ``settings`` table."""
+
+    def __init__(self, db):
+        self.db = db
+        self._ensure_defaults()
+
+    def _ensure_defaults(self) -> None:
+        for key, value in DEFAULTS.items():
+            row = self.db.query_one("SELECT value FROM settings WHERE key = ?", (key,))
+            if row is None:
+                if key == "enrollment_key":
+                    value = secrets.token_urlsafe(18)
+                self.db.execute(
+                    "INSERT INTO settings(key, value) VALUES (?, ?)",
+                    (key, json.dumps(value, ensure_ascii=False)),
+                )
+
+    def get(self, key: str, default: Any = None) -> Any:
+        row = self.db.query_one("SELECT value FROM settings WHERE key = ?", (key,))
+        if row is None:
+            return DEFAULTS.get(key, default)
+        try:
+            return json.loads(row["value"])
+        except Exception:
+            return DEFAULTS.get(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self.db.execute(
+            "INSERT INTO settings(key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, json.dumps(value, ensure_ascii=False)),
+        )
+
+    def all(self) -> dict[str, Any]:
+        out = dict(DEFAULTS)
+        for row in self.db.query("SELECT key, value FROM settings"):
+            try:
+                out[row["key"]] = json.loads(row["value"])
+            except Exception:
+                pass
+        return out

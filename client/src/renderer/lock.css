@@ -1,0 +1,446 @@
+/* ============================================================================
+ * iLock lock screen — LineageOS 22.2 / Android 15 SystemUI geometry.
+ * ----------------------------------------------------------------------------
+ * Reference implementation (LineageOS lineage-22.2, packages/SystemUI):
+ *   - SplitShadeKeyguardBlueprint: 50 % vertical guideline, large clock on the
+ *     left, notification stack on the right (AOSP ClockSection,
+ *     SplitShadeGuidelines, SplitShadeNotificationStackScrollLayoutSection).
+ *   - KeyguardStatusView: date/smartspace, then the large clock; no app chrome,
+ *     no "Notifications" heading, no grouped headers.
+ *   - Keyguard notification cards: flat, 28dp Material You surface, 8dp stack.
+ *   - Keyguard PIN/password bouncer (KeyguardPINView / KeyguardPasswordView)
+ *     with the Material Web field and a round 3x4 numeric pad.
+ * When there are no notifications, AOSP's KeyguardClockInteractor centres the
+ * large clock across the whole width; the same rule is implemented here.
+ * Chrome only appears where a desktop needs an affordance (settings button,
+ * click-to-unlock); everything else follows the SystemUI layout.
+ * ========================================================================== */
+
+:root {
+  --accent: #a8c7fa;
+  --glass: 0.42;
+  --lock-text: #ffffff;
+  --lock-text-2: rgba(255, 255, 255, .76);
+  --lock-text-3: rgba(255, 255, 255, .52);
+  --lock-outline: rgba(255, 255, 255, .18);
+  --notif-rgb: 30 28 36;
+  --notif-surface: rgb(var(--notif-rgb) / calc(.55 + var(--glass) * .45));
+  --notif-blur: 34px;
+  --lock-error: #ffb4ab;
+  --lock-ok: #8fd8a1;
+  --lock-warn: #ffd36b;
+  --lock-on-accent: #0d1117;
+  --font: "Roboto", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --font-clock: "Roboto", "Google Sans Flex", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+body.light {
+  --lock-text: #1b1b1f;
+  --lock-text-2: rgba(27, 27, 31, .74);
+  --lock-text-3: rgba(27, 27, 31, .52);
+  --lock-outline: rgba(27, 27, 31, .16);
+  --notif-rgb: 250 248 252;
+  --notif-surface: rgb(var(--notif-rgb) / calc(.62 + var(--glass) * .36));
+  --lock-error: #8c1d18;
+  --lock-ok: #146c2e;
+  --lock-warn: #735c00;
+}
+
+body {
+  overflow: hidden;
+  font-family: var(--font);
+  background: #05060a;
+  color: var(--lock-text);
+
+  /* Material Web tokens scoped to the current wallpaper theme. */
+  --md-sys-color-primary: var(--accent);
+  --md-sys-color-on-primary: var(--lock-on-accent);
+  --md-sys-color-primary-container: color-mix(in srgb, var(--accent) 34%, transparent);
+  --md-sys-color-on-primary-container: var(--lock-text);
+  --md-sys-color-surface: rgb(var(--notif-rgb));
+  --md-sys-color-on-surface: var(--lock-text);
+  --md-sys-color-surface-container-highest: color-mix(in srgb, rgb(var(--notif-rgb)) 86%, white 14%);
+  --md-sys-color-on-surface-variant: var(--lock-text-2);
+  --md-sys-color-outline: var(--lock-outline);
+  --md-sys-color-outline-variant: var(--lock-outline);
+  --md-sys-color-error: var(--lock-error);
+  --md-sys-color-on-error: #3d0000;
+  --md-outlined-text-field-outline-color: var(--lock-outline);
+  --md-outlined-text-field-hover-outline-color: color-mix(in srgb, var(--lock-text) 34%, transparent);
+  --md-outlined-text-field-focus-outline-color: var(--accent);
+  --md-outlined-text-field-input-text-color: var(--lock-text);
+  --md-outlined-text-field-label-text-color: var(--lock-text-2);
+  --md-outlined-text-field-hover-label-text-color: var(--lock-text-2);
+  --md-outlined-text-field-focus-label-text-color: var(--accent);
+  --md-outlined-text-field-input-text-size: 16px;
+  --md-text-button-label-text-color: var(--accent);
+  --md-text-button-hover-label-text-color: var(--accent);
+  --md-text-button-focus-label-text-color: var(--accent);
+  --md-text-button-pressed-label-text-color: var(--accent);
+  --md-text-button-hover-state-layer-color: var(--accent);
+  --md-text-button-focus-state-layer-color: var(--accent);
+  --md-text-button-pressed-state-layer-color: var(--accent);
+  --md-circular-progress-active-indicator-color: var(--accent);
+  --md-circular-progress-track-color: color-mix(in srgb, var(--lock-text) 18%, transparent);
+}
+.lock-root { position: fixed; inset: 0; overflow: hidden; background: #05060a; color: var(--lock-text); user-select: none; }
+
+/* ------------------------------------------------------------ wallpaper */
+.wallpaper {
+  position: absolute; inset: -40px; z-index: 0; background-size: cover; background-position: center;
+  transition: background 500ms ease, filter 400ms ease;
+}
+.wallpaper img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wallpaper-dim { position: absolute; inset: 0; z-index: 1; pointer-events: none; background: #000; opacity: .28; transition: opacity 300ms; }
+body.light .wallpaper-dim { background: #fff; }
+.lock-layout { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; }
+
+/* ------------------------------------------- status bar (KeyguardStatusBar) */
+.lock-top {
+  flex: none; height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 6px 28px 0;
+}
+.lock-carrier {
+  display: inline-flex; align-items: center; min-width: 0;
+  color: var(--lock-text-2); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: .01em;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, .28);
+}
+#school-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-icons { display: flex; align-items: center; gap: 4px; flex: none; }
+.conn-pill {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; color: var(--lock-text-2);
+}
+.conn-pill i { position: absolute; left: 24px; top: 11px; width: 8px; height: 8px; border-radius: 50%; background: var(--lock-error); box-shadow: 0 0 0 2px var(--notif-surface); }
+.conn-pill.on i { background: var(--lock-ok); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.icon-button {
+  width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: transparent; color: var(--lock-text-2);
+  transition: background 150ms, color 150ms;
+}
+.icon-button:hover { background: color-mix(in srgb, var(--lock-text) 12%, transparent); color: var(--lock-text); }
+
+/* ------------------------------------------------------- split shade shell */
+.lock-main {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  padding: 0 28px;
+}
+.lock-primary {
+  position: relative; min-height: 0; display: flex; flex-direction: column; align-items: center;
+  padding: clamp(16px, 5vh, 56px) 0 8px; overflow-y: auto; scrollbar-width: none;
+}
+.lock-primary::-webkit-scrollbar, .notif-list::-webkit-scrollbar { display: none; }
+
+/* ------------------------------------------------------ large two-line clock
+ * ClockSection constrains the large clock to the split guideline with
+ * wrap_content width and MATCH_CONSTRAINT height between the top margin and
+ * device entry, so the clock sits centred in the left pane while the
+ * date/smartspace stays at the top-left. Without notifications the guideline
+ * is the parent edge (KeyguardClockInteractor.clockShouldBeCentered). */
+.clock-wrap {
+  --clock-size: clamp(132px, 22.5vh, 232px);
+  position: relative; flex: 1 0 auto; width: min(560px, 100%); margin-left: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+}
+.clock-date {
+  position: absolute; top: 0; left: 0; margin-left: clamp(0px, 9%, 72px);
+  color: var(--lock-text-2); font-size: 17px; line-height: 24px; font-weight: 500;
+  letter-spacing: .01em; white-space: nowrap; text-align: left;
+}
+.clock-time {
+  display: flex; flex-direction: column; align-items: center;
+  font-family: var(--font-clock); font-size: var(--clock-size); font-weight: 300;
+  line-height: .82; letter-spacing: -.045em; font-variant-numeric: tabular-nums;
+  color: var(--lock-text);
+}
+.clock-line { display: flex; align-items: flex-start; justify-content: center; line-height: .82; }
+.clock-hour, .clock-minute { display: block; }
+.clock-period {
+  margin-top: .32em; margin-left: .06em; font-size: .16em; line-height: 1; font-weight: 500;
+  letter-spacing: .04em; color: var(--lock-text-2);
+}
+.clock-seconds {
+  margin-top: .10em; margin-left: .04em; font-size: .20em; line-height: 1; font-weight: 400;
+  letter-spacing: 0; color: var(--lock-text-2);
+}
+.lock-reason {
+  min-height: 20px; margin-top: 24px; color: var(--lock-text-2);
+  font-size: 14px; line-height: 20px; letter-spacing: .01em; text-align: center;
+}
+.lock-reason:empty { display: none; }
+
+/* ------------------------------------ lock screen widgets (classroom info) */
+.lock-glance {
+  width: min(440px, 100%); margin-left: 0; margin-top: clamp(20px, 4vh, 40px);
+  display: flex; flex-direction: column; gap: 12px;
+}
+md-elevated-card.notice, md-elevated-card.card {
+  display: flex; flex-direction: column;
+  --md-elevated-card-container-color: var(--notif-surface);
+  --md-elevated-card-container-shape: var(--md-sys-shape-corner-extra-large);
+  --md-elevated-card-container-elevation: 0;
+  backdrop-filter: blur(var(--notif-blur)) saturate(1.35);
+  -webkit-backdrop-filter: blur(var(--notif-blur)) saturate(1.35);
+}
+md-elevated-card.notice { gap: 4px; padding: 14px 18px; }
+.notice-label { color: var(--lock-text-3); font-size: 12px; line-height: 16px; font-weight: 500; }
+.notice-text {
+  color: var(--lock-text); font-size: 14px; line-height: 20px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+md-elevated-card.card { padding: 14px 18px 16px; }
+.card-head { display: flex; align-items: center; flex: none; margin-bottom: 8px; }
+.card-head h3 { flex: 1; margin: 0; color: var(--lock-text); font-size: 14px; line-height: 20px; font-weight: 500; }
+.card-icon { width: 24px; height: 24px; display: inline-grid; place-items: center; flex: none; color: var(--lock-text-3); }
+.card-body { min-width: 0; font-size: 13px; line-height: 18px; color: var(--lock-text-2); }
+.next-status { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--lock-text); font-size: 15px; line-height: 22px; font-weight: 500; }
+.next-status .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--lock-ok); }
+.next-status.locked .dot { background: var(--lock-error); }
+.next-line { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 13px; line-height: 18px; }
+.next-line .next-label { color: var(--lock-text-3); flex: none; }
+.next-line b { color: var(--lock-text); font-weight: 400; word-break: break-word; }
+.next-progress { height: 4px; margin-top: 10px; overflow: hidden; border-radius: var(--md-sys-shape-corner-full); background: color-mix(in srgb, var(--lock-text) 16%, transparent); }
+.next-progress > i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width 600ms var(--md-sys-motion-easing-emphasized-decelerate); }
+.empty-note { padding: 2px 0; color: var(--lock-text-3); font-size: 13px; }
+
+/* ----------------------------------------- notification stack (right half) */
+.lock-notifications { min-height: 0; display: flex; flex-direction: column; padding: clamp(16px, 5vh, 56px) 0 8px; }
+.notif-list {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+  overflow-y: auto; padding: 0 8px 12px 0; scrollbar-width: none;
+}
+.notif-group { display: flex; flex-direction: column; gap: 8px; }
+.notif-group-body { display: flex; flex-direction: column; gap: 8px; }
+
+/* Android 15 notification card, built on the Material Web elevated card. */
+md-elevated-card.notif-card {
+  display: flex; flex-direction: row; align-items: flex-start; gap: 12px;
+  width: 100%; padding: 14px 16px; position: relative; text-align: left;
+  --md-elevated-card-container-color: var(--notif-surface);
+  --md-elevated-card-container-shape: var(--md-sys-shape-corner-extra-large);
+  --md-elevated-card-container-elevation: 0;
+  backdrop-filter: blur(var(--notif-blur)) saturate(1.35);
+  -webkit-backdrop-filter: blur(var(--notif-blur)) saturate(1.35);
+  animation: notifIn 300ms var(--md-sys-motion-easing-emphasized-decelerate) both;
+  transition: background 200ms;
+}
+@keyframes notifIn { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: none; } }
+.notif-card.expandable { cursor: pointer; }
+.notif-card.expanded .notif-body { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.notif-icon {
+  flex: none; width: 32px; height: 32px; display: grid; place-items: center;
+  border-radius: 50%; background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--lock-text); font-size: 14px; font-weight: 500; letter-spacing: 0;
+}
+.notif-card.important .notif-icon { background: color-mix(in srgb, var(--md-sys-color-warning, #ffd36b) 32%, transparent); }
+.notif-card.urgent .notif-icon { background: color-mix(in srgb, var(--lock-error) 34%, transparent); }
+.notif-content { flex: 1; min-width: 0; padding-right: 20px; }
+.notif-meta { display: flex; align-items: center; gap: 6px; min-height: 16px; color: var(--lock-text-2); font-size: 12px; line-height: 16px; }
+.notif-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notif-time { margin-left: 0; flex: none; font-variant-numeric: tabular-nums; }
+.notif-time::before { content: "·"; margin-right: 6px; opacity: .72; }
+.notif-title { margin-top: 2px; color: var(--lock-text); font-size: 16px; line-height: 22px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notif-body {
+  margin-top: 2px; color: var(--lock-text-2); font-size: 14px; line-height: 20px; word-break: break-word;
+  white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.notif-lv {
+  flex: none; padding: 1px 7px; border-radius: var(--md-sys-shape-corner-full);
+  background: color-mix(in srgb, var(--lock-warn, #ffd36b) 26%, transparent); color: var(--lock-warn, #ffd36b);
+  font-size: 10px; line-height: 14px; font-weight: 500;
+}
+.notif-card.important .notif-lv, .notif-card.urgent .notif-lv { background: color-mix(in srgb, var(--lock-error) 28%, transparent); color: var(--lock-error); }
+.notif-dismiss {
+  position: absolute; right: 10px; bottom: 10px; width: 24px; height: 24px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: transparent; color: var(--lock-text-3); font-size: 17px; line-height: 1;
+  opacity: .55; transition: background 150ms, color 150ms, opacity 150ms;
+}
+.notif-card:hover .notif-dismiss, .notif-card:focus-within .notif-dismiss { opacity: 1; }
+.notif-dismiss:hover { background: color-mix(in srgb, var(--lock-text) 14%, transparent); color: var(--lock-text); }
+
+/* ---------------------------------------------------------- device entry */
+.lock-foot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 28px 16px; }
+.unlock-entry {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 16px 6px 10px;
+  border: 0; border-radius: var(--md-sys-shape-corner-full); background: transparent;
+  color: var(--lock-text); font-size: 14px; line-height: 20px; font-weight: 500;
+  transition: background 150ms;
+}
+.unlock-entry:hover { background: color-mix(in srgb, var(--lock-text) 10%, transparent); }
+.lock-unlock-glyph { display: grid; place-items: center; width: 32px; height: 32px; }
+.foot-hint { min-height: 16px; color: var(--lock-text-3); font-size: 12px; line-height: 16px; }
+
+/* ---------------------------------------------------------------- bouncer */
+.bouncer { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; color: var(--md-sys-color-on-surface); }
+.bouncer-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .54); backdrop-filter: blur(34px) saturate(1.15); -webkit-backdrop-filter: blur(34px) saturate(1.15); }
+body.light .bouncer-backdrop { background: rgba(255, 255, 255, .56); }
+.bouncer-back {
+  position: absolute; left: 20px; top: 20px; z-index: 2; width: 48px; height: 48px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: transparent; color: var(--md-sys-color-on-surface);
+  transition: background-color 150ms; 
+}
+.bouncer-back:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent); }
+.bouncer-content {
+  position: relative; z-index: 1; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 24px);
+  overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 16px 8px 8px; text-align: center; scrollbar-width: none;
+}
+.bouncer-content::-webkit-scrollbar, .pin-dots::-webkit-scrollbar { display: none; }
+.bouncer-content.shake { animation: bouncerShake 400ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+@keyframes bouncerShake {
+  10%, 90% { transform: translateX(-2px); }
+  20%, 80% { transform: translateX(4px); }
+  30%, 50%, 70% { transform: translateX(-7px); }
+  40%, 60% { transform: translateX(7px); }
+}
+.bouncer-lock {
+  width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);
+}
+.bouncer-title { margin: 6px 0 0; font-family: var(--m3e-font-brand); font-size: 22px; line-height: 28px; font-weight: 500; }
+.bouncer-sub { min-height: 18px; margin: 0; color: var(--md-sys-color-on-surface-variant); font-size: 14px; line-height: 18px; }
+.bouncer-sub.ok { color: var(--md-sys-color-primary); }
+.bouncer-sub.error { color: var(--md-sys-color-error); }
+.bouncer-input {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; opacity: 0; pointer-events: none;
+}
+.pin-dots {
+  width: 100%; max-width: 300px; height: 30px; flex: none; display: flex; align-items: center; justify-content: center;
+  overflow-x: auto; overflow-y: hidden; margin-top: 2px; color: var(--md-sys-color-on-surface-variant);
+  scrollbar-width: none; scroll-behavior: smooth;
+}
+.pin-dots.overflowing { justify-content: flex-start; }
+.pin-dot { flex: 0 0 30px; width: 30px; height: 30px; display: grid; place-items: center; overflow: visible; }
+.pin-dot svg { width: 30px; height: 30px; display: block; overflow: visible; }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px; justify-content: center; margin-top: 8px; }
+.pin-key {
+  width: 72px; height: 72px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background-color: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface);
+  font-family: var(--font); font-size: 32px; line-height: 1; font-weight: 400;
+  transition: border-radius 417ms cubic-bezier(0.4, 0, 0.2, 1), background-color 417ms linear, color 417ms linear;
+  -webkit-tap-highlight-color: transparent;
+}
+.pin-key.icon { color: var(--md-sys-color-primary); }
+.pin-key:active {
+  border-radius: 25%; background-color: var(--md-sys-color-primary-fixed); color: var(--md-sys-color-on-primary-fixed);
+  transition-duration: 100ms, 50ms, 50ms; transition-timing-function: linear;
+}
+.pin-key:focus-visible, .emergency-button:focus-visible, .bouncer-back:focus-visible { outline: 3px solid var(--md-sys-color-primary); outline-offset: 2px; }
+.pin-key:disabled { opacity: .38; }
+.emergency-button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 18px; margin-bottom: 12px;
+  padding: 0 26px; border: 0; border-radius: 24px;
+  background-color: var(--md-sys-color-tertiary-fixed); color: var(--md-sys-color-on-tertiary-fixed);
+  font-family: var(--m3e-font-brand); font-size: 16px; line-height: 24px; font-weight: 500;
+  transition: background-color 150ms;
+}
+.emergency-button:hover { background-color: color-mix(in srgb, var(--md-sys-color-tertiary-fixed) 90%, var(--md-sys-color-on-surface)); }
+.emergency-button.sent { background-color: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
+.emergency-button:disabled { opacity: .7; }
+
+/* ---------------------------------------------------------- power overlay */
+.power-overlay {
+  position: absolute; inset: 0; z-index: 60; display: grid; place-items: center;
+  background: rgba(5, 6, 12, .72); backdrop-filter: blur(16px);
+  animation: fadeIn 250ms ease;
+}
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+md-elevated-card.power-card {
+  display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 32px 40px; text-align: center;
+  --md-elevated-card-container-color: var(--notif-surface);
+  --md-elevated-card-container-shape: var(--md-sys-shape-corner-extra-large);
+  --md-elevated-card-container-elevation: 0;
+}
+.power-title { font-size: 22px; line-height: 28px; font-weight: 500; }
+.power-sub { font-size: 14px; line-height: 20px; color: var(--lock-text-2); }
+
+/* ------------------------------------ heads-up notifications / transient */
+.toast-stack {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 55;
+  width: min(460px, calc(100vw - 40px)); display: flex; flex-direction: column; align-items: center; gap: 8px;
+  pointer-events: none;
+}
+.mini-toast {
+  pointer-events: auto; width: 100%; padding: 12px 16px; border-radius: var(--md-sys-shape-corner-extra-large);
+  background: var(--notif-surface); color: var(--lock-text);
+  backdrop-filter: blur(var(--notif-blur)) saturate(1.4); -webkit-backdrop-filter: blur(var(--notif-blur)) saturate(1.4);
+  box-shadow: var(--md-sys-elevation-level3);
+  animation: headsUpIn 300ms var(--md-sys-motion-easing-emphasized-decelerate) both;
+}
+@keyframes headsUpIn { from { opacity: 0; transform: translateY(-20px) scale(.97); } to { opacity: 1; transform: none; } }
+.mini-toast.leaving { opacity: 0; transform: translateY(-12px) scale(.98); transition: all 200ms ease; }
+.mini-toast .mt-app { display: flex; gap: 6px; margin-bottom: 2px; color: var(--lock-text-2); font-size: 12px; line-height: 16px; font-weight: 500; }
+.mini-toast .mt-title { color: var(--lock-text); font-size: 14px; line-height: 20px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-toast .mt-body { margin-top: 2px; color: var(--lock-text-2); font-size: 13px; line-height: 18px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ------------------------------------------------------------- idle mode */
+.lock-root.idle { background: transparent; }
+.lock-root.idle .wallpaper, .lock-root.idle .wallpaper-dim { display: none; }
+.lock-root.idle .lock-layout { opacity: 0; pointer-events: none; }
+.idle-bar {
+  position: absolute; right: 16px; bottom: 16px; z-index: 20;
+  display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 14px;
+  border-radius: var(--md-sys-shape-corner-full); background: var(--md-sys-color-inverse-surface);
+  color: var(--md-sys-color-inverse-on-surface); font-size: 12px; box-shadow: var(--md-sys-elevation-level3);
+}
+.idle-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lock-ok); }
+.idle-btn { height: 28px; padding: 0 12px; border: 0; border-radius: var(--md-sys-shape-corner-full); background: color-mix(in srgb, var(--md-sys-color-inverse-on-surface) 14%, transparent); color: var(--md-sys-color-inverse-on-surface); font-size: 12px; font-weight: 500; }
+
+/* --------------------------------------------------- no-notifications mode */
+.lock-root:not(.has-notifications) .lock-main { grid-template-columns: 1fr; }
+.lock-root:not(.has-notifications) .lock-notifications { display: none; }
+.lock-root:not(.has-notifications) .lock-primary { align-items: center; text-align: center; }
+.lock-root:not(.has-notifications) .clock-wrap { align-items: center; width: min(760px, 100%); margin-left: 0; text-align: center; }
+.lock-root:not(.has-notifications) .clock-date { left: 0; right: 0; margin-left: 0; text-align: center; }
+.lock-root:not(.has-notifications) .clock-time { align-items: center; }
+.lock-root:not(.has-notifications) .clock-line { justify-content: center; }
+.lock-root:not(.has-notifications) .lock-reason { text-align: center; }
+.lock-root:not(.has-notifications) .lock-glance {
+  margin-left: 0; width: min(720px, 100%); display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; gap: 12px;
+}
+.lock-root:not(.has-notifications) .lock-glance md-elevated-card { text-align: left; }
+
+/* -------------------------------------------------------------- responsive */
+@media (max-width: 1100px), (orientation: portrait) {
+  .lock-main { display: flex; flex-direction: column; overflow-y: auto; padding: 0 20px; }
+  .lock-primary { flex: none; overflow: visible; align-items: center; text-align: center; padding-top: 16px; }
+  .clock-wrap { --clock-size: clamp(96px, 17vw, 148px); flex: none; justify-content: flex-start; align-items: center; width: 100%; margin-left: 0; text-align: center; }
+  .clock-date { position: static; align-self: center; margin: 0 0 4px; font-size: 15px; }
+  .clock-time { align-items: center; }
+  .clock-line { justify-content: center; }
+  .lock-reason { text-align: center; }
+  .lock-glance { margin-left: 0; width: min(560px, 100%); margin-top: 16px; }
+  .lock-glance md-elevated-card { text-align: left; }
+  .lock-notifications { flex: none; overflow: visible; padding-top: 20px; }
+  .notif-list { flex: none; overflow: visible; padding-right: 0; }
+  .lock-root:not(.has-notifications) .lock-primary { padding-top: 24px; }
+  .lock-top { padding: 6px 20px 0; }
+  .lock-foot { padding: 4px 20px 14px; }
+}
+@media (max-width: 640px) {
+  .lock-top { height: 40px; padding: 4px 16px 0; }
+  .lock-main { padding: 0 16px; }
+  .conn-pill { display: none; }
+  .clock-wrap { --clock-size: clamp(88px, 20vw, 128px); }
+  .clock-date { font-size: 14px; margin-bottom: 4px; }
+  .lock-glance { width: 100%; }
+  .notif-list { gap: 6px; }
+  .notif-group { gap: 6px; }
+  .notif-group-body { gap: 6px; }
+  md-elevated-card.notif-card { padding: 12px 13px; gap: 10px; }
+  .notif-icon { width: 28px; height: 28px; }
+  .toast-stack { width: calc(100vw - 24px); top: 10px; }
+  .bouncer { padding-top: 10px; }
+}
+@media (max-height: 700px) and (min-width: 1101px) {
+  .lock-primary, .lock-notifications { padding-top: 12px; }
+  .clock-wrap { --clock-size: clamp(108px, 21vh, 150px); }
+  .clock-date { font-size: 15px; margin-bottom: 4px; }
+  .lock-glance { margin-top: 14px; }
+  .pin-pad { gap: 8px 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

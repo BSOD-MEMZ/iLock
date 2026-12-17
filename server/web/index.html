@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>iLock · 教室一体机管理系统</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236547e8'/%3E%3Cstop offset='1' stop-color='%2300a89a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='20' fill='url(%23g)'/%3E%3Cpath d='M32 15a12 12 0 0 0-12 12v7h-3v16h30V34h-3v-7a12 12 0 0 0-12-12zm0 6a6 6 0 0 1 6 6v7H26v-7a6 6 0 0 1 6-6zm-2 14h4v5h-4z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="vendor/compose-m3e.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="login-screen" class="login-screen">
+    <div class="login-shell">
+      <section class="login-hero" aria-labelledby="login-hero-title">
+        <span class="login-kicker">iLock Classroom</span>
+        <h2 id="login-hero-title" class="m3e-type-display-large-emphasized">把课堂，<br>还给课堂。</h2>
+        <p class="login-lede m3e-type-body-large">让设备安静下来，让注意力回到讲台与书本。教室一体机的锁定、消息与安全，都在一个界面里。</p>
+        <div class="login-feature-row">
+          <span class="login-feature">实时画面</span>
+          <span class="login-feature">定时锁定</span>
+          <span class="login-feature">静默监测</span>
+        </div>
+      </section>
+
+      <md-elevated-card class="login-card" aria-labelledby="login-title">
+        <div class="login-card-inner">
+          <div class="login-brand">
+            <span class="brand-mark brand-mark-lg" aria-hidden="true">
+              <svg viewBox="0 0 64 64" width="32" height="32"><path d="M32 15a12 12 0 0 0-12 12v7h-3v16h30V34h-3v-7a12 12 0 0 0-12-12zm0 6a6 6 0 0 1 6 6v7H26v-7a6 6 0 0 1 6-6zm-2 14h4v5h-4z" fill="currentColor"/></svg>
+            </span>
+            <div>
+              <span class="login-card-eyebrow m3e-type-label-medium">管理控制台</span>
+              <h1 id="login-title" class="m3e-type-headline-large-emphasized">欢迎回来</h1>
+            </div>
+          </div>
+          <form id="login-form" novalidate>
+            <div class="field">
+              <md-outlined-text-field id="login-username" name="username" type="text" autocomplete="username" label="管理员账号" placeholder="请输入管理员账号" required></md-outlined-text-field>
+            </div>
+            <div class="field">
+              <md-outlined-text-field id="login-password" name="password" type="password" autocomplete="current-password" label="密码" placeholder="请输入密码" required></md-outlined-text-field>
+            </div>
+            <p id="login-error" class="form-error hidden"></p>
+            <md-filled-button type="submit" class="btn primary block login-submit" id="login-submit">登录管理面板</md-filled-button>
+          </form>
+          <p class="login-foot">首次启动时，初始账号和密码会显示在服务端控制台中。</p>
+        </div>
+      </md-elevated-card>
+    </div>
+  </div>
+
+  <div id="app" class="app hidden">
+    <header class="commandbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="22" height="22"><path d="M32 15a12 12 0 0 0-12 12v7h-3v16h30V34h-3v-7a12 12 0 0 0-12-12zm0 6a6 6 0 0 1 6 6v7H26v-7a6 6 0 0 1 6-6zm-2 14h4v5h-4z" fill="currentColor"/></svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-eyebrow">iLock 管理控制台</span>
+          <strong id="brand-school" class="brand-school">教室一体机管理系统</strong>
+        </div>
+      </div>
+
+      <div class="cb-right">
+        <span class="conn-state" id="conn-state"><i></i><span>连接中</span></span>
+        <md-filled-tonal-button class="btn tonal sm" id="btn-deploy">安装学生端</md-filled-tonal-button>
+        <md-outlined-button class="btn ghost sm cb-settings" id="btn-settings">系统设置</md-outlined-button>
+        <span class="icon-wrap">
+          <md-icon-button id="btn-bell" title="通知中心" aria-label="通知中心">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.5 0"/></svg>
+          </md-icon-button>
+          <span class="badge hidden" id="bell-badge">0</span>
+        </span>
+        <button class="profile" id="btn-profile" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu">
+          <span class="avatar" id="admin-avatar">A</span>
+          <span class="profile-name" id="admin-name">admin</span>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <md-menu id="profile-menu" anchor="btn-profile" positioning="popover">
+          <md-menu-item id="menu-change-password"><span slot="headline">修改登录密码</span></md-menu-item>
+          <md-menu-item id="menu-logout" class="danger-menu-item"><span slot="headline">退出登录</span></md-menu-item>
+        </md-menu>
+      </div>
+    </header>
+
+    <div class="layout">
+      <nav class="rail" id="tabs" aria-label="主导航">
+        <button class="tab active" data-view="monitor" aria-label="设备监控">
+          <span class="tab-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="3"/><path d="M8 21h8M12 16v5"/></svg>
+          </span>
+          <span class="tab-label">监控</span>
+        </button>
+        <button class="tab" data-view="schedules" aria-label="锁定计划">
+          <span class="tab-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M12 13v3l2 1.5"/></svg>
+          </span>
+          <span class="tab-label">计划</span>
+        </button>
+        <button class="tab" data-view="blocklist" aria-label="网站警报">
+          <span class="tab-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v4"/><circle cx="12" cy="15.5" r=".7" fill="currentColor"/></svg>
+          </span>
+          <span class="tab-label">警报</span>
+        </button>
+        <button class="tab" data-view="messages" aria-label="消息">
+          <span class="tab-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </span>
+          <span class="tab-label">消息</span>
+        </button>
+        <button class="tab" data-view="events" aria-label="通知中心">
+          <span class="tab-icon">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+          </span>
+          <span class="tab-label">通知</span>
+          <span class="tab-badge hidden" id="tab-badge">0</span>
+        </button>
+      </nav>
+
+      <main class="main" id="main">
+        <section class="view" id="view-monitor"></section>
+        <section class="view hidden" id="view-schedules"></section>
+        <section class="view hidden" id="view-blocklist"></section>
+        <section class="view hidden" id="view-messages"></section>
+        <section class="view hidden" id="view-events"></section>
+        <section class="view hidden" id="view-settings"></section>
+      </main>
+      <aside class="sidebar" id="sidebar"></aside>
+    </div>
+  </div>
+
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <script src="vendor/material-web.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

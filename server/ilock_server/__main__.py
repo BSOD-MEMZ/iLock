@@ -1,0 +1,51 @@
+"""Run the iLock server: ``python -m ilock_server``."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import socket
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="iLock 教室一体机管理系统 - 服务端")
+    parser.add_argument("--host", default=os.environ.get("ILOCK_HOST", "0.0.0.0"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("ILOCK_PORT", "8000")))
+    parser.add_argument("--data-dir", default=os.environ.get("ILOCK_DATA_DIR") or None)
+    parser.add_argument("--downloads-dir", default=os.environ.get("ILOCK_DOWNLOADS_DIR") or None)
+    parser.add_argument("--reload", action="store_true", help="开发模式：代码变化自动重载")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.data_dir:
+        os.environ["ILOCK_DATA_DIR"] = args.data_dir
+    if args.downloads_dir:
+        os.environ["ILOCK_DOWNLOADS_DIR"] = args.downloads_dir
+
+    import uvicorn
+
+    if args.reload:
+        uvicorn.run("ilock_server.api:create_app", factory=True, host=args.host, port=args.port,
+                    reload=True, log_level="info")
+        return
+
+    from .api import create_app, local_ipv4_addresses
+
+    app = create_app()
+    print("\n" + "=" * 64)
+    print("  iLock 教室一体机管理系统 已启动")
+    print(f"  管理面板（本机）： http://127.0.0.1:{args.port}/")
+    for ip in local_ipv4_addresses():
+        print(f"  管理面板（局域网）： http://{ip}:{args.port}/")
+    print("=" * 64 + "\n", flush=True)
+    try:
+        socket.getaddrinfo("127.0.0.1", args.port)
+    except Exception:
+        pass
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info", ws_ping_interval=25,
+                ws_ping_timeout=30)
+
+
+if __name__ == "__main__":
+    main()

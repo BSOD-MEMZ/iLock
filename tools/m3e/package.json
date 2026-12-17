@@ -1,0 +1,17 @@
+{
+  "name": "ilock-m3e-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Builds the vendored Material Web bundle for iLock",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@material/material-color-utilities": "^0.3.0",
+    "@material/web": "2.5.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: file: https:; media-src 'self' data: blob: file:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'">
+  <title>iLock</title>
+  <link rel="stylesheet" href="vendor/compose-m3e.css">
+  <link rel="stylesheet" href="lock.css">
+</head>
+<body>
+  <div id="lock-root" class="lock-root">
+    <div class="wallpaper" id="wallpaper"></div>
+    <div class="wallpaper-dim" id="wallpaper-dim"></div>
+
+    <div class="lock-layout">
+      <!-- Android 15 / LineageOS 22 status bar: plain carrier text left, icons right. -->
+      <header class="lock-top">
+        <div class="lock-carrier">
+          <span id="school-name">iLock 课堂</span>
+        </div>
+        <div class="status-icons">
+          <span class="conn-pill" id="conn-pill" title="连接状态">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg>
+            <i></i><span id="conn-text" class="sr-only">未连接</span>
+          </span>
+          <button class="icon-button" id="btn-open-settings" title="显示设置（需先解锁）" aria-label="显示设置">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1.1z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="lock-main" id="lock-main">
+        <section class="lock-primary" aria-label="时间与课堂信息">
+          <div class="clock-wrap" id="widget-clock">
+            <div class="clock-date" id="clock-date"></div>
+            <div class="clock-time" id="clock-time" aria-label="当前时间"><div class="clock-line"><span class="clock-hour">--</span></div><div class="clock-line"><span class="clock-minute">--</span></div></div>
+            <div class="lock-reason" id="widget-lock-info"></div>
+          </div>
+
+          <div class="lock-glance" aria-label="课堂信息">
+            <md-elevated-card class="notice" id="widget-notice">
+              <span class="notice-label">锁屏寄语</span>
+              <span class="notice-text" id="lock-notice"></span>
+            </md-elevated-card>
+
+            <md-elevated-card class="card glance-card" id="widget-next" aria-label="锁定计划">
+              <div class="card-head">
+                <span class="card-icon" id="next-icon"></span>
+                <h3>锁定计划</h3>
+              </div>
+              <div class="card-body" id="next-body"></div>
+            </md-elevated-card>
+          </div>
+        </section>
+
+        <section class="lock-notifications" id="cards" aria-label="通知">
+          <div class="notif-list">
+            <section class="notif-group" id="widget-messages" aria-label="老师消息">
+              <div class="notif-group-body" id="messages-body"></div>
+            </section>
+            <section class="notif-group" id="widget-notifications" aria-label="系统通知">
+              <div class="notif-group-body" id="toasts-body"></div>
+            </section>
+          </div>
+        </section>
+      </main>
+
+      <footer class="lock-foot">
+        <button class="unlock-entry" id="btn-show-unlock">
+          <span class="lock-unlock-glyph" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="3"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+          </span>
+          <span id="btn-show-unlock-label">输入密码解锁</span>
+        </button>
+        <div class="foot-hint" id="foot-hint"></div>
+      </footer>
+    </div>
+
+    <!-- Android 15 / LineageOS 22 bouncer: PIN shape indicators, Material You
+         keypad (NumPadKey), and the emergency-call slot repurposed as a
+         request-unlock action. -->
+    <section class="unlock-form bouncer hidden" id="unlock-form" role="dialog" aria-modal="true" aria-labelledby="unlock-title">
+      <div class="bouncer-backdrop" id="unlock-backdrop"></div>
+      <button type="button" class="bouncer-back" id="unlock-cancel" aria-label="取消并返回锁屏" title="取消">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4M10 6l-6 6 6 6"/></svg>
+      </button>
+      <div class="bouncer-content" id="bouncer-content">
+        <div class="bouncer-lock" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="3"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+        </div>
+        <h2 class="bouncer-title" id="unlock-title">输入解锁密码</h2>
+        <p class="bouncer-sub" id="unlock-msg"></p>
+        <div class="pin-dots" id="pin-dots" role="img" aria-label="已输入 0 位"></div>
+        <input class="bouncer-input" id="unlock-input" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="解锁密码">
+        <div class="pin-pad" role="group" aria-label="数字键盘">
+          <button type="button" class="pin-key" data-digit="1">1</button>
+          <button type="button" class="pin-key" data-digit="2">2</button>
+          <button type="button" class="pin-key" data-digit="3">3</button>
+          <button type="button" class="pin-key" data-digit="4">4</button>
+          <button type="button" class="pin-key" data-digit="5">5</button>
+          <button type="button" class="pin-key" data-digit="6">6</button>
+          <button type="button" class="pin-key" data-digit="7">7</button>
+          <button type="button" class="pin-key" data-digit="8">8</button>
+          <button type="button" class="pin-key" data-digit="9">9</button>
+          <button type="button" class="pin-key icon" id="unlock-delete" aria-label="删除">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6H9l-5 6 5 6h11a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/><path d="M12 9l5 6M17 9l-5 6"/></svg>
+          </button>
+          <button type="button" class="pin-key" data-digit="0">0</button>
+          <button type="button" class="pin-key icon" id="unlock-submit" aria-label="解锁">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+        <button type="button" class="emergency-button" id="btn-request-unlock">
+          <span id="request-unlock-label">请求解锁</span>
+        </button>
+      </div>
+    </section>
+
+    <div class="power-overlay hidden" id="power-overlay">
+      <md-elevated-card class="power-card">
+        <md-circular-progress indeterminate></md-circular-progress>
+        <div class="power-title" id="power-title">正在关机…</div>
+        <div class="power-sub">教学设备即将进入关机状态，请耐心等待。</div>
+      </md-elevated-card>
+    </div>
+
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+    <div class="idle-bar hidden" id="idle-bar">
+      <span class="idle-dot"></span>
+      <span id="idle-text">iLock 学生端运行中</span>
+      <button class="idle-btn" id="idle-settings">设置</button>
+    </div>
+  </div>
+  <script src="../shared/blocklist.js"></script>
+  <script src="../shared/schedule.js"></script>
+  <script src="../shared/presets.js"></script>
+  <script src="vendor/material-web.js"></script>
+  <script src="vendor/monet.js"></script>
+  <script src="appearance.js"></script>
+  <script src="lock.js"></script>
+</body>
+</html>

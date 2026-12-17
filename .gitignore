@@ -1,0 +1,27 @@
+# 运行数据
+server/data/
+server/static/downloads/
+*.db
+*.db-wal
+*.db-shm
+
+# 依赖与构建产物
+server/.venv/
+client/node_modules/
+client/dist/
+client/.pack-stage/
+tools/ui/node_modules/
+tools/ui/shots/
+tools/m3e/node_modules/
+tools/ui/*.jpg
+tools/ui/*.png
+tools/ui/*.log
+tools/ui/*.out
+tools/ui/*.err
+tools/ui/*.cjs
+
+# 临时文件
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log

@@ -1,0 +1,535 @@
+"""End-to-end API + WebSocket tests using a fake device client."""
+
+from __future__ import annotations
+
+import json
+import socket
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+import uvicorn
+
+from ilock_server.api import create_app
+from ilock_server.security import hash_password
+from ilock_server.timeutil import iso, utcnow
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class LiveServer:
+    def __init__(self, tmp_path: Path):
+        self.port = free_port()
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.ws_base = f"ws://127.0.0.1:{self.port}"
+        self.tmp_path = tmp_path
+        self.ws_clients: list = []
+        (tmp_path / "web").mkdir(exist_ok=True)
+        (tmp_path / "web" / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+        (tmp_path / "downloads").mkdir(exist_ok=True)
+        self.app = create_app(
+            data_dir=tmp_path / "data",
+            downloads_dir=tmp_path / "downloads",
+            web_dir=tmp_path / "web",
+            db_path=tmp_path / "data" / "test.db",
+        )
+        self.config = uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", ws_ping_interval=None)
+        self.server = uvicorn.Server(self.config)
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                r = httpx.get(f"{self.base}/api/health", timeout=1)
+                if r.status_code == 200:
+                    break
+            except Exception:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("server did not start")
+
+    def stop(self):
+        for c in getattr(self, "ws_clients", []):
+            try:
+                c.close()
+            except Exception:
+                pass
+        self.server.should_exit = True
+        self.thread.join(timeout=10)
+
+    def close(self):
+        self.stop()
+
+
+@pytest.fixture()
+def server(tmp_path):
+    srv = LiveServer(tmp_path)
+    try:
+        yield srv
+    finally:
+        srv.stop()
+
+
+# --------------------------------------------------------------- helpers
+def api_login(srv, username="admin", password="admin-pass"):
+    r = httpx.post(f"{srv.base}/api/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}, r.json()["token"]
+
+
+def set_admin_password(srv, password):
+    db = srv.app.state.db
+    from ilock_server.security import hash_password
+    db.execute("UPDATE admins SET password_hash = ?", (hash_password(password),))
+
+
+class WsClient:
+    """Minimal synchronous-ish WS client using httpx-ws? We use websockets sync client."""
+
+    def __init__(self, srv, path):
+        from websockets.sync.client import connect
+        self.sock = connect(f"{srv.ws_base}{path}", open_timeout=5, legacy=True)
+        if hasattr(srv, "ws_clients"):
+            srv.ws_clients.append(self)
+        self.inbox = []
+
+    def send(self, obj):
+        self.sock.send(json.dumps(obj))
+
+    def recv(self, timeout=3.0):
+        return json.loads(self.sock.recv(timeout=timeout))
+
+    def recv_until(self, pred, timeout=5.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                msg = self.recv(timeout=max(0.05, deadline - time.time()))
+            except Exception as exc:
+                raise AssertionError(f"timeout waiting; inbox={self.inbox!r}") from exc
+            self.inbox.append(msg)
+            if pred(msg):
+                return msg
+        raise AssertionError(f"condition not met; inbox={self.inbox!r}")
+
+    def close(self):
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+class Device:
+    def __init__(self, srv, name="学生机A", machine_id="MACHINE-A", enrollment_key=None):
+        hello = {
+            "type": "hello",
+            "name": name,
+            "hostname": "PC-01",
+            "username": "student",
+            "os": "Windows 10",
+            "version": "0.1.0",
+            "machineId": machine_id,
+            "info": {"screens": 1},
+        }
+        if enrollment_key is not None:
+            hello["enrollmentKey"] = enrollment_key
+        self.ws = WsClient(srv, "/ws/client")
+        self.ws.send(hello)
+        self.welcome = self.ws.recv(timeout=5)
+        assert self.welcome["type"] == "welcome", self.welcome
+        self.id = self.welcome["deviceId"]
+        self.secret = self.welcome.get("secret")
+        self.name = name
+
+    def close(self):
+        self.ws.close()
+
+
+# --------------------------------------------------------------- tests
+def test_login_required_and_success(server):
+    r = httpx.get(f"{server.base}/api/state")
+    assert r.status_code == 401
+    r = httpx.post(f"{server.base}/api/auth/login", json={"username": "admin", "password": "wrong"})
+    assert r.status_code == 401
+    # The generated password is in initial_admin.txt; set a known one for the test.
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    me = httpx.get(f"{server.base}/api/auth/me", headers=headers)
+    assert me.json()["username"] == "admin"
+    state = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert state["devices"] == []
+    assert "enrollment" in state and state["enrollment"]["psCommand"].startswith("irm ")
+    # Router-level protection on a mutating endpoint
+    r = httpx.post(f"{server.base}/api/schedules", json={"name": "x", "days": [1], "startTime": "17:00", "endTime": "18:20"})
+    assert r.status_code == 401
+
+
+def test_device_enrollment_and_secret_reconnect(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    env = httpx.get(f"{server.base}/api/enrollment", headers=headers).json()
+    key = env["enrollmentKey"]
+    # Wrong key denied.
+    ws = WsClient(server, "/ws/client")
+    ws.send({"type": "hello", "name": "bad", "machineId": "BAD", "enrollmentKey": "nope"})
+    err = ws.recv()
+    assert err["type"] == "error" and err["code"] == "enroll_denied"
+    ws.close()
+    # Correct key enrolls.
+    dev = Device(server, enrollment_key=key)
+    assert dev.secret, "new device should receive a secret"
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert len(st["devices"]) == 1
+    d = st["devices"][0]
+    assert d["online"] is True and d["name"] == "学生机A"
+    events = [e["type"] for e in st["events"]]
+    assert "device_online" in events
+    dev.close()
+    time.sleep(0.4)
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["devices"][0]["online"] is False
+    # Reconnect with credentials: no new secret issued.
+    ws = WsClient(server, "/ws/client")
+    ws.send({"type": "hello", "deviceId": dev.id, "secret": dev.secret, "machineId": "MACHINE-A"})
+    welcome = ws.recv(timeout=5)
+    assert welcome["type"] == "welcome"
+    assert welcome["deviceId"] == dev.id
+    assert welcome.get("secret") in (None, "")
+    ws.close()
+    # Bad secret with existing id is rejected.
+    ws = WsClient(server, "/ws/client")
+    ws.send({"type": "hello", "deviceId": dev.id, "secret": "wrong", "machineId": "MACHINE-A"})
+    err = ws.recv(timeout=5)
+    assert err["type"] == "error" and err["code"] == "auth_invalid"
+    ws.close()
+
+
+def test_commands_lock_unlock_and_events(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = Device(server, enrollment_key=httpx.get(f"{server.base}/api/enrollment", headers=headers).json()["enrollmentKey"])
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    r = httpx.post(f"{server.base}/api/devices/command", headers=headers,
+                   json={"action": "lock", "deviceIds": [dev.id]})
+    assert r.status_code == 200
+    msg = dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is True)
+    assert msg["state"]["source"] == "manual"
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["devices"][0]["lock"]["locked"] is True
+    # Unlock with duration
+    httpx.post(f"{server.base}/api/devices/command", headers=headers,
+               json={"action": "unlock", "deviceIds": [dev.id], "durationMinutes": 10})
+    msg = dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is False)
+    assert msg["state"]["overrideUntil"] is not None
+    # Clear overrides
+    r = httpx.post(f"{server.base}/api/devices/clear-overrides", headers=headers)
+    assert r.json()["cleared"] == 1
+    # Shutdown marks expected offline
+    r = httpx.post(f"{server.base}/api/devices/command", headers=headers,
+                   json={"action": "shutdown", "deviceIds": [dev.id]})
+    assert r.json()["results"][0]["ok"] is True
+    cmd = dev.ws.recv_until(lambda m: m["type"] == "command")
+    assert cmd["action"] == "shutdown"
+    dev.close()
+    time.sleep(0.5)
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    offline_events = [e for e in st["events"] if e["type"] == "device_offline"]
+    assert offline_events and offline_events[0]["data"]["expected"] is True
+    assert not any(e["severity"] == "warning" for e in offline_events[:1])
+
+
+def test_password_unlock_flow(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    _enroll(server, headers)
+    # Admin sets unlock password
+    r = httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "2468"})
+    assert r.json()["hasUnlockPassword"] is True
+    # Wrong password rejected
+    dev = Device(server, machine_id="M2", enrollment_key=httpx.get(f"{server.base}/api/enrollment", headers=headers).json()["enrollmentKey"])
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    dev.ws.send({"type": "unlock:attempt", "requestId": "r1", "password": "0000"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:result")
+    assert res["ok"] is False and res["requestId"] == "r1"
+    # Correct password unlocks and records an event
+    dev.ws.send({"type": "unlock:attempt", "requestId": "r2", "password": "2468"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == "r2")
+    assert res["ok"] is True and res["unlockUntil"]
+    msg = dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is False)
+    assert msg["state"]["source"] == "manual"
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    evs = [e for e in st["events"] if e["type"] == "password_unlock"]
+    assert evs and evs[0]["notify"] is True and evs[0]["severity"] == "warning"
+    # Disabling password clears it
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": ""})
+    dev.ws.send({"type": "unlock:attempt", "requestId": "r3", "password": "2468"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == "r3")
+    assert res["ok"] is False
+
+
+def test_unlock_request_notifies_admin_and_rate_limits(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    dev.ws.send({"type": "unlock:request", "requestId": "req-1"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:result" and m["requestId"] == "req-1")
+    assert res["ok"] is True
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    evs = [e for e in st["events"] if e["type"] == "unlock_request"]
+    assert evs and evs[0]["notify"] is True and evs[0]["severity"] == "warning"
+    assert evs[0]["deviceId"] == dev.id
+    # A student cannot spam the admin (15 second per-device cooldown).
+    dev.ws.send({"type": "unlock:request", "requestId": "req-2"})
+    res2 = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:result" and m["requestId"] == "req-2")
+    assert res2["ok"] is False and "申请" in res2["error"]
+
+
+def _enroll(server, headers, machine_id="M1", name="学生机A"):
+    key = httpx.get(f"{server.base}/api/enrollment", headers=headers).json()["enrollmentKey"]
+    return Device(server, name=name, machine_id=machine_id, enrollment_key=key)
+
+
+def test_web_alert_reporting_and_dedup(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    httpx.put(f"{server.base}/api/blocklist", headers=headers,
+              json={"enabled": True, "patterns": ["www.bilibili.com", "douyin.com"]})
+    dev = _enroll(server, headers)
+    # Enrollment welcome already contains the normalized config.
+    assert dev.welcome["config"]["webMonitor"]["patterns"] == ["bilibili.com", "douyin.com"]
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    # Updating the rules pushes a fresh config to connected devices.
+    httpx.put(f"{server.base}/api/blocklist", headers=headers,
+              json={"enabled": True, "patterns": ["www.bilibili.com", "douyin.com", "https://www.kuaishou.com/x"]})
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and "kuaishou.com" in m["config"]["webMonitor"]["patterns"])
+    assert "kuaishou.com" in cfg["config"]["webMonitor"]["patterns"]
+    dev.ws.send({"type": "web:report", "items": [
+        {"host": "www.bilibili.com", "url": "https://www.bilibili.com/video/1", "title": "bilibili", "source": "history"},
+        {"host": "example.com", "url": "https://example.com", "source": "history"},
+        {"host": "live.douyin.com", "source": "dns"},
+    ]})
+    deadline = time.time() + 4
+    while time.time() < deadline:
+        st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+        web = [e for e in st["events"] if e["type"] == "web_alert"]
+        if len(web) >= 2:
+            break
+        time.sleep(0.1)
+    assert len(web) == 2
+    assert {e["data"]["host"] for e in web} == {"bilibili.com", "live.douyin.com"}
+    assert all(e["notify"] for e in web) and all(e["severity"] == "warning" for e in web)
+    # Duplicate host within the cooldown is ignored.
+    dev.ws.send({"type": "web:report", "items": [{"host": "bilibili.com", "source": "history"}]})
+    time.sleep(0.4)
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert len([e for e in st["events"] if e["type"] == "web_alert"]) == 2
+    # Disabled monitor ignores reports.
+    httpx.put(f"{server.base}/api/blocklist", headers=headers, json={"enabled": False, "patterns": ["qq.com"]})
+    dev.ws.send({"type": "web:report", "items": [{"host": "qq.com", "source": "history"}]})
+    time.sleep(0.4)
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert len([e for e in st["events"] if e["type"] == "web_alert"]) == 2
+
+
+def test_schedules_api_and_push(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    r = httpx.post(f"{server.base}/api/schedules", headers=headers,
+                   json={"name": "晚自习", "days": [1, 2, 3, 4, 5], "startTime": "17:00", "endTime": "18:20", "enabled": True})
+    assert r.status_code == 200, r.text
+    s = r.json()["schedule"]
+    assert s["days"] == [1, 2, 3, 4, 5]
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and len(m["config"]["schedules"]) == 1)
+    assert cfg["config"]["schedules"][0]["name"] == "晚自习"
+    # Invalid schedule rejected.
+    r = httpx.post(f"{server.base}/api/schedules", headers=headers,
+                   json={"name": "bad", "days": [], "startTime": "17:00", "endTime": "18:20"})
+    assert r.status_code == 400
+    r = httpx.post(f"{server.base}/api/schedules", headers=headers,
+                   json={"name": "bad", "days": [1], "startTime": "17:00", "endTime": "17:00"})
+    assert r.status_code == 400
+    # Toggle off pushes config again.
+    r = httpx.put(f"{server.base}/api/schedules/{s['id']}", headers=headers,
+                  json={"name": "晚自习", "days": [1, 2, 3, 4, 5], "startTime": "17:00", "endTime": "18:20", "enabled": False})
+    assert r.status_code == 200
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and m["config"]["schedules"][0]["enabled"] is False)
+    # Delete.
+    r = httpx.delete(f"{server.base}/api/schedules/{s['id']}", headers=headers)
+    assert r.status_code == 200
+    dev.ws.recv_until(lambda m: m["type"] == "config" and len(m["config"]["schedules"]) == 0)
+
+
+def test_lock_state_changes_with_schedule_while_connected(server):
+    """Create a schedule that covers 'now' and verify the device gets a lock message."""
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    start = (now - timedelta(minutes=5)).strftime("%H:%M")
+    end = (now + timedelta(minutes=10)).strftime("%H:%M")
+    days = [now.isoweekday()]
+    if end <= start:
+        end = "23:59"
+    r = httpx.post(f"{server.base}/api/schedules", headers=headers,
+                   json={"name": "当前时段", "days": days, "startTime": start, "endTime": end, "enabled": True})
+    assert r.status_code == 200, r.text
+    msg = dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is True, timeout=6)
+    assert msg["state"]["source"] == "schedule"
+
+
+def test_messages_delivery_and_history(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    r = httpx.post(f"{server.base}/api/messages", headers=headers, json={"title": "重要", "body": "请安静", "level": "important"})
+    assert r.status_code == 200
+    assert r.json()["delivered"] == 1
+    msg = dev.ws.recv_until(lambda m: m["type"] == "message")
+    assert msg["title"] == "重要" and msg["level"] == "important"
+    hist = httpx.get(f"{server.base}/api/messages", headers=headers).json()["messages"]
+    assert hist[0]["title"] == "重要" and hist[0]["delivered"] == 1
+
+
+def test_admin_ws_screen_streaming(server):
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    admin = WsClient(server, f"/ws/admin?token={token}")
+    ready = admin.recv_until(lambda m: m["type"] == "ready")
+    assert len(ready["devices"]) == 1
+    admin.send({"type": "screen:subscribe", "deviceIds": [dev.id]})
+    start = dev.ws.recv_until(lambda m: m["type"] == "screen:start")
+    assert start["intervalMs"] > 0
+    dev.ws.send({"type": "screen", "jpeg": "aGVsbG8=", "w": 480, "h": 270, "ts": iso(utcnow())})
+    frame = admin.recv_until(lambda m: m["type"] == "screen")
+    assert frame["deviceId"] == dev.id and frame["jpeg"] == "aGVsbG8="
+    admin.send({"type": "screen:unsubscribe", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "screen:stop")
+    admin.close()
+
+
+def test_events_read_and_filters(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    dev.close()
+    time.sleep(0.4)
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["unreadCount"] >= 1
+    evs = httpx.get(f"{server.base}/api/events?unread=true", headers=headers).json()["events"]
+    assert evs and evs[0]["type"] == "device_offline"
+    r = httpx.post(f"{server.base}/api/events/read", headers=headers, json={"all": True})
+    assert r.status_code == 200
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["unreadCount"] == 0
+    evs = httpx.get(f"{server.base}/api/events?types=device_offline", headers=headers).json()["events"]
+    assert all(e["type"] == "device_offline" for e in evs)
+
+
+def test_settings_and_device_rename_disable(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"lockNotice": "上课啦", "unlockDurationMinutes": 5})
+    assert r.status_code == 200
+    assert r.json()["settings"]["lockNotice"] == "上课啦"
+    r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"timezone": "Not/AZone"})
+    assert r.status_code == 400
+    r = httpx.patch(f"{server.base}/api/devices/{dev.id}", headers=headers, json={"name": "三排-12"})
+    assert r.json()["device"]["name"] == "三排-12"
+    r = httpx.patch(f"{server.base}/api/devices/{dev.id}", headers=headers, json={"disabled": True})
+    assert r.json()["device"]["disabled"] is True
+    blocked = dev.ws.recv_until(lambda m: m["type"] == "blocked")
+    assert blocked["type"] == "blocked"
+    dev.close()
+    # After delete, the device can re-enroll with the same machine id (same record is gone -> new record).
+    httpx.patch(f"{server.base}/api/devices/{dev.id}", headers=headers, json={"disabled": False})
+    r = httpx.delete(f"{server.base}/api/devices/{dev.id}", headers=headers)
+    assert r.status_code == 200
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["devices"] == []
+
+
+def test_install_scripts(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    env = httpx.get(f"{server.base}/api/enrollment", headers=headers).json()
+    ps = httpx.get(f"{server.base}/install.ps1")
+    assert ps.status_code == 200 and "Invoke-WebRequest" in ps.text
+    assert env["psCommand"].startswith("irm ") and env["cmdCommand"].startswith("powershell")
+    cmd = httpx.get(f"{server.base}/install.cmd")
+    assert cmd.status_code == 200 and "@echo off" in cmd.text
+    r = httpx.get(f"{server.base}/download/client")
+    assert r.status_code == 404
+    (server.tmp_path / "downloads" / "iLockClient-win32-x64.zip").write_bytes(b"PK\x03\x04fakezip")
+    r = httpx.get(f"{server.base}/download/client")
+    assert r.status_code == 200 and r.content.startswith(b"PK")
+
+
+def test_rate_limit_unlock_attempts(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "1234"})
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    for i in range(8):
+        dev.ws.send({"type": "unlock:attempt", "requestId": f"x{i}", "password": "bad"})
+        dev.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == f"x{i}")
+    dev.ws.send({"type": "unlock:attempt", "requestId": "x8", "password": "1234"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == "x8")
+    assert res["ok"] is False and "频繁" in res["error"]
+
+
+def test_lock_tamper_detection(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    httpx.post(f"{server.base}/api/devices/command", headers=headers, json={"action": "lock", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    # The grace period is 18s; manipulate the runtime's tracking to simulate time passing.
+    rt = server.app.state.rt
+    rt._lock_state_since[dev.id] = time.monotonic() - 30
+    dev.ws.send({"type": "state", "locked": False, "reason": "user-unlocked"})
+    deadline = time.time() + 4
+    found = None
+    while time.time() < deadline:
+        st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+        found = [e for e in st["events"] if e["type"] == "lock_tamper"]
+        if found:
+            break
+        time.sleep(0.1)
+    assert found and found[0]["severity"] == "danger"
+
+
+def test_static_web_served(server):
+    r = httpx.get(f"{server.base}/")
+    assert r.status_code == 200 and "ok" in r.text
+    assert r.headers.get("x-frame-options") == "DENY"
+
+
+def test_timezone_setting_affects_schedule(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    # Create an all-days window around the current hour in UTC+9 vs UTC-8; we just
+    # check that settings persist and a device receives the timezone in config.
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"timezone": "Asia/Tokyo"})
+    assert r.status_code == 200
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and m["config"]["timezone"] == "Asia/Tokyo")
+    assert cfg["config"]["timezone"] == "Asia/Tokyo"

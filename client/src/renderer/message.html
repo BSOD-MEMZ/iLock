@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: file: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta name="color-scheme" content="light dark">
+  <title>iLock 消息</title>
+  <link rel="stylesheet" href="vendor/compose-m3e.css">
+  <link rel="stylesheet" href="message.css">
+</head>
+<body>
+  <md-elevated-card class="msg-wrap" id="msg-wrap">
+    <div class="msg-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    </div>
+    <div class="msg-content">
+      <div class="msg-meta">
+        <span class="msg-from">老师消息</span>
+        <span class="msg-level" id="msg-level"></span>
+      </div>
+      <div class="msg-title" id="msg-title"></div>
+      <div class="msg-body" id="msg-body"></div>
+    </div>
+  </md-elevated-card>
+  <script src="vendor/material-web.js"></script>
+  <script src="message.js"></script>
+</body>
+</html>

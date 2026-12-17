@@ -1,0 +1,19 @@
+{
+  "name": "ilock-client",
+  "productName": "iLockClient",
+  "version": "0.1.0",
+  "private": true,
+  "description": "iLock 教室学生端",
+  "main": "src/main/index.js",
+  "author": "iLock",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/shared.test.js",
+    "pack": "node scripts/pack.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "archiver": "^7.0.1",
+    "electron": "^45.7.0"
+  }
+}

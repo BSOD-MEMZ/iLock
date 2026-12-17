@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: file: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta name="color-scheme" content="light dark">
+  <title>iLock 学生端设置</title>
+  <link rel="stylesheet" href="vendor/compose-m3e.css">
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <div class="settings-app">
+    <header class="st-head">
+      <div class="st-brand">
+        <span class="st-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="22" height="22"><path d="M32 15a12 12 0 0 0-12 12v7h-3v16h30V34h-3v-7a12 12 0 0 0-12-12zm0 6a6 6 0 0 1 6 6v7H26v-7a6 6 0 0 1 6-6zm-2 14h4v5h-4z" fill="currentColor"/></svg>
+        </span>
+        <div class="st-title">
+          <strong>iLock 设置</strong>
+          <span id="st-device-label">本机外观与连接设置</span>
+        </div>
+      </div>
+      <div class="st-status">
+        <span class="st-pill" id="st-conn-pill"><i></i><span id="st-conn-text">连接中…</span></span>
+        <md-outlined-button class="st-btn ghost" id="st-reset">恢复默认</md-outlined-button>
+        <md-filled-button class="st-btn primary" id="st-done">完成</md-filled-button>
+      </div>
+    </header>
+
+    <div class="st-body">
+      <nav class="st-nav" id="st-nav" aria-label="设置分区">
+        <button class="st-tab active" data-panel="appearance">
+          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor"/><path d="M21 15l-5-5L5 20"/></svg></span>
+          <span class="st-tab-label">外观</span>
+        </button>
+        <button class="st-tab" data-panel="widgets">
+          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="3"/><rect x="13" y="3" width="8" height="8" rx="3"/><rect x="3" y="13" width="8" height="8" rx="3"/><rect x="13" y="13" width="8" height="8" rx="3"/></svg></span>
+          <span class="st-tab-label">组件</span>
+        </button>
+        <button class="st-tab" data-panel="behavior">
+          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+          <span class="st-tab-label">行为</span>
+        </button>
+        <button class="st-tab" data-panel="connection">
+          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg></span>
+          <span class="st-tab-label">连接</span>
+        </button>
+        <button class="st-tab" data-panel="apps">
+          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg></span>
+          <span class="st-tab-label">应用</span>
+        </button>
+        <button class="st-tab" data-panel="status">
+          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg></span>
+          <span class="st-tab-label">状态</span>
+        </button>
+      </nav>
+
+      <main class="st-main">
+        <!-- 外观 -->
+        <section class="st-panel" data-panel="appearance">
+          <div class="st-preview-wrap">
+            <div class="st-preview" id="preview-frame">
+              <div class="preview-canvas">
+                <div class="wp"><div class="wallpaper"></div><div class="wallpaper-dim"></div></div>
+                <div class="pv-content">
+                  <div class="pv-top">
+                    <span id="pv-school">iLock 课堂</span>
+                    <span class="pv-status"><i></i>已连接</span>
+                  </div>
+                  <div class="pv-main">
+                    <div class="pv-left">
+                      <div class="pv-date" id="pv-date"></div>
+                      <div class="pv-clock" id="pv-clock"><span>17</span><span>42</span></div>
+                      <div class="pv-notice" id="pv-notice">上课时间，请专注课堂</div>
+                      <div class="pv-widget" id="pv-card-next">
+                        <div class="pv-card-h">锁定计划</div>
+                        <div class="pv-next" id="pv-next"></div>
+                      </div>
+                    </div>
+                    <div class="pv-right">
+                      <div class="pv-notif-card" id="pv-card-msg">
+                        <span class="pv-notif-ico">
+                          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                        </span>
+                        <div class="pv-notif-text">
+                          <span class="pv-notif-app">老师消息 · 09:41</span>
+                          <b>请保持课堂安静</b>
+                          <span>课间休息即将结束，请回到座位。</span>
+                        </div>
+                      </div>
+                      <div class="pv-notif-card" id="pv-card-sys">
+                        <span class="pv-notif-ico">i</span>
+                        <div class="pv-notif-text">
+                          <span class="pv-notif-app">系统通知 · 09:40</span>
+                          <b>新通知会显示在这里</b>
+                          <span>手机 / 系统通知会以同样的卡片样式出现。</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pv-foot">
+                    <svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="3"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+                    <span>输入密码解锁</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="st-hint">预览仅供参考，实际效果以锁屏界面为准。学生可以在锁屏界面看到同样的「输入密码解锁」入口。</p>
+          </div>
+
+          <md-elevated-card class="st-section">
+            <h3>壁纸</h3>
+            <div class="wp-grid" id="wp-grid"></div>
+            <div class="custom-wp hidden" id="custom-wp">
+              <div class="st-field inline">
+                <span>自定义图片地址</span>
+                <md-outlined-text-field id="wp-url" type="text" aria-label="自定义图片地址" placeholder="https://... 或 file:///...（也可点击右侧按钮选择本地图片）"></md-outlined-text-field>
+              </div>
+              <div class="row">
+                <md-outlined-button class="st-btn ghost sm" id="wp-pick">选择本地图片…</md-outlined-button>
+                <md-filled-tonal-button class="st-btn tonal sm" id="wp-apply">应用地址</md-filled-tonal-button>
+              </div>
+              <p class="st-hint">本地图片会复制到学生端数据目录，断开网络也能显示。图片仅用作锁屏壁纸，不会上传到服务器。</p>
+            </div>
+          </md-elevated-card>
+
+          <md-elevated-card class="st-section">
+            <h3>主题与质感</h3>
+            <div class="grid2">
+              <div class="st-field">
+                <span>主题</span>
+                <md-outlined-segmented-button-set id="theme-seg" aria-label="主题">
+                  <md-outlined-segmented-button data-v="auto" label="跟随壁纸" selected></md-outlined-segmented-button>
+                  <md-outlined-segmented-button data-v="dark" label="深色"></md-outlined-segmented-button>
+                  <md-outlined-segmented-button data-v="light" label="浅色"></md-outlined-segmented-button>
+                </md-outlined-segmented-button-set>
+              </div>
+              <div class="st-field">
+                <span>强调色 / 莫奈取色</span>
+                <div class="accent-row" id="accent-row"></div>
+                <p class="st-hint" style="margin-top:4px">选择壁纸取色后，更换壁纸会自动用 Monet 重新生成整套 Material You 配色；也可固定某个强调色。</p>
+              </div>
+            </div>
+            <div class="sliders">
+              <label class="slider-field"><span>毛玻璃强度</span><md-slider id="s-glass" min="8" max="90" step="1" aria-label="毛玻璃强度"></md-slider><output id="o-glass"></output></label>
+              <label class="slider-field"><span>壁纸虚化</span><md-slider id="s-blur" min="0" max="24" step="1" aria-label="壁纸虚化"></md-slider><output id="o-blur"></output></label>
+              <label class="slider-field"><span>壁纸压暗</span><md-slider id="s-dim" min="0" max="85" step="1" aria-label="壁纸压暗"></md-slider><output id="o-dim"></output></label>
+            </div>
+          </md-elevated-card>
+        </section>
+
+        <!-- 锁屏组件 -->
+        <section class="st-panel hidden" data-panel="widgets">
+          <md-elevated-card class="st-section">
+            <h3>显示在锁屏上的组件</h3>
+            <p class="st-hint">关闭后对应组件不会显示，但不会影响锁定与解锁功能。</p>
+            <div class="toggle-list" id="widget-toggles"></div>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>时钟</h3>
+            <div class="grid2">
+              <div class="toggle-line"><span>24 小时制</span><md-switch id="t-clock24" aria-label="24 小时制"></md-switch></div>
+              <div class="toggle-line"><span>显示秒数</span><md-switch id="t-seconds" aria-label="显示秒数"></md-switch></div>
+            </div>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>自定义文字</h3>
+            <div class="st-field inline">
+              <span>显示在锁屏寄语下方的一句短句（留空则不显示）</span>
+              <md-outlined-text-field id="custom-text" type="text" aria-label="自定义短句" placeholder="例如：专注当下，不负时光"></md-outlined-text-field>
+            </div>
+          </md-elevated-card>
+        </section>
+
+        <!-- 锁屏行为 -->
+        <section class="st-panel hidden" data-panel="behavior">
+          <md-elevated-card class="st-section">
+            <h3>窗口行为</h3>
+            <div class="toggle-line">
+              <span><b>锁定界面置顶显示</b><small>开启后锁屏会覆盖其他软件；关闭后锁屏全屏但不置顶，ClassIsland 等提示可以浮在锁屏上方。</small></span>
+              <md-switch id="t-always-on-top" aria-label="锁定界面置顶显示"></md-switch>
+            </div>
+            <div class="toggle-line">
+              <span><b>尽量保持锁屏焦点</b><small>在锁定时阻止 Alt+Tab 等切出（仅尽力而为，不是安全边界）。</small></span>
+              <md-switch id="t-keep-focus" aria-label="尽量保持锁屏焦点"></md-switch>
+            </div>
+            <p class="st-hint">按管理员要求，锁定界面全屏显示且默认不置顶，避免遮挡 ClassIsland 等课堂软件；你可以根据需要自行开启置顶。</p>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>解锁</h3>
+            <div class="st-note" id="unlock-note">管理员未开启学生密码解锁。</div>
+            <p class="st-hint">解锁密码由管理员在服务端设置。解锁成功后会通知老师，并按照管理员设置的时长恢复锁定。</p>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>设备快捷操作</h3>
+            <div class="row">
+              <md-outlined-button class="st-btn ghost sm" id="btn-quick-shutdown">关闭计算机</md-outlined-button>
+              <md-outlined-button class="st-btn ghost sm" id="btn-quick-restart">重启计算机</md-outlined-button>
+            </div>
+            <p class="st-hint">这些操作会立即执行；如果锁屏中有提示，请确认后再操作。</p>
+          </md-elevated-card>
+        </section>
+
+        <!-- 服务器连接 -->
+        <section class="st-panel hidden" data-panel="connection">
+          <md-elevated-card class="st-section">
+            <h3>服务器地址</h3>
+            <div class="st-field inline">
+              <span>iLock 服务端地址（例如 http://192.168.1.10:8000）</span>
+              <md-outlined-text-field id="conn-url" type="text" aria-label="服务器地址" placeholder="http://192.168.1.10:8000"></md-outlined-text-field>
+            </div>
+            <div class="row">
+              <md-filled-button class="st-btn primary sm" id="conn-save">保存并重连</md-filled-button>
+              <md-outlined-button class="st-btn ghost sm" id="conn-reconnect">立即重连</md-outlined-button>
+            </div>
+            <p class="st-hint">修改服务器地址后，本机将使用新的服务器进行设备登记。普通学生无需修改此设置。</p>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>连接信息</h3>
+            <div class="kv-grid" id="conn-info"></div>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>自动启动</h3>
+            <div class="toggle-line"><span><b>开机自动启动学生端</b><small>安装脚本通常会写入开机启动项；如需关闭可在此取消。</small></span><md-switch id="t-autostart" aria-label="开机自动启动学生端" selected></md-switch></div>
+          </md-elevated-card>
+        </section>
+
+        <!-- 应用 -->
+        <section class="st-panel hidden" data-panel="apps">
+          <md-elevated-card class="st-section">
+            <h3>应用列表</h3>
+            <p class="st-hint">这里列出开始菜单中的应用，点击可在解锁状态下直接启动。搜索框可快速筛选。</p>
+            <div class="row">
+              <md-outlined-text-field id="apps-search" class="st-input" type="search" aria-label="搜索应用" placeholder="搜索应用…">
+                <svg slot="leading-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              </md-outlined-text-field>
+              <md-outlined-button class="st-btn ghost sm" id="apps-refresh">刷新</md-outlined-button>
+            </div>
+            <div class="app-grid" id="apps-grid"></div>
+          </md-elevated-card>
+        </section>
+
+        <!-- 运行状态 -->
+        <section class="st-panel hidden" data-panel="status">
+          <md-elevated-card class="st-section">
+            <h3>运行状态</h3>
+            <div class="kv-grid" id="status-grid"></div>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>最近老师消息</h3>
+            <div class="st-messages" id="st-messages"></div>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>最近系统通知</h3>
+            <div class="st-messages" id="st-toasts"></div>
+          </md-elevated-card>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script src="vendor/material-web.js"></script>
+  <script src="vendor/monet.js"></script>
+  <script src="../shared/blocklist.js"></script>
+  <script src="../shared/schedule.js"></script>
+  <script src="../shared/presets.js"></script>
+  <script src="appearance.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

@@ -1,0 +1,983 @@
+"""Core runtime: device connections, admin connections, lock evaluation,
+notifications and command dispatch.
+
+Everything that mutates connection state runs on the asyncio event loop.
+SQLite calls are short and synchronous.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from . import schedule_engine
+from .blocklist import host_matches, normalize_host, normalize_patterns
+from .config import Config
+from .db import Database
+from .lock_state import (
+    compute_lock,
+    override_expired,
+    payload_for_client,
+    relevant_schedules,
+)
+from .security import hash_token, new_device_secret, new_token, safe_compare, verify_password
+from .timeutil import get_zone, iso, iso_opt, parse_iso, utcnow
+
+log = logging.getLogger("ilock.runtime")
+
+EVENT_SEVERITIES = {"info", "warning", "danger"}
+
+# Human readable labels used inside alert bodies.
+SOURCE_LABELS = {"history": "浏览器历史记录", "dns": "DNS 缓存", "window": "窗口标题"}
+
+
+@dataclass
+class DeviceConn:
+    device_id: str
+    ws: Any
+    ip: str | None = None
+    version: str | None = None
+    last_seen: float = field(default_factory=time.monotonic)
+    connected_at: float = field(default_factory=time.monotonic)
+    screen_active: bool = False
+    unlock_attempts: deque = field(default_factory=lambda: deque(maxlen=32))
+    last_state_report: dict | None = None
+    lock_since: float = field(default_factory=time.monotonic)
+
+
+@dataclass(eq=False)
+class AdminConn:
+    ws: Any
+    admin_id: int
+    username: str
+    subscribed: set[str] = field(default_factory=set)
+
+
+@dataclass
+class PendingUnlock:
+    request_id: str
+    conn: DeviceConn
+    future: asyncio.Future
+
+
+def _row_dict(row) -> dict:
+    return dict(row) if row is not None else {}
+
+
+class Runtime:
+    def __init__(self, db: Database, cfg: Config, data_dir: Path, downloads_dir: Path | None = None):
+        self.db = db
+        self.cfg = cfg
+        self.data_dir = Path(data_dir)
+        self.downloads_dir = Path(downloads_dir) if downloads_dir else (self.data_dir.parent / "static" / "downloads")
+        self.connections: dict[str, DeviceConn] = {}
+        self.admins: set[AdminConn] = set()
+        self.pending_unlocks: dict[str, PendingUnlock] = {}
+        self._last_lock_payload: dict[str, str] = {}
+        self._last_ping = 0.0
+        self._ticker_task: asyncio.Task | None = None
+        self._web_alert_seen: dict[tuple[str, str, str], float] = {}
+        self._tamper_seen: dict[str, float] = {}
+        self._lock_state_since: dict[str, float] = {}
+        self._unlock_request_seen: dict[str, float] = {}
+        self._unlock_rate: dict[str, list[float]] = defaultdict(list)
+        self._screen_subs: dict[str, set[AdminConn]] = defaultdict(set)
+        self._stopping = False
+        self.started_at = utcnow()
+
+    # ------------------------------------------------------------------ utils
+    @property
+    def tz(self):
+        return get_zone(str(self.cfg.get("timezone", "Asia/Shanghai")))
+
+    def now(self) -> datetime:
+        return utcnow()
+
+    def client_config(self) -> dict[str, Any]:
+        schedules = self.list_schedules()
+        return {
+            "schedules": [
+                {
+                    "id": s["id"],
+                    "name": s["name"],
+                    "days": sorted(schedule_engine.parse_days(s["days"])),
+                    "startTime": s["start_time"],
+                    "endTime": s["end_time"],
+                    "enabled": bool(s["enabled"]),
+                }
+                for s in schedules
+            ],
+            "timezone": self.cfg.get("timezone", "Asia/Shanghai"),
+            "lockNotice": self.cfg.get("lock_notice", ""),
+            "webMonitor": {
+                "enabled": bool(self.cfg.get("web_monitor_enabled", True)),
+                "patterns": list(self.cfg.get("blocklist", []) or []),
+            },
+            "schoolName": self.cfg.get("school_name", "iLock 课堂"),
+            "unlockEnabled": bool(self.cfg.get("unlock_password_hash", "")),
+            "unlockDurationMinutes": int(self.cfg.get("unlock_duration_minutes", 15) or 15),
+            "serverTime": iso(self.now()),
+        }
+
+    async def restart_screen_streams(self) -> None:
+        """Re-apply screen stream settings to streams that are already running."""
+        for device_id, conn in list(self.connections.items()):
+            if conn.screen_active:
+                await self._send(conn, {"type": "screen:stop"})
+                conn.screen_active = False
+                await self._send_screen_control(device_id, True)
+
+    # -------------------------------------------------------------- schedules
+    @staticmethod
+    def _schedule_row_to_public(row, next_start: str | None = None, active: bool = False) -> dict[str, Any]:
+        days = schedule_engine.parse_days(row["days"])
+        device_ids = None
+        try:
+            if row["device_ids"]:
+                parsed = json.loads(row["device_ids"])
+                if parsed:
+                    device_ids = [str(i) for i in parsed]
+        except Exception:
+            device_ids = None
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "days": sorted(days),
+            "startTime": row["start_time"],
+            "endTime": row["end_time"],
+            "enabled": bool(row["enabled"]),
+            "deviceIds": device_ids,
+            "nextStart": next_start,
+            "active": active,
+            "createdAt": row["created_at"],
+            "updatedAt": row["updated_at"],
+        }
+
+    def list_schedules(self) -> list[dict[str, Any]]:
+        """Schedules in engine format (plus no UI extras). Used by evaluation."""
+        rows = self.db.query("SELECT * FROM schedules ORDER BY id")
+        return [dict(r) for r in rows]
+
+    def schedules_public(self) -> list[dict[str, Any]]:
+        now = self.now()
+        tz = self.tz
+        local_now = now.astimezone(tz)
+        rows = self.db.query("SELECT * FROM schedules ORDER BY id")
+        out = []
+        for row in rows:
+            d = dict(row)
+            enabled = bool(d["enabled"])
+            next_start = None
+            active = False
+            if enabled:
+                wins = schedule_engine.active_windows([d], local_now, tz)
+                active = bool(wins)
+                if not active:
+                    w = schedule_engine.next_window_start([d], local_now, tz)
+                    next_start = iso_opt(w.starts_at) if w else None
+                else:
+                    next_start = iso_opt(max(w.ends_at for w in wins))
+            out.append(self._schedule_row_to_public(row, next_start, active))
+        return out
+
+    def remove_stale_override(self, device: dict) -> dict:
+        """Clear an expired manual override and return the (possibly updated) device."""
+        schedules = self.list_schedules()
+        tz = self.tz
+        now = self.now()
+        if not device.get("override_state"):
+            return device
+        relevant = relevant_schedules(schedules, device)
+        if not override_expired(device, relevant, now, tz):
+            return device
+        self.db.execute(
+            "UPDATE devices SET override_state = NULL, override_until = NULL, override_set_at = NULL WHERE id = ?",
+            (device["id"],),
+        )
+        updated = dict(device)
+        updated.update(override_state=None, override_until=None, override_set_at=None)
+        return updated
+
+    # ---------------------------------------------------------------- devices
+    def device_public(self, row, schedules: list[dict] | None = None) -> dict[str, Any]:
+        device = self.remove_stale_override(dict(row)) if row["override_state"] else dict(row)
+        if schedules is None:
+            schedules = self.list_schedules()
+        state = compute_lock(device, schedules, self.now(), self.tz)
+        info = {}
+        try:
+            info = json.loads(device.get("info") or "{}")
+        except Exception:
+            info = {}
+        conn = self.connections.get(device["id"])
+        payload = {
+            "id": device["id"],
+            "name": device["name"],
+            "hostname": device.get("hostname"),
+            "username": device.get("username"),
+            "osInfo": device.get("os_info"),
+            "ip": device.get("ip"),
+            "clientVersion": device.get("client_version"),
+            "machineId": device.get("machine_id"),
+            "online": bool(conn is not None),
+            "connectedAt": device.get("connected_at") if conn is not None else None,
+            "lastSeen": device.get("last_seen"),
+            "firstSeen": device.get("first_seen"),
+            "disabled": bool(device.get("disabled")),
+            "reportedLocked": None if device.get("reported_locked") is None else bool(device["reported_locked"]),
+            "reportedReason": device.get("reported_reason"),
+            "reportedAt": device.get("reported_at"),
+            "expectOfflineUntil": device.get("expect_offline_until"),
+            "expectOfflineReason": device.get("expect_offline_reason"),
+            "info": info,
+            "lock": payload_for_client(state),
+        }
+        return payload
+
+    def get_device_row(self, device_id: str):
+        return self.db.query_one("SELECT * FROM devices WHERE id = ?", (device_id,))
+
+    def device_public_by_id(self, device_id: str) -> dict | None:
+        row = self.get_device_row(device_id)
+        if row is None:
+            return None
+        return self.device_public(row)
+
+    async def push_device(self, device_id: str) -> None:
+        payload = self.device_public_by_id(device_id)
+        if payload is None:
+            return
+        await self.broadcast_admin({"type": "device", "device": payload})
+
+    async def broadcast_admin(self, msg: dict) -> None:
+        dead = []
+        for admin in list(self.admins):
+            try:
+                await admin.ws.send_json(msg)
+            except Exception:
+                dead.append(admin)
+        for admin in dead:
+            await self.drop_admin(admin)
+
+    async def drop_admin(self, admin: AdminConn | None) -> None:
+        if admin is None:
+            return
+        if admin in self.admins:
+            self.admins.discard(admin)
+        for device_id in list(admin.subscribed):
+            subs = self._screen_subs.get(device_id)
+            if subs and admin in subs:
+                subs.discard(admin)
+                if not subs:
+                    self._screen_subs.pop(device_id, None)
+                    await self._send_screen_control(device_id, False)
+        admin.subscribed.clear()
+
+    # ----------------------------------------------------------------- events
+    async def add_event(
+        self,
+        type_: str,
+        title: str,
+        body: str = "",
+        severity: str = "info",
+        device_id: str | None = None,
+        data: dict | None = None,
+        notify: bool = False,
+    ) -> dict[str, Any]:
+        if severity not in EVENT_SEVERITIES:
+            severity = "info"
+        ts = iso(self.now())
+        cur = self.db.execute(
+            "INSERT INTO events(ts, type, severity, title, body, device_id, data, notify, read) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
+            (ts, type_, severity, title, body, device_id, json.dumps(data, ensure_ascii=False) if data else None, 1 if notify else 0),
+        )
+        event = {
+            "id": cur.lastrowid,
+            "ts": ts,
+            "type": type_,
+            "severity": severity,
+            "title": title,
+            "body": body,
+            "deviceId": device_id,
+            "data": data or None,
+            "notify": bool(notify),
+            "read": False,
+        }
+        await self.broadcast_admin({"type": "event", "event": event})
+        return event
+
+    @staticmethod
+    def event_public(row) -> dict[str, Any]:
+        data = None
+        try:
+            data = json.loads(row["data"]) if row["data"] else None
+        except Exception:
+            data = None
+        return {
+            "id": row["id"],
+            "ts": row["ts"],
+            "type": row["type"],
+            "severity": row["severity"],
+            "title": row["title"],
+            "body": row["body"],
+            "deviceId": row["device_id"],
+            "data": data,
+            "notify": bool(row["notify"]),
+            "read": bool(row["read"]),
+        }
+
+    # ----------------------------------------------------------- device hello
+    async def register_device(self, ws, hello: dict) -> DeviceConn | str:
+        """Register or reconnect a device.
+
+        Returns a DeviceConn on success, or an error code string:
+        ``auth_invalid`` / ``enroll_denied`` / ``disabled``.
+        """
+        now = self.now()
+        now_iso = iso(now)
+        device_id = str(hello.get("deviceId") or "").strip()
+        secret = str(hello.get("secret") or "").strip()
+        machine_id = str(hello.get("machineId") or "").strip() or None
+        hostname = str(hello.get("hostname") or "").strip()[:120] or None
+        username = str(hello.get("username") or "").strip()[:120] or None
+        os_info = str(hello.get("os") or "").strip()[:200] or None
+        version = str(hello.get("version") or "").strip()[:40] or None
+        info = hello.get("info") if isinstance(hello.get("info"), dict) else {}
+        ip = hello.get("ip") or (ws.client.host if getattr(ws, "client", None) else None)
+        reported_name = str(hello.get("name") or "").strip()[:80] or None
+
+        creds_ok = False
+        row = None
+        if device_id and secret:
+            row = self.get_device_row(device_id)
+            if row is not None and row["secret_hash"] and safe_compare(hash_token(secret), row["secret_hash"]):
+                creds_ok = True
+
+        if not creds_ok:
+            enrollment_key = str(self.cfg.get("enrollment_key", "") or "")
+            provided = str(hello.get("enrollmentKey") or "")
+            if enrollment_key and not (provided and safe_compare(provided, enrollment_key)):
+                return "auth_invalid" if (device_id and secret) else "enroll_denied"
+            # Reuse an existing record for the same machine (re-install / server
+            # reset) or create a new one.
+            row = None
+            if machine_id:
+                row = self.db.query_one(
+                    "SELECT * FROM devices WHERE machine_id = ? ORDER BY first_seen LIMIT 1", (machine_id,)
+                )
+            is_new = row is None
+            if is_new:
+                device_id = "d" + new_token(9).replace("-", "").replace("_", "")[:12]
+                secret = new_device_secret()
+                name = reported_name or hostname or f"学生机-{device_id[-4:].upper()}"
+                self.db.execute(
+                    "INSERT INTO devices(id, secret_hash, machine_id, name, hostname, username, os_info, ip, "
+                    "client_version, online, connected_at, last_seen, first_seen, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)",
+                    (device_id, hash_token(secret), machine_id, name, hostname, username, os_info, ip,
+                     version, now_iso, now_iso, now_iso),
+                )
+            else:
+                device_id = row["id"]
+                secret = new_device_secret()
+                self.db.execute(
+                    "UPDATE devices SET secret_hash = ?, machine_id = ?, hostname = ?, username = ?, os_info = ?, "
+                    "client_version = ?, ip = ? WHERE id = ?",
+                    (hash_token(secret), machine_id, hostname, username, os_info, version, ip, device_id),
+                )
+            row = self.get_device_row(device_id)
+            if row["disabled"]:
+                return "disabled"
+        else:
+            if row["disabled"]:
+                return "disabled"
+            self.db.execute(
+                "UPDATE devices SET hostname = ?, username = ?, os_info = ?, client_version = ?, ip = ? WHERE id = ?",
+                (hostname, username, os_info, version, ip, device_id),
+            )
+            row = self.get_device_row(device_id)
+            # creds_ok with enrolled credentials: send no new secret.
+            secret = ""
+
+        # Replace an existing connection for this device id.
+        old = self.connections.get(device_id)
+        if old is not None:
+            try:
+                await old.ws.close(code=4000)
+            except Exception:
+                pass
+        conn = DeviceConn(device_id=device_id, ws=ws, ip=ip, version=version)
+        self.connections[device_id] = conn
+        now_iso = iso(now)
+        self.db.execute(
+            "UPDATE devices SET online = 1, connected_at = ?, last_seen = ?, ip = ?, info = ?, "
+            "expect_offline_until = NULL, expect_offline_reason = NULL WHERE id = ?",
+            (now_iso, now_iso, ip, json.dumps(info, ensure_ascii=False), device_id),
+        )
+        row = self.get_device_row(device_id)
+        self._lock_state_since[device_id] = time.monotonic()
+        # welcome
+        state = compute_lock(dict(row), self.list_schedules(), now, self.tz)
+        await ws.send_json(
+            {
+                "type": "welcome",
+                "deviceId": device_id,
+                "secret": secret,
+                "serverTime": now_iso,
+                "state": payload_for_client(state),
+                "config": self.client_config(),
+            }
+        )
+        first_time = row["first_seen"] == now_iso
+        await self.add_event(
+            "device_online",
+            "学生机已上线" if not first_time else "新学生机已加入",
+            f"{row['name']}（{ip or '未知 IP'}）已连接到服务器。",
+            "info",
+            device_id,
+            {"name": row["name"], "ip": ip, "version": version},
+        )
+        await self.push_device(device_id)
+        return conn
+
+    async def device_disconnected(self, conn: DeviceConn) -> None:
+        if self.connections.get(conn.device_id) is conn:
+            del self.connections[conn.device_id]
+        else:
+            # Replaced by a newer connection; nothing else to do.
+            return
+        self._screen_subs.pop(conn.device_id, None)
+        now = self.now()
+        now_iso = iso(now)
+        row = self.get_device_row(conn.device_id)
+        if row is None:
+            return
+        self.db.execute("UPDATE devices SET online = 0, last_seen = ?, connected_at = NULL WHERE id = ?",
+                        (now_iso, conn.device_id))
+        row = self.get_device_row(conn.device_id)
+        expected_until = parse_iso(row["expect_offline_until"])
+        expected = expected_until is not None and expected_until > now
+        reason = row["expect_offline_reason"]
+        self.db.execute(
+            "UPDATE devices SET expect_offline_until = NULL, expect_offline_reason = NULL WHERE id = ?",
+            (conn.device_id,),
+        )
+        if expected:
+            label = {"shutdown": "关机", "restart": "重启"}.get(str(reason), "离线")
+            await self.add_event(
+                "device_offline",
+                f"学生机已{label}",
+                f"{row['name']} 按管理员的指令{label}。",
+                "info",
+                conn.device_id,
+                {"expected": True, "reason": reason},
+                notify=False,
+            )
+        else:
+            await self.add_event(
+                "device_offline",
+                "学生机已离线",
+                f"{row['name']} 与服务器断开连接，请检查网络或设备状态。",
+                "warning",
+                conn.device_id,
+                {"expected": False, "lastSeen": row["last_seen"]},
+                notify=True,
+            )
+        await self.push_device(conn.device_id)
+
+    # ---------------------------------------------------------- device msgs
+    async def handle_device_message(self, conn: DeviceConn, msg: dict) -> None:
+        t = msg.get("type")
+        if t == "heartbeat":
+            # last_seen was refreshed by the WS loop.
+            return
+        if t == "state":
+            await self._handle_state_report(conn, msg)
+            return
+        if t == "screen":
+            await self._handle_screen_frame(conn, msg)
+            return
+        if t == "unlock:attempt":
+            await self._handle_unlock_attempt(conn, msg)
+            return
+        if t == "unlock:request":
+            await self._handle_unlock_request(conn, msg)
+            return
+        if t == "web:report":
+            await self._handle_web_report(conn, msg)
+            return
+        if t == "ack":
+            await self._handle_ack(conn, msg)
+            return
+        if t == "log":
+            log.info("device %s: %s", conn.device_id, str(msg.get("message"))[:500])
+            return
+
+    async def _handle_state_report(self, conn: DeviceConn, msg: dict) -> None:
+        now = self.now()
+        locked = msg.get("locked")
+        locked_bool = None if locked is None else bool(locked)
+        reason = str(msg.get("reason") or "")[:80] or None
+        self.db.execute(
+            "UPDATE devices SET reported_locked = ?, reported_reason = ?, reported_at = ? WHERE id = ?",
+            (None if locked_bool is None else (1 if locked_bool else 0), reason, iso(now), conn.device_id),
+        )
+        await self.push_device(conn.device_id)
+        row = self.get_device_row(conn.device_id)
+        if row is None or locked_bool is None:
+            return
+        expected = compute_lock(dict(row), self.list_schedules(), now, self.tz).locked
+        grace = 18.0
+        since = self._lock_state_since.get(conn.device_id, 0.0)
+        if expected != locked_bool and time.monotonic() - since > grace:
+            last = self._tamper_seen.get(conn.device_id, 0.0)
+            if time.monotonic() - last > 120:
+                self._tamper_seen[conn.device_id] = time.monotonic()
+                if expected and not locked_bool:
+                    title = "学生机未处于锁定状态"
+                    body = f"{row['name']} 应在锁定中，但客户端报告锁屏未生效，请检查。"
+                else:
+                    title = "学生机锁定状态异常"
+                    body = f"{row['name']} 应已解锁，但客户端仍报告处于锁定状态。"
+                await self.add_event(
+                    "lock_tamper", title, body, "danger", conn.device_id,
+                    {"expected": expected, "reported": locked_bool, "reason": reason}, notify=True,
+                )
+
+    async def _handle_screen_frame(self, conn: DeviceConn, msg: dict) -> None:
+        subs = self._screen_subs.get(conn.device_id)
+        if not subs:
+            return
+        data = msg.get("jpeg")
+        if not isinstance(data, str) or len(data) > 3_000_000:
+            return
+        out = {
+            "type": "screen",
+            "deviceId": conn.device_id,
+            "jpeg": data,
+            "w": msg.get("w"),
+            "h": msg.get("h"),
+            "ts": msg.get("ts") or iso(self.now()),
+        }
+        dead = []
+        for admin in list(subs):
+            try:
+                await admin.ws.send_json(out)
+            except Exception:
+                dead.append(admin)
+        for admin in dead:
+            await self.drop_admin(admin)
+
+    async def _handle_unlock_request(self, conn: DeviceConn, msg: dict) -> None:
+        """A locked student pressed the LineageOS emergency-slot button.
+
+        The request is surfaced to administrators as a high-priority event;
+        unlocking still goes through the normal device command path so the
+        lock-state machine and audit trail remain authoritative.
+        """
+        request_id = msg.get("requestId")
+        row = self.get_device_row(conn.device_id)
+        if row is None:
+            await self._send(conn, {"type": "unlock:request:result", "requestId": request_id,
+                                    "ok": False, "error": "设备未登记"})
+            return
+        now_mono = time.monotonic()
+        last = self._unlock_request_seen.get(conn.device_id, -1e9)
+        if now_mono - last < 15:
+            await self._send(conn, {"type": "unlock:request:result", "requestId": request_id,
+                                    "ok": False, "error": "已向老师发送过申请，请稍候"})
+            return
+        self._unlock_request_seen[conn.device_id] = now_mono
+        await self.add_event(
+            "unlock_request",
+            "学生请求解锁",
+            f"{row['name']} 在锁屏界面请求解锁，请确认是否允许。",
+            "warning",
+            conn.device_id,
+            {"requestId": request_id},
+            notify=True,
+        )
+        await self._send(conn, {"type": "unlock:request:result", "requestId": request_id,
+                                "ok": True, "message": "已通知老师，请稍候"})
+
+    async def _handle_unlock_attempt(self, conn: DeviceConn, msg: dict) -> None:
+        request_id = msg.get("requestId")
+        password = str(msg.get("password") or "")
+        now_mono = time.monotonic()
+        attempts = [t for t in conn.unlock_attempts if now_mono - t < 60]
+        conn.unlock_attempts.clear()
+        conn.unlock_attempts.extend(attempts)
+        if len(attempts) >= 8:
+            await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
+                                    "error": "尝试过于频繁，请稍后再试"})
+            return
+        stored = str(self.cfg.get("unlock_password_hash", "") or "")
+        if not stored:
+            await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
+                                    "error": "管理员尚未设置学生解锁密码"})
+            return
+        if not password or not verify_password(password, stored):
+            conn.unlock_attempts.append(now_mono)
+            await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
+                                    "error": "密码不正确"})
+            return
+        now = self.now()
+        minutes = int(self.cfg.get("unlock_duration_minutes", 15) or 15)
+        until = now + timedelta(minutes=max(1, min(minutes, 24 * 60)))
+        self.db.execute(
+            "UPDATE devices SET override_state = 'unlock', override_until = ?, override_set_at = ? WHERE id = ?",
+            (iso(until), iso(now), conn.device_id),
+        )
+        row = self.get_device_row(conn.device_id)
+        await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": True,
+                                "unlockUntil": iso(until)})
+        await self.add_event(
+            "password_unlock",
+            "学生机已使用密码解锁",
+            f"{row['name']} 通过学生解锁密码解除了锁定，{minutes} 分钟后恢复（若届时处于计划时段）。",
+            "warning",
+            conn.device_id,
+            {"unlockUntil": iso(until), "minutes": minutes},
+            notify=True,
+        )
+        await self.evaluate_device(conn.device_id, force_payload_push=True)
+        await self.push_device(conn.device_id)
+
+    async def _handle_web_report(self, conn: DeviceConn, msg: dict) -> None:
+        if not self.cfg.get("web_monitor_enabled", True):
+            return
+        patterns = list(self.cfg.get("blocklist", []) or [])
+        if not patterns:
+            return
+        items = msg.get("items")
+        if not isinstance(items, list):
+            return
+        row = self.get_device_row(conn.device_id)
+        if row is None:
+            return
+        now = self.now()
+        for item in items[:50]:
+            if not isinstance(item, dict):
+                continue
+            raw_host = str(item.get("host") or "")[:253]
+            host = normalize_host(raw_host)
+            matched = host_matches(raw_host, patterns)
+            if not matched:
+                continue
+            source = str(item.get("source") or "history")[:20]
+            key = (conn.device_id, host, source)
+            if time.monotonic() - self._web_alert_seen.get(key, -1e9) < 600:
+                continue
+            self._web_alert_seen[key] = time.monotonic()
+            src_label = SOURCE_LABELS.get(source, source)
+            await self.add_event(
+                "web_alert",
+                "学生机访问了受限网站",
+                f"{row['name']} 访问了 {host}（命中规则 {matched}，来源：{src_label}）。",
+                "warning",
+                conn.device_id,
+                {
+                    "host": host,
+                    "url": str(item.get("url") or "")[:500],
+                    "title": str(item.get("title") or "")[:200],
+                    "source": source,
+                    "pattern": matched,
+                    "ts": item.get("ts"),
+                },
+                notify=True,
+            )
+
+    async def _handle_ack(self, conn: DeviceConn, msg: dict) -> None:
+        action = str(msg.get("action") or msg.get("ref") or "")
+        ok = bool(msg.get("ok", True))
+        error = msg.get("error")
+        row = self.get_device_row(conn.device_id)
+        name = row["name"] if row else conn.device_id
+        if not ok:
+            await self.add_event(
+                "command_failed",
+                "学生机指令执行失败",
+                f"{name} 执行「{action}」失败：{error or '未知错误'}",
+                "warning",
+                conn.device_id,
+                {"action": action, "error": error},
+                notify=True,
+            )
+        else:
+            await self.add_event(
+                "command_result",
+                "学生机已执行指令",
+                f"{name} 已执行「{action}」。",
+                "info",
+                conn.device_id,
+                {"action": action, "detail": msg.get("detail")},
+                notify=False,
+            )
+
+    # ------------------------------------------------------------- web config
+    async def push_config(self) -> None:
+        cfg = self.client_config()
+        for conn in list(self.connections.values()):
+            await self._send(conn, {"type": "config", "config": cfg})
+
+    # ---------------------------------------------------------------- screens
+    async def _send_screen_control(self, device_id: str, start: bool) -> None:
+        conn = self.connections.get(device_id)
+        if conn is None:
+            return
+        if start and not conn.screen_active:
+            conn.screen_active = True
+            await self._send(conn, {
+                "type": "screen:start",
+                "intervalMs": int(self.cfg.get("screen_interval_ms", 1500)),
+                "width": int(self.cfg.get("screen_width", 480)),
+                "quality": int(self.cfg.get("screen_quality", 55)),
+            })
+        elif not start and conn.screen_active:
+            conn.screen_active = False
+            await self._send(conn, {"type": "screen:stop"})
+
+    async def subscribe_screens(self, admin: AdminConn, ids: list[str]) -> None:
+        for device_id in ids:
+            device_id = str(device_id)
+            if device_id in admin.subscribed:
+                continue
+            admin.subscribed.add(device_id)
+            subs = self._screen_subs[device_id]
+            subs.add(admin)
+            if len(subs) == 1:
+                await self._send_screen_control(device_id, True)
+
+    async def unsubscribe_screens(self, admin: AdminConn, ids: list[str]) -> None:
+        for device_id in ids:
+            device_id = str(device_id)
+            admin.subscribed.discard(device_id)
+            subs = self._screen_subs.get(device_id)
+            if subs and admin in subs:
+                subs.discard(admin)
+                if not subs:
+                    self._screen_subs.pop(device_id, None)
+                    await self._send_screen_control(device_id, False)
+
+    # -------------------------------------------------------------- messaging
+    async def _send(self, conn: DeviceConn, payload: dict) -> bool:
+        try:
+            await conn.ws.send_json(payload)
+            return True
+        except Exception:
+            return False
+
+    async def evaluate_device(self, device_id: str, force_payload_push: bool = False) -> dict | None:
+        row = self.get_device_row(device_id)
+        if row is None:
+            return None
+        device = self.remove_stale_override(dict(row))
+        state = compute_lock(device, self.list_schedules(), self.now(), self.tz)
+        payload = payload_for_client(state)
+        key = json.dumps(payload, sort_keys=True)
+        changed = self._last_lock_payload.get(device_id) != key
+        if changed:
+            self._last_lock_payload[device_id] = key
+            self._lock_state_since[device_id] = time.monotonic()
+        conn = self.connections.get(device_id)
+        if conn is not None and (changed or force_payload_push):
+            await self._send(conn, {"type": "lock", "state": payload})
+        return {"payload": payload, "changed": changed}
+
+    async def command(self, action: str, device_ids: list[str] | None, duration_minutes: float | None = None,
+                      actor: str = "admin") -> list[dict]:
+        """Apply a lock/unlock/shutdown/restart action to devices."""
+        if action not in ("lock", "unlock", "shutdown", "restart"):
+            raise ValueError("unsupported action")
+        if device_ids is None:
+            rows = self.db.query("SELECT * FROM devices WHERE disabled = 0")
+        else:
+            rows = [r for r in (self.get_device_row(str(i)) for i in device_ids) if r is not None]
+        results = []
+        for row in rows:
+            device_id = row["id"]
+            if action in ("lock", "unlock"):
+                now = self.now()
+                until = None
+                if action == "unlock" and duration_minutes:
+                    until = now + timedelta(minutes=float(duration_minutes))
+                self.db.execute(
+                    "UPDATE devices SET override_state = ?, override_until = ?, override_set_at = ? WHERE id = ?",
+                    (action, iso_opt(until), iso(now), device_id),
+                )
+                await self.evaluate_device(device_id, force_payload_push=True)
+                await self.push_device(device_id)
+                verb = "锁定" if action == "lock" else "解锁"
+                await self.add_event(
+                    f"manual_{action}",
+                    f"管理员{verb}了学生机",
+                    f"{row['name']} 已被{verb}（操作人：{actor}）。",
+                    "info",
+                    device_id,
+                    {"actor": actor, "durationMinutes": duration_minutes},
+                    notify=False,
+                )
+                results.append({"id": device_id, "ok": True})
+            else:
+                conn = self.connections.get(device_id)
+                if conn is None:
+                    results.append({"id": device_id, "ok": False, "error": "设备离线"})
+                    continue
+                sent = await self._send(conn, {"type": "command", "action": action, "actor": actor})
+                verb = "关机" if action == "shutdown" else "重启"
+                if sent:
+                    now = self.now()
+                    grace = 180 if action == "shutdown" else 150
+                    self.db.execute(
+                        "UPDATE devices SET expect_offline_until = ?, expect_offline_reason = ? WHERE id = ?",
+                        (iso(now + timedelta(seconds=grace)), action, device_id),
+                    )
+                    await self.add_event(
+                        f"remote_{action}",
+                        f"已向学生机发送{verb}指令",
+                        f"管理员要求 {row['name']} {verb}（操作人：{actor}）。",
+                        "info",
+                        device_id,
+                        {"actor": actor, "action": action},
+                        notify=False,
+                    )
+                    await self.push_device(device_id)
+                results.append({"id": device_id, "ok": sent, "error": None if sent else "发送失败"})
+        return results
+
+    async def send_message(self, title: str, body: str, level: str, device_ids: list[str] | None,
+                           actor: str = "admin") -> dict:
+        now = self.now()
+        ts = iso(now)
+        cur = self.db.execute(
+            "INSERT INTO messages(ts, title, body, level, device_ids, delivered) VALUES (?, ?, ?, ?, ?, 0)",
+            (ts, title, body, level, json.dumps(device_ids) if device_ids else None),
+        )
+        msg_id = cur.lastrowid
+        if device_ids is None:
+            conns = list(self.connections.values())
+        else:
+            conns = [self.connections[i] for i in device_ids if i in self.connections]
+        delivered = 0
+        payload = {"type": "message", "id": msg_id, "ts": ts, "title": title, "body": body, "level": level}
+        for conn in conns:
+            if await self._send(conn, payload):
+                delivered += 1
+        self.db.execute("UPDATE messages SET delivered = ? WHERE id = ?", (delivered, msg_id))
+        await self.add_event(
+            "message_sent",
+            "已向学生发送消息",
+            f"「{title}」已发送给 {delivered} 台在线学生机（操作人：{actor}）。",
+            "info",
+            device_ids[0] if device_ids and len(device_ids) == 1 else None,
+            {"messageId": msg_id, "delivered": delivered, "deviceIds": device_ids, "level": level},
+            notify=False,
+        )
+        return {"id": msg_id, "ts": ts, "delivered": delivered, "title": title, "body": body, "level": level}
+
+    # ------------------------------------------------------------- unlock pw
+    async def clear_overrides(self) -> int:
+        rows = self.db.query("SELECT id FROM devices WHERE override_state IS NOT NULL")
+        for row in rows:
+            self.db.execute(
+                "UPDATE devices SET override_state = NULL, override_until = NULL, override_set_at = NULL WHERE id = ?",
+                (row["id"],),
+            )
+        for row in rows:
+            await self.evaluate_device(row["id"], force_payload_push=True)
+            await self.push_device(row["id"])
+        return len(rows)
+
+    # ---------------------------------------------------------------- blocklist
+    async def set_blocklist(self, enabled: bool, patterns: list[str]) -> dict:
+        normalized = normalize_patterns(patterns)
+        self.cfg.set("web_monitor_enabled", bool(enabled))
+        self.cfg.set("blocklist", normalized)
+        self.cfg.set("blocklist_updated_at", iso(self.now()))
+        await self.push_config()
+        return {
+            "enabled": bool(enabled),
+            "patterns": normalized,
+            "updatedAt": self.cfg.get("blocklist_updated_at"),
+        }
+
+    # --------------------------------------------------------------- ticker
+    async def ticker(self) -> None:
+        try:
+            while not self._stopping:
+                await asyncio.sleep(1.5)
+                try:
+                    await self._tick()
+                except Exception:
+                    log.exception("ticker iteration failed")
+        except asyncio.CancelledError:
+            raise
+
+    async def _tick(self) -> None:
+        now = self.now()
+        tz = self.tz
+        timeout = max(8, int(self.cfg.get("offline_timeout_seconds", 25) or 25))
+        mono = time.monotonic()
+        # 1. ping devices + drop silently dead connections
+        if mono - self._last_ping > 5:
+            self._last_ping = mono
+            for conn in list(self.connections.values()):
+                await self._send(conn, {"type": "ping", "ts": iso(now)})
+                if mono - conn.last_seen > timeout:
+                    await self._send(conn, {"type": "timeout"})
+                    try:
+                        await conn.ws.close(code=1001)
+                    except Exception:
+                        pass
+        # 2. evaluate every device; push lock messages + admin updates on change
+        schedules = self.list_schedules()
+        rows = self.db.query("SELECT * FROM devices")
+        changed_devices: list[str] = []
+        for row in rows:
+            device = self.remove_stale_override(dict(row)) if row["override_state"] else dict(row)
+            state = compute_lock(device, schedules, now, tz)
+            payload = payload_for_client(state)
+            key = json.dumps(payload, sort_keys=True)
+            if self._last_lock_payload.get(device["id"]) != key:
+                self._last_lock_payload[device["id"]] = key
+                self._lock_state_since[device["id"]] = mono
+                changed_devices.append(device["id"])
+                conn = self.connections.get(device["id"])
+                if conn is not None:
+                    await self._send(conn, {"type": "lock", "state": payload})
+            # Expired override cleanup might have changed DB contents; mark.
+            if row["override_state"] and not device.get("override_state"):
+                changed_devices.append(device["id"])
+        for device_id in set(changed_devices):
+            await self.push_device(device_id)
+
+    # --------------------------------------------------------------- lifecycle
+    async def start(self) -> None:
+        self._stopping = False
+        if self._ticker_task is None or self._ticker_task.done():
+            self._ticker_task = asyncio.create_task(self.ticker(), name="ilock-ticker")
+
+    async def stop(self) -> None:
+        self._stopping = True
+        if self._ticker_task is not None:
+            self._ticker_task.cancel()
+            try:
+                await self._ticker_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._ticker_task = None
+        for conn in list(self.connections.values()):
+            try:
+                await conn.ws.close(code=1001)
+            except Exception:
+                pass
+        self.connections.clear()
+        self.admins.clear()

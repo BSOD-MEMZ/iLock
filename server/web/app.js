@@ -1,0 +1,2145 @@
+/* ============================================================
+ * iLock · 教室一体机管理系统 管理面板
+ * 纯原生 JS（无构建步骤）。所有用户数据通过 textContent 写入，避免 XSS。
+ * ============================================================ */
+(() => {
+  "use strict";
+
+  // ------------------------------------------------------------ constants
+  const DAY_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
+  const EVENT_META = {
+    device_online: { icon: "power", label: "上线" },
+    device_offline: { icon: "power-off", label: "离线" },
+    web_alert: { icon: "globe", label: "网站警报" },
+    password_unlock: { icon: "unlock", label: "密码解锁" },
+    unlock_request: { icon: "unlock", label: "解锁申请" },
+    lock_tamper: { icon: "shield", label: "锁屏异常" },
+    command_failed: { icon: "alert", label: "指令失败" },
+    command_result: { icon: "check", label: "指令结果" },
+    manual_lock: { icon: "lock", label: "手动锁定" },
+    manual_unlock: { icon: "unlock", label: "手动解锁" },
+    remote_shutdown: { icon: "power-off", label: "远程关机" },
+    remote_restart: { icon: "refresh", label: "远程重启" },
+    message_sent: { icon: "send", label: "发送消息" },
+    schedule_created: { icon: "calendar", label: "锁屏计划" },
+    schedule_updated: { icon: "calendar", label: "锁屏计划" },
+    schedule_deleted: { icon: "calendar", label: "锁屏计划" },
+    blocklist_updated: { icon: "globe", label: "网站警报" },
+    settings_updated: { icon: "settings", label: "系统设置" },
+    device_disabled: { icon: "alert", label: "设备禁用" },
+    device_enabled: { icon: "check", label: "设备启用" },
+    device_deleted: { icon: "trash", label: "设备删除" },
+    admin_password: { icon: "settings", label: "管理员密码" },
+    unlock_password_changed: { icon: "unlock", label: "解锁密码" },
+    enrollment_rotated: { icon: "key", label: "安装密钥" },
+    clear_overrides: { icon: "refresh", label: "恢复计划" },
+  };
+  const SEVERITY_LABELS = { info: "提示", warning: "提醒", danger: "高危" };
+  const LEVEL_LABELS = { info: "普通", important: "重要", urgent: "紧急" };
+
+  // ------------------------------------------------------------ state
+  const state = {
+    token: localStorage.getItem("ilock.token") || "",
+    admin: null,
+    devices: new Map(),
+    deviceOrder: [],
+    schedules: [],
+    events: [],
+    unreadCount: 0,
+    messages: [],
+    settings: null,
+    blocklist: { enabled: true, patterns: [] },
+    enrollment: null,
+    online: false,
+    view: "monitor",
+    selectedId: null,
+    checked: new Set(),
+    screenSubs: new Set(),
+    screens: new Map(), // deviceId -> {jpeg, ts, w, h}
+    eventFilter: "all",
+    eventLimit: 80,
+    ws: null,
+    wsRetry: 0,
+    wsTimer: null,
+    screenTimer: null,
+    stats: { online: 0, locked: 0, alerts: 0 },
+  };
+
+  // ------------------------------------------------------------ helpers
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  // Material Web adapters keep the existing rendering code compact while every
+  // interactive control is a real @material/web component.
+  function stripClassToken(cls, token) {
+    return String(cls || "").split(/\s+/).filter((x) => x && x !== token).join(" ");
+  }
+  function applyAttrs(node, attrs, { skipClass = false } = {}) {
+    if (!attrs) return;
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") {
+        if (!skipClass) node.className = v;
+      } else if (k === "dataset") {
+        Object.assign(node.dataset, v);
+      } else if (k.startsWith("on") && typeof v === "function") {
+        node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else if (v === true) {
+        node.setAttribute(k, "");
+        if (k !== "style" && k in node) { try { node[k] = true; } catch (e) {} }
+      } else {
+        try { node.setAttribute(k, String(v)); } catch (e) {}
+        if (k !== "style" && k in node) {
+          try { node[k] = v; } catch (e) {}
+        }
+      }
+    }
+  }
+  function createActionButton(origTag, attrs, children) {
+    const rawClass = String(attrs.class || "");
+    const classSet = new Set(rawClass.split(/\s+/).filter(Boolean));
+    const hasIcon = children.some((c) => c && c.nodeType === 1 && String(c.tagName).toLowerCase() === "svg");
+    const hasText = children.some((c) => {
+      if (c === null || c === undefined || c === false) return false;
+      if (typeof c === "string" || typeof c === "number") return String(c).trim().length > 0;
+      if (c.nodeType === 1) return String(c.tagName).toLowerCase() !== "svg";
+      return false;
+    });
+    const knownIconButton = classSet.has("modal-close") || classSet.has("sb-close") || classSet.has("bl-tag-x");
+    const iconOnly = knownIconButton || (classSet.has("btn") && hasIcon && !hasText);
+    let tag;
+    if (iconOnly) tag = "md-icon-button";
+    else if (classSet.has("btn")) {
+      if (classSet.has("primary") || classSet.has("danger")) tag = "md-filled-button";
+      else if (classSet.has("ghost")) tag = "md-outlined-button";
+      else tag = "md-filled-tonal-button";
+    } else tag = "md-text-button";
+    const node = document.createElement(tag);
+    applyAttrs(node, attrs);
+    if (tag === "md-text-button" && !classSet.has("btn")) node.classList.add("m3-inline-button");
+    if (iconOnly) node.classList.add("m3-icon-only");
+    for (const c of children) {
+      if (c === null || c === undefined || c === false) continue;
+      if (!iconOnly && c.nodeType === 1 && String(c.tagName).toLowerCase() === "svg") c.setAttribute("slot", "icon");
+      node.append(c);
+    }
+    return node;
+  }
+  function createChoiceInput(kind, attrs) {
+    const node = document.createElement(kind);
+    const mapped = Object.assign({}, attrs);
+    delete mapped.type;
+    applyAttrs(node, mapped);
+    if (attrs.checked !== undefined) node.checked = Boolean(attrs.checked);
+    return node;
+  }
+  function createInputNode(attrs) {
+    const type = attrs.type || "text";
+    if (type === "checkbox") return createChoiceInput("md-checkbox", attrs);
+    if (type === "radio") return createChoiceInput("md-radio", attrs);
+    if (["time", "date", "datetime-local", "month", "week", "file", "color", "range"].includes(type)) {
+      const native = document.createElement("input");
+      applyAttrs(native, attrs);
+      return native;
+    }
+    const node = document.createElement("md-outlined-text-field");
+    const mapped = Object.assign({}, attrs);
+    mapped.class = stripClassToken(mapped.class, "input");
+    mapped.type = type;
+    const maxLength = mapped.maxlength ?? mapped.maxLength;
+    delete mapped.maxlength;
+    delete mapped.maxLength;
+    applyAttrs(node, mapped);
+    if (maxLength !== undefined && maxLength !== null) enforceMaxLength(node, Number(maxLength));
+    return node;
+  }
+  function enforceMaxLength(node, limit) {
+    if (!Number.isFinite(limit) || limit < 0) return;
+    node.addEventListener("input", () => {
+      if (String(node.value || "").length > limit) node.value = String(node.value).slice(0, limit);
+    });
+  }
+  function createTextareaNode(attrs) {
+    const node = document.createElement("md-outlined-text-field");
+    const mapped = Object.assign({}, attrs);
+    mapped.class = stripClassToken(mapped.class, "input");
+    mapped.type = "textarea";
+    if (mapped.rows === undefined) mapped.rows = /\bbl-textarea\b/.test(String(attrs.class || "")) ? 10 : 4;
+    const maxLength = mapped.maxlength ?? mapped.maxLength;
+    delete mapped.maxlength;
+    delete mapped.maxLength;
+    applyAttrs(node, mapped);
+    if (maxLength !== undefined && maxLength !== null) enforceMaxLength(node, Number(maxLength));
+    return node;
+  }
+  function createSelectNode(attrs) {
+    const node = document.createElement("md-outlined-select");
+    const mapped = Object.assign({}, attrs);
+    mapped.class = stripClassToken(mapped.class, "input");
+    applyAttrs(node, mapped);
+    return node;
+  }
+  function createOptionNode(attrs, children) {
+    const node = document.createElement("md-select-option");
+    const text = children
+      .map((c) => (c === null || c === undefined ? "" : (typeof c === "string" || typeof c === "number" ? String(c) : (c.textContent || ""))))
+      .join("");
+    const mapped = Object.assign({}, attrs);
+    applyAttrs(node, mapped);
+    const headline = document.createElement("span");
+    headline.slot = "headline";
+    headline.textContent = mapped.headline || text;
+    node.append(headline);
+    if (attrs.selected !== undefined) node.selected = Boolean(attrs.selected);
+    return node;
+  }
+  function m3Chip(label, selected, attrs = {}) {
+    const node = document.createElement("md-filter-chip");
+    node.label = label;
+    node.selected = Boolean(selected);
+    applyAttrs(node, attrs);
+    return node;
+  }
+  function selectedChip(container) {
+    if (!container) return null;
+    return Array.from(container.querySelectorAll("md-filter-chip")).find((c) => c.selected) || null;
+  }
+
+  const el = (tag, attrs, ...children) => {
+    const flat = children.flat();
+    if (tag === "button") return createActionButton("button", attrs || {}, flat);
+    if (tag === "a" && /\bbtn\b/.test(String((attrs && attrs.class) || ""))) {
+      return createActionButton("a", attrs || {}, flat);
+    }
+    if (tag === "input") return createInputNode(attrs || {});
+    if (tag === "textarea") return createTextareaNode(attrs || {});
+    if (tag === "select") return createSelectNode(attrs || {});
+    if (tag === "option") return createOptionNode(attrs || {}, flat);
+    const node = document.createElement(tag);
+    applyAttrs(node, attrs);
+    for (const c of flat) {
+      if (c === null || c === undefined || c === false) continue;
+      node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return node;
+  };
+  const escapeAttr = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const icon = (name, size = 18) => {
+    const paths = {
+      power: '<path d="M12 3v9"/><path d="M6.3 6.6a8 8 0 1 0 11.4 0"/>',
+      "power-off": '<path d="M12 3v9"/><path d="M6.3 6.6a8 8 0 1 0 11.4 0"/><path d="M3 3l18 18"/>',
+      globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"/>',
+      unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.5"/>',
+      lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+      shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v4"/><circle cx="12" cy="15.5" r=".6" fill="currentColor"/>',
+      alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4"/><circle cx="12" cy="17" r=".7" fill="currentColor"/>',
+      check: '<path d="M4 12.5l5 5L20 6.5"/>',
+      refresh: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/>',
+      send: '<path d="M21 3L10 14"/><path d="M21 3l-6.5 18-4-8-8-4z"/>',
+      calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+      settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+      trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+      key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l3 3"/>',
+      monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 21h8M12 16v5"/>',
+      search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+      x: '<path d="M6 6l12 12M18 6L6 18"/>',
+      copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+      info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".7" fill="currentColor"/>',
+      terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
+      wifi: '<path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/>',
+      play: '<path d="M7 4l12 8-12 8z"/>',
+    };
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", size);
+    svg.setAttribute("height", size);
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.7");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.innerHTML = paths[name] || paths.info;
+    return svg;
+  };
+  function m3SearchField(attrs) {
+    const field = document.createElement("md-outlined-text-field");
+    applyAttrs(field, attrs || {});
+    const searchIcon = icon("search", 20);
+    searchIcon.setAttribute("slot", "leading-icon");
+    field.append(searchIcon);
+    return field;
+  }
+
+  function fmtTime(iso) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (isNaN(d)) return "—";
+    return d.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+  function fmtDateTime(iso) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (isNaN(d)) return "—";
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    const date = `${d.getMonth() + 1}月${d.getDate()}日`;
+    const time = d.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" });
+    return sameDay ? `今天 ${time}` : `${date} ${time}`;
+  }
+  function fmtFull(iso) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (isNaN(d)) return "—";
+    return d.toLocaleString("zh-CN", { hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+  function fmtRelative(iso) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (isNaN(d)) return "—";
+    const diff = (Date.now() - d.getTime()) / 1000;
+    if (diff < 0) return "刚刚";
+    if (diff < 60) return "刚刚";
+    if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+    return fmtDateTime(iso);
+  }
+  function fmtAgoShort(tsMs) {
+    const diff = Math.max(0, Date.now() - tsMs) / 1000;
+    if (diff < 2) return "实时";
+    if (diff < 60) return `${Math.floor(diff)} 秒前`;
+    return `${Math.floor(diff / 60)} 分钟前`;
+  }
+  function fmtCountdown(iso) {
+    if (!iso) return "";
+    const d = new Date(iso).getTime();
+    if (isNaN(d)) return "";
+    let s = Math.floor((d - Date.now()) / 1000);
+    if (s <= 0) return "即将";
+    if (s < 60) return `${s} 秒后`;
+    if (s < 3600) return `${Math.floor(s / 60)} 分钟后`;
+    if (s < 86400) return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分钟后`;
+    return `${Math.floor(s / 86400)} 天后`;
+  }
+  function fmtDuration(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    if (h) return `${h} 小时 ${m} 分钟`;
+    if (m) return `${m} 分钟 ${s} 秒`;
+    return `${s} 秒`;
+  }
+  function dayList(days) {
+    const set = new Set(days.map(Number));
+    return DAY_LABELS.map((l, i) => ({ label: l, on: set.has(i + 1) }));
+  }
+  function timeRange(start, end) {
+    return `${start} - ${end}`;
+  }
+
+  // ------------------------------------------------------------ api client
+  async function api(path, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (state.token) headers.Authorization = `Bearer ${state.token}`;
+    if (opts.body !== undefined && !(opts.body instanceof FormData) && typeof opts.body !== "string") {
+      headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(path, Object.assign({}, opts, { headers }));
+    if (res.status === 401) {
+      if (!path.startsWith("/api/auth/login")) {
+        logoutLocal();
+        showLogin("登录已过期，请重新登录");
+      }
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "未登录");
+    }
+    let data = null;
+    const ct = res.headers.get("content-type") || "";
+    if (ct.includes("application/json")) data = await res.json();
+    if (!res.ok) {
+      const detail = data && (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+      throw new Error(detail || `请求失败（${res.status}）`);
+    }
+    return data;
+  }
+
+  // ------------------------------------------------------------ toasts
+  function toast(title, body = "", kind = "info", timeout = 4200) {
+    const root = $("#toast-root");
+    const ico = kind === "success" ? "check" : kind === "warning" ? "alert" : kind === "danger" ? "alert" : "info";
+    const node = el("div", { class: `toast ${kind}` },
+      el("span", { class: "t-ico" }, icon(ico, 18)),
+      el("div", {}, el("div", { class: "t-title" }, title), body ? el("div", { class: "t-body" }, body) : null)
+    );
+    root.append(node);
+    const remove = () => {
+      if (!node.isConnected) return;
+      node.classList.add("leaving");
+      setTimeout(() => node.remove(), 220);
+    };
+    const timer = setTimeout(remove, timeout);
+    node.addEventListener("click", () => { clearTimeout(timer); remove(); });
+    while (root.children.length > 5) root.firstElementChild.remove();
+  }
+
+  // ------------------------------------------------------------ modal
+  let modalCloseFn = null;
+  function openModal({ title, body, footer, width = "", onClose, dismissable = true }) {
+    if (modalCloseFn) closeModal();
+    const dialog = document.createElement("md-dialog");
+    dialog.className = `modal ${width}`.trim();
+    const head = document.createElement("div");
+    head.className = "dialog-headline";
+    head.setAttribute("slot", "headline");
+    const titleEl = document.createElement("span");
+    titleEl.className = "dialog-title";
+    titleEl.textContent = title;
+    head.append(titleEl);
+    if (dismissable) {
+      head.append(el("button", {
+        class: "modal-close", type: "button", "aria-label": "关闭",
+        onclick: () => closeModal(),
+      }, icon("x", 20)));
+    }
+    dialog.append(head);
+    if (body) {
+      if (body.classList) body.classList.add("modal-body");
+      if (body.setAttribute) body.setAttribute("slot", "content");
+      dialog.append(body);
+    }
+    if (footer) {
+      const foot = document.createElement("div");
+      foot.className = "modal-foot";
+      foot.setAttribute("slot", "actions");
+      for (const node of (Array.isArray(footer) ? footer : [footer])) {
+        if (node) foot.append(node);
+      }
+      dialog.append(foot);
+    }
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      dialog.remove();
+      if (onClose) onClose();
+    };
+    dialog.addEventListener("closed", finish);
+    dialog.addEventListener("cancel", (e) => { if (!dismissable) e.preventDefault(); });
+    document.querySelector("#modal-root").append(dialog);
+    modalCloseFn = () => {
+      if (!dialog.isConnected) return;
+      if (dialog.open) { dialog.quick = true; dialog.close("dismiss").catch(finish); } else finish();
+    };
+    dialog.show().catch(() => {});
+    return dialog;
+  }
+  function closeModal() {
+    if (modalCloseFn) { const f = modalCloseFn; modalCloseFn = null; f(); }
+  }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeProfileMenu(); });
+
+  function confirmDialog({ title, message, confirmText = "确定", danger = false, onConfirm }) {
+    const okBtn = el("button", { class: `btn ${danger ? "danger" : "primary"}`, type: "button" }, confirmText);
+    const cancelBtn = el("button", { class: "btn ghost", type: "button", onclick: () => closeModal() }, "取消");
+    okBtn.addEventListener("click", async () => {
+      okBtn.disabled = true;
+      try { await onConfirm(); closeModal(); }
+      catch (e) { toast("操作失败", e.message, "danger"); okBtn.disabled = false; }
+    });
+    openModal({ title, body: el("p", {}, message), footer: [cancelBtn, okBtn], width: "narrow" });
+  }
+
+  async function copyText(text, okMsg = "已复制到剪贴板") {
+    try {
+      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+      else {
+        const ta = document.createElement("textarea");
+        ta.style.cssText = "position:fixed;left:-9999px;top:0";
+        ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove();
+      }
+      toast("已复制", okMsg, "success", 1800);
+    } catch (e) { toast("复制失败", "请手动选择文本复制", "danger"); }
+  }
+
+  // ------------------------------------------------------------ login
+  function showLogin(message = "") {
+    $("#app").classList.add("hidden");
+    $("#login-screen").classList.remove("hidden");
+    const errEl = $("#login-error");
+    if (message) { errEl.textContent = message; errEl.classList.remove("hidden"); }
+    else errEl.classList.add("hidden");
+    setTimeout(() => { const u = $("#login-username"); if (u && !u.value) u.focus(); }, 30);
+  }
+  function logoutLocal() {
+    if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch (e) {} state.ws = null; }
+    stopScreenStreaming();
+    state.token = "";
+    state.admin = null;
+    localStorage.removeItem("ilock.token");
+  }
+  async function doLogout() {
+    try { await api("/api/auth/logout", { method: "POST" }); } catch (e) {}
+    logoutLocal();
+    showLogin();
+  }
+  async function submitLogin(e) {
+    e.preventDefault();
+    const btn = $("#login-submit");
+    const username = $("#login-username").value.trim();
+    const password = $("#login-password").value;
+    const errEl = $("#login-error");
+    if (!username || !password) {
+      errEl.textContent = "请输入账号和密码"; errEl.classList.remove("hidden"); return;
+    }
+    btn.disabled = true; btn.textContent = "登录中…";
+    try {
+      const data = await api("/api/auth/login", { method: "POST", body: { username, password } });
+      state.token = data.token;
+      localStorage.setItem("ilock.token", data.token);
+      state.admin = { username: data.username };
+      await enterApp();
+    } catch (err) {
+      errEl.textContent = err.message || "登录失败"; errEl.classList.remove("hidden");
+    } finally {
+      btn.disabled = false; btn.textContent = "登录管理面板";
+    }
+  }
+
+  // ------------------------------------------------------------ app entry
+  async function bootstrap() {
+    if (!state.token) { showLogin(); return; }
+    try {
+      const me = await api("/api/auth/me");
+      state.admin = me;
+      await enterApp();
+    } catch (e) {
+      showLogin("");
+    }
+  }
+  async function enterApp() {
+    const data = await api("/api/state");
+    applyState(data);
+    $("#login-screen").classList.add("hidden");
+    $("#app").classList.remove("hidden");
+    $("#admin-name").textContent = state.admin ? state.admin.username : "admin";
+    $("#admin-avatar").textContent = state.admin ? state.admin.username.slice(0, 1).toUpperCase() : "A";
+    renderAll();
+    connectWs();
+    setConn("pending");
+    try {
+      const restoreView = localStorage.getItem("ilock.view");
+      if (restoreView && ["monitor", "schedules", "blocklist", "messages", "events"].includes(restoreView)) switchView(restoreView);
+    } catch (e) {}
+  }
+  function applyState(data) {
+    state.admin = data.admin || state.admin;
+    state.deviceOrder = (data.devices || []).map((d) => d.id);
+    state.devices = new Map((data.devices || []).map((d) => [d.id, d]));
+    state.schedules = data.schedules || [];
+    state.settings = data.settings || state.settings;
+    state.blocklist = data.blocklist || state.blocklist;
+    state.enrollment = data.enrollment || state.enrollment;
+    state.events = data.events || [];
+    state.unreadCount = data.unreadCount || 0;
+    state.messages = data.messages || [];
+    computeStats();
+  }
+  function computeStats() {
+    let online = 0, locked = 0, alerts = 0;
+    for (const d of state.devices.values()) {
+      if (d.online) online++;
+      if (d.lock && d.lock.locked && d.online) locked++;
+    }
+    alerts = state.devices.size - online;
+    state.stats = { online, locked, alerts };
+  }
+
+  // ------------------------------------------------------------ websocket
+  function connectWs() {
+    if (!state.token) return;
+    if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) return;
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${proto}//${location.host}/ws/admin?token=${encodeURIComponent(state.token)}`;
+    const ws = new WebSocket(url);
+    state.ws = ws;
+    ws.onopen = () => {
+      state.wsRetry = 0;
+      setConn("online");
+    };
+    ws.onclose = () => {
+      if (state.ws !== ws) return;
+      state.ws = null;
+      setConn("offline");
+      stopScreenStreaming();
+      if (!state.token) return;
+      const delay = Math.min(10000, 800 * Math.pow(1.6, state.wsRetry++));
+      clearTimeout(state.wsTimer);
+      state.wsTimer = setTimeout(() => {
+        setConn("pending");
+        connectWs();
+      }, delay);
+    };
+    ws.onerror = () => { try { ws.close(); } catch (e) {} };
+    ws.onmessage = (ev) => {
+      let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      handleWsMessage(msg);
+    };
+  }
+  const CONN_LABELS = { online: "实时连接", offline: "连接断开", pending: "连接中" };
+  function setConn(kind) {
+    state.online = kind === "online";
+    const node = $("#conn-state");
+    if (!node) return;
+    node.classList.toggle("online", kind === "online");
+    node.classList.toggle("offline", kind === "offline");
+    const label = node.querySelector("span");
+    if (label) label.textContent = CONN_LABELS[kind] || "连接中";
+  }
+  function handleWsMessage(msg) {
+    switch (msg.type) {
+      case "ready": {
+        const list = msg.devices || [];
+        state.deviceOrder = list.map((d) => d.id);
+        state.devices = new Map(list.map((d) => [d.id, d]));
+        computeStats();
+        renderMonitor();
+        renderSidebar();
+        resubscribeScreens();
+        break;
+      }
+      case "device": {
+        const d = msg.device;
+        if (!d) break;
+        if (!state.devices.has(d.id)) state.deviceOrder.push(d.id);
+        const prev = state.devices.get(d.id);
+        state.devices.set(d.id, d);
+        computeStats();
+        updateDeviceCard(d);
+        updateBulkbar();
+        if (state.selectedId === d.id) renderSidebar();
+        if (d.online && state.screenSubs.has(d.id) && state.ws && state.ws.readyState === WebSocket.OPEN) {
+          // Device came back online: re-subscribe so the stream resumes.
+          state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: [d.id] }));
+        }
+        if (!d.online) {
+          state.screens.delete(d.id);
+          const img = document.querySelector(`[data-thumb-id="${cssEscape(d.id)}"]`);
+          if (img) img.remove();
+        }
+        if (prev && prev.lock && d.lock && prev.lock.locked !== d.lock.locked) {
+          // lock state transitioned; card redraw handles it
+        }
+        break;
+      }
+      case "device_removed": {
+        state.devices.delete(msg.deviceId);
+        state.deviceOrder = state.deviceOrder.filter((id) => id !== msg.deviceId);
+        state.checked.delete(msg.deviceId);
+        if (state.selectedId === msg.deviceId) state.selectedId = null;
+        computeStats();
+        renderMonitor();
+        renderSidebar();
+        break;
+      }
+      case "screen": {
+        const id = msg.deviceId;
+        state.screens.set(id, { jpeg: msg.jpeg, ts: Date.now(), w: msg.w, h: msg.h });
+        paintScreen(id);
+        if (state.selectedId === id) paintSidebarPreview();
+        break;
+      }
+      case "event": {
+        const ev = msg.event;
+        if (!ev) break;
+        state.events.unshift(ev);
+        if (ev.notify && !ev.read) state.unreadCount++;
+        if (state.events.length > 300) state.events.length = 300;
+        updateBadges();
+        appendEvent(ev);
+        if (ev.notify && ev.id) {
+          const sev = ev.severity === "danger" ? "danger" : ev.severity === "warning" ? "warning" : "info";
+          toast(ev.title, ev.body || "", sev, 5200);
+        }
+        break;
+      }
+      case "events_read": {
+        if (msg.all) {
+          state.events.forEach((e) => { e.read = true; });
+        } else if (Array.isArray(msg.ids)) {
+          const set = new Set(msg.ids);
+          state.events.forEach((e) => { if (set.has(e.id)) e.read = true; });
+        }
+        state.unreadCount = msg.unreadCount ?? state.unreadCount;
+        updateBadges();
+        if (state.view === "events") renderEvents();
+        break;
+      }
+      default: break;
+    }
+  }
+  function cssEscape(s) { return (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/[^a-zA-Z0-9_-]/g, "_"); }
+  function resubscribeScreens() {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    const ids = Array.from(state.screenSubs).filter((id) => state.devices.has(id));
+    if (ids.length) state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: ids }));
+  }
+
+  // ------------------------------------------------------------ navigation
+  function switchView(view) {
+    if (view === "settings") { openSettingsModal(); return; }
+    state.view = view;
+    try { localStorage.setItem("ilock.view", view); } catch (e) {}
+    $$("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    ["monitor", "schedules", "blocklist", "messages", "events"].forEach((v) => {
+      $("#view-" + v).classList.toggle("hidden", v !== view);
+    });
+    if (view !== "monitor" && state.screenSubs.size) stopScreenStreaming();
+    const sb = $("#sidebar");
+    if (sb) sb.classList.toggle("hidden", view !== "monitor");
+    if (view === "monitor") { renderMonitor(); renderSidebar(); resubscribeScreens(); }
+    if (view === "schedules") { loadSchedules(); renderSchedules(); }
+    if (view === "blocklist") { renderBlocklist(); }
+    if (view === "messages") { loadMessages(); renderMessages(); }
+    if (view === "events") { renderEvents(); loadEvents(); }
+  }
+
+  // ------------------------------------------------------------ monitor view
+  let monitorBuilt = false;
+  function renderMonitor() {
+    const view = $("#view-monitor");
+    if (!monitorBuilt) {
+      view.innerHTML = "";
+      view.append(
+        el("div", { class: "page-head" },
+          el("div", {}, el("h2", {}, "设备监控"), el("p", {}, "查看每台学生机的实时画面，并在此处集中进行锁定、消息与电源管理。")),
+          el("div", { class: "spacer" }),
+          el("div", { class: "toolbar" },
+            el("button", { class: "btn ghost sm", onclick: () => sendMessageModal(), title: "向全部学生机发送消息" }, icon("send", 14), "全体消息"),
+            el("button", { class: "btn ghost sm", onclick: () => { state.checked = new Set(state.deviceOrder); updateMonitor(); }, title: "全选所有学生机" }, "全选"),
+            el("button", { class: "btn ghost sm", onclick: () => { refreshState(); toast("已刷新", "设备状态已重新同步", "success", 1600); } }, icon("refresh", 14), "刷新")
+          )
+        ),
+        el("div", { class: "stats", id: "stat-row" }),
+        el("div", { class: "monitor-bar" },
+          el("div", { class: "search-box" }, m3SearchField({ id: "dev-search", type: "search", placeholder: "搜索名称 / IP / 主机名…" })),
+          el("md-chip-set", { class: "m3-chip-set", id: "dev-filter" },
+            m3Chip("全部", true, { "data-filter": "all" }),
+            m3Chip("在线", false, { "data-filter": "online" }),
+            m3Chip("离线", false, { "data-filter": "offline" }),
+            m3Chip("锁定中", false, { "data-filter": "locked" })
+          ),
+          el("label", { class: "checkline" }, el("input", { type: "checkbox", id: "chk-live-all" }), "实时画面")
+        ),
+        el("div", { class: "bulkbar hidden", id: "bulkbar" }),
+        el("div", { class: "grid", id: "device-grid" }),
+        el("div", { id: "monitor-empty" })
+      );
+      monitorBuilt = true;
+      $("#dev-search").addEventListener("input", () => renderDeviceGrid());
+      $$("#dev-filter md-filter-chip").forEach((b) => b.addEventListener("click", () => {
+        $$("#dev-filter md-filter-chip").forEach((x) => { x.selected = x === b; });
+        renderDeviceGrid();
+      }));
+      $("#chk-live-all").addEventListener("change", (e) => {
+        if (e.target.checked) subscribeAllScreens(); else stopScreenStreaming();
+        renderDeviceGrid();
+      });
+    }
+    renderStatRow();
+    renderDeviceGrid();
+    updateBulkbar();
+  }
+  function renderStatRow() {
+    const row = $("#stat-row");
+    if (!row) return;
+    const total = state.devices.size;
+    const offline = total - state.stats.online;
+    const lockedManual = Array.from(state.devices.values()).filter((d) => d.online && d.lock && d.lock.locked && d.lock.source === "manual").length;
+    row.innerHTML = "";
+    row.append(
+      statTile("设备总数", total, "台学生机已登记", ""),
+      statTile("在线设备", state.stats.online, `离线 ${offline} 台`, "ok"),
+      statTile("锁定中", state.stats.locked, lockedManual ? `其中手动解锁/锁定 ${lockedManual} 台` : "由计划或手动控制", "warn"),
+      statTile("未读提醒", state.unreadCount, "点击右上角铃铛查看通知中心", "danger")
+    );
+  }
+  function statTile(label, value, sub, cls) {
+    return el("md-filled-card", { class: `stat ${cls}` },
+      el("div", { class: "label m3e-type-title-small" }, label),
+      el("div", { class: "value m3e-type-display-small-emphasized" }, String(value)),
+      el("div", { class: "sub m3e-type-body-small" }, sub)
+    );
+  }
+  function filteredDevices() {
+    const q = ($("#dev-search")?.value || "").trim().toLowerCase();
+    const filter = (selectedChip($("#dev-filter"))?.dataset.filter) || "all";
+    const out = [];
+    for (const id of state.deviceOrder) {
+      const d = state.devices.get(id);
+      if (!d) continue;
+      if (filter === "online" && !d.online) continue;
+      if (filter === "offline" && d.online) continue;
+      if (filter === "locked" && !(d.lock && d.lock.locked)) continue;
+      if (q) {
+        const hay = `${d.name} ${d.ip || ""} ${d.hostname || ""} ${d.username || ""}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      out.push(d);
+    }
+    return out;
+  }
+  function liveAllChecked() {
+    return Boolean($("#chk-live-all")?.checked);
+  }
+  function renderDeviceGrid() {
+    const grid = $("#device-grid");
+    const empty = $("#monitor-empty");
+    if (!grid) return;
+    const list = filteredDevices();
+    grid.innerHTML = "";
+    grid.classList.toggle("selecting", state.checked.size > 0);
+    if (!state.deviceOrder.length) {
+      empty.innerHTML = "";
+      empty.append(el("md-outlined-card", { class: "empty" },
+        el("div", { class: "ico" }, icon("monitor", 28)),
+        el("h3", { class: "m3e-type-headline-small-emphasized" }, "还没有学生机接入"),
+        el("p", {}, "点击右上角「安装学生端」获取安装命令，在学生机上运行后会自动出现在这里。")
+      ));
+      return;
+    }
+    if (!list.length) {
+      empty.innerHTML = "";
+      empty.append(el("md-outlined-card", { class: "empty" },
+        el("h3", { class: "m3e-type-headline-small-emphasized" }, "没有匹配的设备"),
+        el("p", {}, "尝试清空搜索关键词或切换筛选条件。")
+      ));
+      return;
+    }
+    empty.innerHTML = "";
+    for (const d of list) grid.append(deviceCard(d));
+  }
+  function deviceCard(d) {
+    const card = el("md-outlined-card", { class: `device-card ${state.selectedId === d.id ? "selected" : ""} ${state.checked.has(d.id) ? "checked" : ""}`, dataset: { id: d.id } });
+    const check = el("input", { type: "checkbox", class: "card-check", "aria-label": `选择 ${d.name}` });
+    check.checked = state.checked.has(d.id);
+    check.addEventListener("click", (e) => e.stopPropagation());
+    check.addEventListener("change", () => {
+      if (check.checked) state.checked.add(d.id); else state.checked.delete(d.id);
+      card.classList.toggle("checked", check.checked);
+      gridSelecting();
+      updateBulkbar();
+    });
+    card.append(el("div", { class: "check-wrap" }, check));
+
+    const thumb = el("div", { class: "thumb", dataset: { thumbWrap: d.id } });
+    card.append(thumb);
+    const body = el("div", { class: "card-body" },
+      el("div", { class: "card-top" },
+        el("span", { class: `online-dot ${d.online ? "on" : "off"}` }),
+        el("span", { class: "device-name", title: d.name }, d.name),
+        el("span", { class: `state-pill ${pillClass(d)}` }, pillText(d))
+      ),
+      el("div", { class: "card-sub" },
+        el("span", { class: "ip" }, d.ip || "未知 IP"),
+        el("span", {}, d.online ? "在线" : `最后在线 ${d.lastSeen ? fmtRelative(d.lastSeen) : "—"}`)
+      )
+    );
+    card.append(body);
+    const actions = el("div", { class: "card-actions" });
+    const isLocked = d.lock && d.lock.locked;
+    actions.append(
+      el("button", { class: "btn xs ghost", title: isLocked ? "解锁屏幕" : "锁定屏幕", onclick: (e) => { e.stopPropagation(); if (isLocked) unlockWithMenu(d.id); else sendCommand("lock", [d.id]); } }, icon(isLocked ? "unlock" : "lock", 13)),
+      el("button", { class: "btn xs ghost", title: "发送消息", onclick: (e) => { e.stopPropagation(); sendMessageModal([d.id]); } }, icon("send", 13)),
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn xs ghost", title: "重启", onclick: (e) => { e.stopPropagation(); powerCommand("restart", [d.id]); } }, icon("refresh", 13)),
+      el("button", { class: "btn xs ghost", title: "关机", onclick: (e) => { e.stopPropagation(); powerCommand("shutdown", [d.id]); } }, icon("power", 13))
+    );
+    card.append(actions);
+    card.addEventListener("click", () => selectDevice(d.id));
+    card.addEventListener("dblclick", () => openDeviceModal(d.id));
+
+    // thumbnail content
+    paintThumbContent(thumb, d);
+    return card;
+  }
+  function pillClass(d) {
+    if (!d.online) return "off";
+    if (d.lock && d.lock.locked) return d.lock.source === "manual" ? "manual" : "locked";
+    return "";
+  }
+  function pillText(d) {
+    if (!d.online) return "离线";
+    if (d.lock && d.lock.locked) return d.lock.source === "manual" ? "手动锁定" : "计划锁定";
+    return "空闲";
+  }
+  function paintThumbContent(thumb, d) {
+    // remove existing children except keep structure minimal
+    thumb.innerHTML = "";
+    const scr = state.screens.get(d.id);
+    if (scr && d.online) {
+      const img = el("img", { alt: `${d.name} 的实时画面`, dataset: { thumbId: d.id } });
+      img.src = `data:image/jpeg;base64,${scr.jpeg}`;
+      thumb.append(img);
+    } else {
+      const subscribed = state.screenSubs.has(d.id);
+      thumb.append(el("div", { class: "placeholder" },
+        icon("monitor", 32),
+        el("span", {}, d.online ? (subscribed ? "等待画面…" : "选中该设备或开启「实时画面」后显示") : "设备离线")
+      ));
+    }
+    if (d.lock && d.lock.locked) {
+      thumb.append(el("span", { class: `chip ${d.lock.source === "manual" ? "manual" : "locked"}`, style: "position:absolute;left:8px;bottom:8px" },
+        icon("lock", 11), d.lock.source === "manual" ? "手动锁定" : "计划锁定"));
+    }
+  }
+  function updateDeviceCard(d) {
+    const card = document.querySelector(`.device-card[data-id="${cssEscape(d.id)}"]`);
+    if (!card) { renderDeviceGrid(); return; }
+    const pill = card.querySelector(".state-pill");
+    if (pill) { pill.className = `state-pill ${pillClass(d)}`; pill.textContent = pillText(d); }
+    const dot = card.querySelector(".online-dot");
+    if (dot) dot.className = `online-dot ${d.online ? "on" : "off"}`;
+    const subs = card.querySelectorAll(".card-sub span");
+    if (subs[0]) subs[0].textContent = d.ip || "未知 IP";
+    if (subs[1]) subs[1].textContent = d.online ? "在线" : `最后在线 ${d.lastSeen ? fmtRelative(d.lastSeen) : "—"}`;
+    card.classList.toggle("selected", state.selectedId === d.id);
+    const thumb = card.querySelector(".thumb");
+    if (thumb) {
+      const existing = thumb.querySelector("img");
+      const placeholderText = thumb.querySelector(".placeholder span");
+      if (d.online && !existing && state.screens.has(d.id)) {
+        thumb.innerHTML = ""; paintThumbContent(thumb, d);
+      } else if (!d.online && existing) {
+        thumb.innerHTML = ""; paintThumbContent(thumb, d);
+      } else if (placeholderText) {
+        placeholderText.textContent = d.online ? (state.screenSubs.has(d.id) ? "等待画面…" : "选中该设备或开启「实时画面」后显示") : "设备离线";
+      }
+      // chips need refresh when lock changed
+      const chip = thumb.querySelector(".chip");
+      if (d.lock && d.lock.locked) {
+        if (!chip) {
+          thumb.append(el("span", { class: `chip ${d.lock.source === "manual" ? "manual" : "locked"}`, style: "position:absolute;left:8px;bottom:8px" },
+            icon("lock", 11), d.lock.source === "manual" ? "手动锁定" : "计划锁定"));
+        } else {
+          chip.className = `chip ${d.lock.source === "manual" ? "manual" : "locked"}`;
+          chip.lastChild.textContent = d.lock.source === "manual" ? "手动锁定" : "计划锁定";
+        }
+      } else if (chip) chip.remove();
+    }
+    if (state.selectedId === d.id) renderSidebar();
+    renderStatRow();
+  }
+  function paintScreen(id) {
+    const scr = state.screens.get(id);
+    if (!scr) return;
+    const img = document.querySelector(`[data-thumb-id="${cssEscape(id)}"]`);
+    if (img) { img.src = `data:image/jpeg;base64,${scr.jpeg}`; return; }
+    const card = document.querySelector(`.device-card[data-id="${cssEscape(id)}"]`);
+    if (card) {
+      const thumb = card.querySelector(".thumb");
+      if (thumb) { thumb.innerHTML = ""; paintThumbContent(thumb, state.devices.get(id)); }
+    }
+  }
+  function gridSelecting() {
+    const grid = $("#device-grid");
+    if (grid) grid.classList.toggle("selecting", state.checked.size > 0);
+  }
+  function updateBulkbar() {
+    const bar = $("#bulkbar");
+    if (!bar) return;
+    const n = state.checked.size;
+    if (!n) { bar.classList.add("hidden"); bar.innerHTML = ""; return; }
+    bar.classList.remove("hidden");
+    bar.innerHTML = "";
+    bar.append(
+      el("span", { class: "count" }, `已选择 ${n} 台学生机`),
+      el("button", { class: "btn xs warn", onclick: () => commandChecked("lock") }, icon("lock", 13), "锁定"),
+      el("button", { class: "btn xs ok", onclick: () => commandChecked("unlock") }, icon("unlock", 13), "解锁"),
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn xs ghost", onclick: () => sendMessageModal(Array.from(state.checked)) }, icon("send", 13), "发消息"),
+      el("button", { class: "btn xs ghost", onclick: () => commandChecked("restart") }, icon("refresh", 13), "重启"),
+      el("button", { class: "btn xs danger", onclick: () => commandChecked("shutdown") }, icon("power", 13), "关机"),
+      el("button", { class: "btn xs ghost", onclick: () => { state.checked.clear(); updateMonitor(); } }, "取消选择")
+    );
+    gridSelecting();
+  }
+  function updateMonitor() {
+    renderDeviceGrid();
+    updateBulkbar();
+    renderStatRow();
+  }
+  function selectDevice(id) {
+    if (state.selectedId === id) { renderSidebar(); return; }
+    const prev = state.selectedId;
+    state.selectedId = id;
+    $$(".device-card").forEach((c) => c.classList.toggle("selected", c.dataset.id === id));
+    // Keep only the selected device streaming unless "实时画面" (all) is on.
+    if (!liveAllChecked() && state.ws && state.ws.readyState === WebSocket.OPEN) {
+      if (prev && prev !== id && state.screenSubs.has(prev)) {
+        state.screenSubs.delete(prev);
+        state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: [prev] }));
+      }
+      const d = state.devices.get(id);
+      if (d && d.online && !state.screenSubs.has(id)) {
+        state.screenSubs.add(id);
+        state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: [id] }));
+      }
+    }
+    renderDeviceGrid();
+    renderSidebar();
+  }
+  function subscribeAllScreens() {
+    const ids = state.deviceOrder.filter((id) => state.devices.get(id)?.online);
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: ids }));
+      toast("实时画面已开启", `正在请求 ${ids.length} 台在线学生机的画面（仅在此管理页面打开时采集）。`, "success", 2600);
+      state.screenSubs = new Set(state.deviceOrder.filter((id) => state.devices.get(id)?.online));
+      renderDeviceGrid();
+    } else {
+      const chk = $("#chk-live-all");
+      if (chk) chk.checked = false;
+      toast("连接未就绪", "正在重新连接服务器，连接后会自动恢复画面。", "warning", 2600);
+    }
+  }
+  function stopScreenStreaming() {
+    const ids = state.screenSubs.size ? Array.from(state.screenSubs) : [];
+    state.screenSubs.clear();
+    if (state.ws && state.ws.readyState === WebSocket.OPEN && ids.length) {
+      state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: ids }));
+    }
+    const chk = $("#chk-live-all");
+    if (chk) chk.checked = false;
+    state.screens.clear();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      if (state.ws && state.ws.readyState === WebSocket.OPEN && state.screenSubs.size) {
+        state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: Array.from(state.screenSubs) }));
+      }
+    } else if (state.ws && state.ws.readyState === WebSocket.OPEN && state.screenSubs.size) {
+      state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: Array.from(state.screenSubs) }));
+    }
+  });
+
+  // ------------------------------------------------------------ commands
+  async function drain() {
+    const out = state.checked.size ? Array.from(state.checked) : null;
+    return out;
+  }
+  async function commandChecked(action) {
+    const ids = await drain();
+    if (!ids) return;
+    if (action === "shutdown" || action === "restart") { powerCommand(action, ids); return; }
+    await sendCommand(action, ids);
+  }
+  async function sendCommand(action, deviceIds, durationMinutes) {
+    try {
+      const res = await api("/api/devices/command", { method: "POST", body: { action, deviceIds, durationMinutes } });
+      const failed = (res.results || []).filter((r) => !r.ok);
+      const verb = { lock: "锁定", unlock: "解锁", shutdown: "关机", restart: "重启" }[action] || action;
+      if (failed.length) toast(`部分${verb}指令未发出`, failed.map((f) => f.error || "设备离线").join("；"), "warning");
+      else toast(`已发送${verb}指令`, `共 ${(res.results || []).length} 台学生机。`, "success", 2400);
+      if (action === "shutdown" || action === "restart") state.checked.clear();
+    } catch (e) { toast("指令发送失败", e.message, "danger"); }
+  }
+  function powerCommand(action, ids) {
+    const verb = action === "shutdown" ? "关机" : "重启";
+    const names = ids.map((id) => state.devices.get(id)?.name || id);
+    const preview = names.slice(0, 3).join("、") + (names.length > 3 ? ` 等 ${names.length} 台` : "");
+    confirmDialog({
+      title: `远程${verb}`,
+      message: `确定要让 ${preview} ${verb}吗？未保存的工作将会丢失。`,
+      confirmText: `确定${verb}`,
+      danger: true,
+      onConfirm: () => sendCommand(action, ids),
+    });
+  }
+  function renderSidebar() {
+    const sb = $("#sidebar");
+    if (!sb) return;
+    const d = state.selectedId ? state.devices.get(state.selectedId) : null;
+    if (!d) {
+      sb.innerHTML = "";
+      sb.append(el("div", { class: "sb-empty" }, icon("monitor", 38),
+        el("p", {}, "从左侧选择一台学生机\n查看实时画面、锁定状态与设备属性")));
+      return;
+    }
+    sb.innerHTML = "";
+    const lock = d.lock || {};
+    const head = el("div", { class: "sb-head" },
+      el("span", { class: `online-dot ${d.online ? "on" : "off"}`, style: "margin-left:4px" }),
+      el("h3", { title: d.name }, d.name),
+      el("button", { class: "sb-close", title: "关闭详情", onclick: () => { state.selectedId = null; renderSidebar(); $$(".device-card").forEach((c) => c.classList.remove("selected")); } }, icon("x", 16))
+    );
+    sb.append(head);
+    sb.append(el("div", { class: "badge-row" },
+      el("span", { class: `chip ${d.online ? "unlocked" : "offline"}` }, d.online ? "在线" : "离线"),
+      el("span", { class: `chip ${lock.locked ? (lock.source === "manual" ? "manual" : "locked") : "unlocked"}` },
+        lock.locked ? (lock.source === "manual" ? "手动锁定" : "计划锁定") : "未锁定"),
+      d.disabled ? el("span", { class: "chip offline" }, "已禁用") : null,
+      d.expectOfflineUntil && !d.online ? el("span", { class: "chip offline" }, `等待${d.expectOfflineReason === "restart" ? "重启" : "关机"}`) : null
+    ));
+    const preview = el("div", { class: "sb-preview", id: "sb-preview" });
+    sb.append(preview);
+    paintSidebarPreview();
+    sb.append(el("div", { class: "sb-actions" },
+      el("button", { class: "btn sm warn", onclick: () => sendCommand("lock", [d.id]) }, icon("lock", 14), "锁定屏幕"),
+      el("button", { class: "btn sm ok", onclick: () => unlockWithMenu(d.id) }, icon("unlock", 14), "解锁屏幕"),
+      el("button", { class: "btn sm ghost", onclick: () => sendMessageModal([d.id]) }, icon("send", 14), "发送消息"),
+      el("button", { class: "btn sm ghost", onclick: () => openDeviceModal(d.id) }, icon("monitor", 14), "设备详情")
+    ));
+    const lockSection = el("div", { class: "section-card" },
+      el("div", { class: `lock-now ${lock.locked ? "locked" : ""}` },
+        el("span", { class: "dot" }),
+        lock.locked
+          ? (lock.source === "manual" ? "手动锁定中" : `计划锁定中${lock.scheduleName ? " · " + lock.scheduleName : ""}`)
+          : "当前未锁定"
+      ),
+      lock.locked && lock.scheduleEnd ? el("div", { class: "m3e-type-body-small muted" }, `计划结束：${fmtFull(lock.scheduleEnd)}（${fmtCountdown(lock.scheduleEnd)}）`) : null,
+      lock.override === "unlock" ? el("div", { class: "m3e-type-body-small muted" }, `手动解锁至：${lock.overrideUntil ? fmtFull(lock.overrideUntil) : "下次锁定计划开始"}${lock.overrideUntil ? `（${fmtCountdown(lock.overrideUntil)}）` : ""}`) : null,
+      lock.override === "lock" && lock.overrideUntil ? el("div", { class: "m3e-type-body-small muted" }, `手动锁定至：${fmtFull(lock.overrideUntil)}（${fmtCountdown(lock.overrideUntil)}）`) : null,
+      !lock.locked && lock.nextChangeAt && lock.nextLocked ? el("div", { class: "m3e-type-body-small muted" }, `下次锁定：${fmtFull(lock.nextChangeAt)}（${fmtCountdown(lock.nextChangeAt)}）`) : null,
+      !lock.locked && !lock.nextChangeAt ? el("div", { class: "m3e-type-body-small muted" }, "没有启用的锁定计划") : null
+    );
+    sb.append(lockSection);
+    const rows = [
+      ["设备 ID", d.id, true],
+      ["IP 地址", d.ip || "—", true],
+      ["主机名", d.hostname || "—"],
+      ["登录用户", d.username || "—"],
+      ["操作系统", d.osInfo || "—"],
+      ["客户端版本", d.clientVersion || "—"],
+      ["首次接入", fmtFull(d.firstSeen)],
+      ["最后在线", d.lastSeen ? fmtFull(d.lastSeen) : "—"],
+      ["本次上线", d.connectedAt ? fmtFull(d.connectedAt) : "—"],
+      ["锁屏上报", d.reportedLocked === null || d.reportedLocked === undefined ? "—" : (d.reportedLocked ? "已锁定" : "未锁定") + (d.reportedAt ? ` · ${fmtTime(d.reportedAt)}` : "")],
+    ];
+    if (d.info && Object.keys(d.info).length) {
+      if (d.info.screens) rows.push(["显示器", `${d.info.screens} 台`]);
+      if (d.info.username) rows.push(["Windows 用户", d.info.username]);
+      if (d.info.model) rows.push(["设备型号", d.info.model]);
+    }
+    const table = el("table", { class: "info-table" });
+    for (const [k, v, mono] of rows) {
+      table.append(el("tr", {}, el("td", {}, k), el("td", { class: mono ? "mono" : "" }, String(v))));
+    }
+    sb.append(el("div", { class: "info-section" }, el("h4", {}, "设备属性"), el("div", { class: "section-card" }, table)));
+    sb.append(el("div", { class: "info-section" }, el("h4", {}, "其他操作"),
+      el("div", { class: "sb-foot" },
+        el("button", { class: "btn sm ghost", onclick: () => renameDevice(d.id) }, "重命名设备"),
+        el("button", { class: "btn sm ghost", onclick: () => powerCommand("shutdown", [d.id]) }, icon("power-off", 14), "远程关机"),
+        el("button", { class: "btn sm ghost", onclick: () => powerCommand("restart", [d.id]) }, icon("refresh", 14), "远程重启"),
+        el("button", { class: "btn sm danger", onclick: () => toggleDisabled(d.id) }, d.disabled ? "恢复启用设备" : "禁用设备"),
+        el("button", { class: "btn sm ghost", onclick: () => deleteDevice(d.id) }, icon("trash", 14), "删除设备记录")
+      )
+    ));
+  }
+  function paintSidebarPreview() {
+    const box = $("#sb-preview");
+    if (!box) return;
+    const d = state.selectedId ? state.devices.get(state.selectedId) : null;
+    if (!d) return;
+    const scr = state.screens.get(d.id);
+    box.innerHTML = "";
+    if (scr && d.online) {
+      const img = el("img", { alt: "实时画面" });
+      img.src = `data:image/jpeg;base64,${scr.jpeg}`;
+      box.append(img);
+      box.append(el("span", { class: "live-tag" }, el("i"), `实时 · ${fmtAgoShort(scr.ts)}`));
+    } else {
+      box.append(el("div", { class: "empty-prev" }, icon("monitor", 30),
+        el("span", {}, d.online ? (state.screenSubs.has(d.id) ? "等待画面…" : "开启「实时画面」后在此显示") : "设备离线")));
+    }
+  }
+  setInterval(() => {
+    const tag = $("#sb-preview .live-tag span");
+    if (tag) return;
+    const live = $("#sb-preview .live-tag");
+    if (live && state.selectedId) {
+      const scr = state.screens.get(state.selectedId);
+      if (scr) live.lastChild.textContent = `实时 · ${fmtAgoShort(scr.ts)}`;
+    }
+  }, 2000);
+
+  // ------------------------------------------------------------ device modals
+  function openDeviceModal(id) {
+    const d = state.devices.get(id);
+    if (!d) return;
+    const lock = d.lock || {};
+    const body = el("div", {},
+      el("div", { class: "kv-grid" },
+        kv("设备名称", d.name), kv("状态", d.online ? "在线" : "离线"),
+        kv("IP 地址", d.ip || "—"), kv("主机名", d.hostname || "—"),
+        kv("当前锁定", lock.locked ? (lock.source === "manual" ? "手动锁定" : `计划锁定（${lock.scheduleName || "计划"}）`) : "未锁定"),
+        kv("下次状态变化", lock.nextChangeAt ? `${fmtFull(lock.nextChangeAt)}${lock.nextLocked ? " 锁定" : " 解锁"}` : "—"),
+        kv("客户端版本", d.clientVersion || "—"), kv("设备 ID", d.id)
+      ),
+      el("div", { style: "display:flex;gap:8px;margin-top:16px;flex-wrap:wrap" },
+        el("button", { class: "btn sm warn", onclick: () => sendCommand("lock", [id]) }, icon("lock", 14), "锁定"),
+        el("button", { class: "btn sm ok", onclick: () => unlockWithMenu(id) }, icon("unlock", 14), "解锁"),
+        el("button", { class: "btn sm ghost", onclick: () => sendMessageModal([id]) }, icon("send", 14), "发消息"),
+        el("button", { class: "btn sm ghost", onclick: () => powerCommand("restart", [id]) }, icon("refresh", 14), "重启"),
+        el("button", { class: "btn sm danger", onclick: () => powerCommand("shutdown", [id]) }, icon("power", 14), "关机")
+      )
+    );
+    openModal({ title: d.name, body, width: "wide" });
+  }
+  function kv(k, v) {
+    return el("div", { class: "kv" }, el("div", { class: "k" }, k), el("div", { class: "v" }, String(v ?? "—")));
+  }
+  function unlockWithMenu(id) {
+    const d = state.devices.get(id);
+    const dur = el("input", { class: "input", type: "number", min: "1", max: "1440", placeholder: "留空 = 直到下次计划锁定", style: "max-width:220px" });
+    const usePw = el("button", { class: "btn primary", type: "button" }, "解锁");
+    const usePwHint = el("span", { class: "hint" }, "留空表示解锁后一直保持，直到下一次计划锁定时段开始。");
+    let finished = false;
+    usePw.addEventListener("click", async () => {
+      const v = dur.value.trim() ? Number(dur.value) : undefined;
+      if (v !== undefined && (!Number.isFinite(v) || v <= 0 || v > 10080)) { toast("时长不合法", "请输入 1~10080 之间的分钟数", "warning"); return; }
+      usePw.disabled = true;
+      try { await sendCommand("unlock", [id], v); closeModal(); } catch (e) { toast("解锁失败", e.message, "danger"); usePw.disabled = false; }
+    });
+    const body = el("div", {},
+      el("p", {}, d ? `为「${d.name}」解除当前锁定。该操作立即生效，并会覆盖锁屏计划。` : ""),
+      el("label", { class: "field" }, el("span", {}, "临时解锁时长（分钟，可选）"), dur),
+      usePwHint
+    );
+    openModal({ title: "手动解锁学生机", body, footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), usePw], width: "narrow" });
+  }
+  function toggleDisabled(id) {
+    const d = state.devices.get(id);
+    if (!d) return;
+    const disable = !d.disabled;
+    confirmDialog({
+      title: disable ? "禁用设备" : "恢复启用设备",
+      message: disable
+        ? `禁用后「${d.name}」将被强制断开，重新启动客户端也无法连接服务器，直到你恢复启用。`
+        : `恢复「${d.name}」的连接权限。如果客户端正在运行，可能需要重启学生端。`,
+      confirmText: disable ? "禁用" : "恢复启用",
+      danger: disable,
+      onConfirm: async () => {
+        await api(`/api/devices/${encodeURIComponent(id)}`, { method: "PATCH", body: { disabled: disable } });
+        toast(disable ? "设备已禁用" : "设备已恢复", d.name, "success", 2200);
+      },
+    });
+  }
+  function deleteDevice(id) {
+    const d = state.devices.get(id);
+    if (!d) return;
+    confirmDialog({
+      title: "删除设备记录",
+      message: `将删除「${d.name}」的登记记录并断开连接。客户端如果仍安装着，重新连接后可能会以新设备身份再次出现。`,
+      confirmText: "删除",
+      danger: true,
+      onConfirm: async () => {
+        await api(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (state.selectedId === id) state.selectedId = null;
+        toast("已删除设备记录", d.name, "success", 2200);
+      },
+    });
+  }
+  function renameDevice(id) {
+    const d = state.devices.get(id);
+    if (!d) return;
+    const input = el("input", { class: "input", type: "text", maxlength: "40", value: d.name });
+    const ok = el("button", { class: "btn primary", type: "button" }, "保存");
+    ok.addEventListener("click", async () => {
+      const name = input.value.trim();
+      if (!name) { toast("名称不能为空", "", "warning"); return; }
+      ok.disabled = true;
+      try {
+        await api(`/api/devices/${encodeURIComponent(id)}`, { method: "PATCH", body: { name } });
+        toast("名称已更新", name, "success", 2000);
+        closeModal();
+      } catch (e) { toast("保存失败", e.message, "danger"); ok.disabled = false; }
+    });
+    openModal({
+      title: "重命名设备",
+      body: el("label", { class: "field" }, el("span", {}, "设备名称"), input),
+      footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), ok],
+      width: "narrow",
+    });
+    setTimeout(() => { input.focus(); input.select(); }, 30);
+  }
+
+  // ------------------------------------------------------------ messages
+  function sendMessageModal(preselected) {
+    const titleInput = el("input", { class: "input", type: "text", maxlength: "80", placeholder: "例如：请同学们保持安静" });
+    const bodyInput = el("textarea", { class: "input", style: "min-height:96px;resize:vertical", maxlength: "500", placeholder: "消息内容（可选）" });
+    let level = "info";
+    const levelWrap = el("md-chip-set", { class: "level-picker m3-chip-set" });
+    for (const [val, label] of Object.entries(LEVEL_LABELS)) {
+      const b = m3Chip(label, val === level, {
+        "data-level": val,
+        onclick: () => {
+          level = val;
+          $$("md-filter-chip", levelWrap).forEach((x) => { x.selected = x.dataset.level === val; });
+        },
+      });
+      levelWrap.append(b);
+    }
+    const targetWrap = el("div", {});
+    let targets = preselected && preselected.length ? new Set(preselected) : null;
+    function renderTargets() {
+      targetWrap.innerHTML = "";
+      const all = targets === null;
+      const box = el("div", { class: "device-picker" });
+      box.append(el("label", {}, (() => { const c = el("input", { type: "checkbox" }); c.checked = all; c.addEventListener("change", () => { targets = c.checked ? null : new Set(); renderTargets(); }); return c; })(), `全部学生机（当前 ${state.deviceOrder.length} 台）`));
+      for (const id of state.deviceOrder) {
+        const d = state.devices.get(id);
+        if (!d) continue;
+        const c = el("input", { type: "checkbox" });
+        c.checked = targets === null || targets.has(id);
+        c.disabled = all;
+        c.addEventListener("change", () => {
+          if (!targets) targets = new Set();
+          if (c.checked) targets.add(id); else targets.delete(id);
+          renderTargets();
+        });
+        box.append(el("label", {}, c, `${d.name}`, el("span", { class: "m3e-type-label-small dim", style: "margin-left:auto" }, d.online ? "在线" : "离线")));
+      }
+      targetWrap.append(box);
+    }
+    renderTargets();
+    const send = el("button", { class: "btn primary", type: "button" }, icon("send", 14), "发送消息");
+    send.addEventListener("click", async () => {
+      const title = titleInput.value.trim();
+      if (!title) { toast("请填写消息标题", "", "warning"); return; }
+      if (targets instanceof Set && targets.size === 0) { toast("请至少选择一台学生机", "", "warning"); return; }
+      send.disabled = true;
+      try {
+        const res = await api("/api/messages", { method: "POST", body: { title, body: bodyInput.value.trim(), level, deviceIds: targets === null ? null : Array.from(targets) } });
+        toast("消息已发送", `已送达 ${res.delivered} 台在线学生机。`, "success");
+        closeModal();
+        loadMessages();
+      } catch (e) { toast("发送失败", e.message, "danger"); send.disabled = false; }
+    });
+    const modal = openModal({
+      title: "发送消息给学生机",
+      width: "wide",
+      body: el("div", {},
+        el("label", { class: "field" }, el("span", {}, "消息标题"), titleInput),
+        el("div", { class: "field" }, el("span", {}, "消息内容（可选）"), bodyInput),
+        el("div", { class: "field" }, el("span", {}, "重要程度"), levelWrap),
+        el("div", { class: "field" }, el("span", {}, "接收设备"), targetWrap)
+      ),
+      footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), send],
+    });
+    setTimeout(() => titleInput.focus(), 30);
+  }
+  async function loadMessages() {
+    try { const res = await api("/api/messages?limit=50"); state.messages = res.messages || []; if (state.view === "messages") renderMessages(); } catch (e) {}
+  }
+  let messagesBuilt = false;
+  function renderMessages() {
+    const view = $("#view-messages");
+    if (!view) return;
+    if (!messagesBuilt) {
+      view.innerHTML = "";
+      view.append(
+        el("div", { class: "page-head" },
+          el("div", {}, el("h2", {}, "消息"), el("p", {}, "向选中的学生机发送通知，消息会直接显示在学生端的桌面上。")),
+          el("div", { class: "spacer" }),
+          el("button", { class: "btn primary", onclick: () => sendMessageModal() }, icon("send", 14), "新建消息")
+        ),
+        el("div", { class: "msg-compose-wrap" },
+          el("md-outlined-card", { class: "panel panel-pad", id: "msg-quick" }),
+          el("md-outlined-card", { class: "panel panel-pad", id: "msg-history" }),
+          el("md-outlined-card", { class: "panel panel-pad msg-manual", id: "msg-manual" },
+            el("h3", { class: "m3e-type-title-medium-emphasized" }, "自定义消息"),
+            el("p", { class: "muted" }, "可以向指定学生机发送包含标题与正文的通知，学生端会弹出消息卡片。"),
+            el("button", { class: "btn primary sm", onclick: () => sendMessageModal() }, icon("send", 14), "新建消息")
+          )
+        )
+      );
+      messagesBuilt = true;
+      const quick = $("#msg-quick");
+      quick.append(
+        el("h3", { class: "m3e-type-title-medium-emphasized", style: "margin:0 0 4px" }, "快速发送"),
+        el("p", { class: "muted", style: "margin:0 0 12px" }, "常用课堂提醒，点击即可发送到全部在线学生机。"),
+        el("div", { style: "display:flex;flex-wrap:wrap;gap:8px", id: "quick-chips" })
+      );
+      const chips = [
+        ["请保持课堂安静", "上课期间请不要交头接耳，保持课堂安静。", "info"],
+        ["课间休息结束", "课间休息即将结束，请同学们回到座位，准备上课。", "important"],
+        ["紧急通知", "请立即停止当前操作，等待老师安排。", "urgent"],
+      ];
+      for (const [t, b, lv] of chips) {
+        $("#quick-chips").append(el("button", { class: `btn sm ${lv === "urgent" ? "danger" : "ghost"}`, onclick: async () => {
+          try {
+            const res = await api("/api/messages", { method: "POST", body: { title: t, body: b, level: lv, deviceIds: null } });
+            toast("消息已发送", `已送达 ${res.delivered} 台在线学生机。`, "success");
+            loadMessages();
+          } catch (e) { toast("发送失败", e.message, "danger"); }
+        } }, t));
+      }
+    }
+    const history = $("#msg-history");
+    if (!history) return;
+    history.innerHTML = "";
+    history.append(el("h3", { class: "m3e-type-title-medium-emphasized", style: "margin:0 0 10px" }, "发送历史"));
+    const list = el("div", { class: "msg-list" });
+    if (!state.messages.length) list.append(el("p", { class: "muted", style: "margin:0" }, "还没有发送过消息。"));
+    for (const m of state.messages) {
+      list.append(el("div", { class: "msg-item" },
+        el("div", { class: "top" },
+          el("span", { class: "title" }, m.title),
+          el("span", { class: `pill ${m.level === "urgent" ? "danger" : m.level === "important" ? "warn" : ""}` }, LEVEL_LABELS[m.level] || m.level)
+        ),
+        m.body ? el("div", { class: "body" }, m.body) : null,
+        el("div", { class: "meta" }, `${fmtFull(m.ts)} · 送达 ${m.delivered} 台${m.deviceIds ? ` · 指定 ${m.deviceIds.length} 台` : " · 全体学生机"}`)
+      ));
+    }
+    history.append(list);
+  }
+
+  // ------------------------------------------------------------ schedules
+  async function loadSchedules() {
+    try { const res = await api("/api/schedules"); state.schedules = res.schedules || []; renderSchedules(); } catch (e) {}
+  }
+  let schedulesBuilt = false;
+  function renderSchedules() {
+    const view = $("#view-schedules");
+    if (!view) return;
+    if (!schedulesBuilt) {
+      view.innerHTML = "";
+      view.append(
+        el("div", { class: "page-head" },
+          el("div", {}, el("h2", {}, "锁定计划"), el("p", {}, "按星期与时间段自动锁定学生机屏幕，可叠加多个计划。手动锁定/解锁优先于计划。")),
+          el("div", { class: "spacer" }),
+          el("button", { class: "btn primary", onclick: () => scheduleModal() }, "＋ 新建计划")
+        ),
+        el("div", { id: "schedules-content" })
+      );
+      schedulesBuilt = true;
+    }
+    const content = $("#schedules-content");
+    content.innerHTML = "";
+    if (!state.schedules.length) {
+      content.append(el("md-outlined-card", { class: "empty" },
+        el("div", { class: "ico" }, icon("calendar", 28)),
+        el("h3", { class: "m3e-type-headline-small-emphasized" }, "还没有锁定计划"),
+        el("p", {}, "创建第一个计划，例如「每周一至五 17:00 - 18:20 自动锁屏」。")
+      ));
+      return;
+    }
+    const wrap = el("md-outlined-card", { class: "panel" });
+    const table = el("table", { class: "table" });
+    table.append(el("thead", {}, el("tr", {},
+      el("th", {}, "计划名称"), el("th", {}, "星期"), el("th", {}, "时间段"), el("th", {}, "状态"),
+      el("th", {}, "下次变化"), el("th", {}, "适用设备"), el("th", {}, "")
+    )));
+    const tbody = el("tbody");
+    for (const s of state.schedules) {
+      const days = dayList(s.days || []);
+      const dayTags = el("div", { class: "day-tags" }, ...days.map((d) => el("span", { class: `day-tag ${d.on ? "on" : ""}` }, d.label)));
+      let statusPill;
+      if (!s.enabled) statusPill = el("span", { class: "pill off" }, "已停用");
+      else if (s.active) statusPill = el("span", { class: "pill danger" }, "生效中");
+      else statusPill = el("span", { class: "pill on" }, "已启用");
+      const nextText = !s.enabled ? "—" : s.active ? `结束于 ${fmtDateTime(s.nextStart)}` : (s.nextStart ? fmtDateTime(s.nextStart) : "—");
+      const scope = (s.deviceIds && s.deviceIds.length)
+        ? `${s.deviceIds.length} 台指定设备`
+        : "全部设备";
+      const row = el("tr", {},
+        el("td", {}, el("div", { class: "schedule-name" }, s.name)),
+        el("td", {}, dayTags),
+        el("td", {}, el("span", { class: "schedule-time" }, timeRange(s.startTime, s.endTime))),
+        el("td", {}, statusPill),
+        el("td", { class: "muted" }, nextText),
+        el("td", { class: "muted" }, scope),
+        el("td", { class: "actions-cell" }, el("div", { class: "actions" },
+          el("button", { class: "btn xs ghost", onclick: () => toggleSchedule(s) }, s.enabled ? "停用" : "启用"),
+          el("button", { class: "btn xs ghost", onclick: () => scheduleModal(s) }, "编辑"),
+          el("button", { class: "btn xs danger", onclick: () => deleteSchedule(s) }, "删除")
+        ))
+      );
+      tbody.append(row);
+    }
+    table.append(tbody);
+    wrap.append(table);
+    content.append(wrap);
+    content.append(el("p", { class: "hint" }, "提示：如果计划的时间段跨越午夜（例如 22:00 - 06:00），星期指的是开始时间所在的那一天。"));
+  }
+  function scheduleModal(existing) {
+    const isEdit = Boolean(existing);
+    const s = existing || { name: "", days: [1, 2, 3, 4, 5], startTime: "17:00", endTime: "18:20", enabled: true, deviceIds: null };
+    const nameInput = el("input", { class: "input", type: "text", maxlength: "60", value: s.name, placeholder: "例如：晚自习 / 放学后锁定" });
+    const daysState = new Set((s.days || []).map(Number));
+    const dayWrap = el("md-chip-set", { class: "day-picker m3-chip-set" });
+    const dayBtns = [];
+    DAY_LABELS.forEach((label, i) => {
+      const b = m3Chip(label, daysState.has(i + 1));
+      b.addEventListener("click", () => {
+        if (b.selected) daysState.add(i + 1); else daysState.delete(i + 1);
+      });
+      dayBtns.push(b); dayWrap.append(b);
+    });
+    const quick = el("div", { style: "display:flex;gap:6px;margin-top:8px;flex-wrap:wrap" });
+    for (const [label, list] of [["工作日", [1, 2, 3, 4, 5]], ["每天", [1, 2, 3, 4, 5, 6, 7]], ["周末", [6, 7]]]) {
+      quick.append(el("button", { type: "button", class: "btn xs ghost", onclick: () => {
+        daysState.clear(); list.forEach((d) => daysState.add(d));
+        dayBtns.forEach((b, i) => { b.selected = daysState.has(i + 1); });
+      } }, label));
+    }
+    const startInput = el("input", { class: "input", type: "time", value: s.startTime, step: "60" });
+    const endInput = el("input", { class: "input", type: "time", value: s.endTime, step: "60" });
+    const enabledToggle = el("input", { type: "checkbox" }); enabledToggle.checked = s.enabled !== false;
+    const enabledWrap = el("label", { class: "checkline" }, enabledToggle, "启用该计划");
+    // device scope
+    let scopeAll = !(s.deviceIds && s.deviceIds.length);
+    let scopeSet = new Set(s.deviceIds || []);
+    const scopeWrap = el("div", {});
+    function renderScope() {
+      scopeWrap.innerHTML = "";
+      const radioAll = el("input", { type: "radio", name: "scope", class: "mr" });
+      const radioSome = el("input", { type: "radio", name: "scope" });
+      radioAll.checked = scopeAll; radioSome.checked = !scopeAll;
+      radioAll.addEventListener("change", () => { scopeAll = true; renderScope(); });
+      radioSome.addEventListener("change", () => { scopeAll = false; renderScope(); });
+      scopeWrap.append(el("label", { class: "checkline", style: "margin-right:14px" }, radioAll, "全部学生机"));
+      scopeWrap.append(el("label", { class: "checkline" }, radioSome, "仅指定设备"));
+      if (!scopeAll) {
+        const box = el("div", { class: "device-picker", style: "margin-top:8px" });
+        if (!state.deviceOrder.length) box.append(el("div", { class: "m3e-type-body-small dim", style: "padding:6px" }, "当前没有登记的学生机"));
+        for (const id of state.deviceOrder) {
+          const d = state.devices.get(id);
+          if (!d) continue;
+          const c = el("input", { type: "checkbox" });
+          c.checked = scopeSet.has(id);
+          c.addEventListener("change", () => { if (c.checked) scopeSet.add(id); else scopeSet.delete(id); });
+          box.append(el("label", {}, c, d.name, el("span", { class: "m3e-type-label-small dim", style: "margin-left:auto" }, d.online ? "在线" : "离线")));
+        }
+        scopeWrap.append(box);
+      }
+    }
+    renderScope();
+    const save = el("button", { class: "btn primary", type: "button" }, isEdit ? "保存修改" : "创建计划");
+    save.addEventListener("click", async () => {
+      const name = nameInput.value.trim();
+      if (!name) { toast("请填写计划名称", "", "warning"); return; }
+      if (!daysState.size) { toast("请至少选择一天", "", "warning"); return; }
+      if (!startInput.value || !endInput.value) { toast("请填写开始和结束时间", "", "warning"); return; }
+      if (startInput.value === endInput.value) { toast("开始和结束时间不能相同", "", "warning"); return; }
+      if (!scopeAll && scopeSet.size === 0) { toast("请选择至少一台设备", "", "warning"); return; }
+      const payload = {
+        name, days: Array.from(daysState).sort(), startTime: startInput.value, endTime: endInput.value,
+        enabled: enabledToggle.checked, deviceIds: scopeAll ? null : Array.from(scopeSet),
+      };
+      save.disabled = true;
+      try {
+        if (isEdit) await api(`/api/schedules/${s.id}`, { method: "PUT", body: payload });
+        else await api("/api/schedules", { method: "POST", body: payload });
+        toast(isEdit ? "计划已更新" : "计划已创建", name, "success", 2200);
+        closeModal();
+        loadSchedules();
+      } catch (e) { toast("保存失败", e.message, "danger"); save.disabled = false; }
+    });
+    openModal({
+      title: isEdit ? "编辑锁定计划" : "新建锁定计划",
+      width: "wide",
+      body: el("div", { class: "form-grid" },
+        el("label", { class: "field full" }, el("span", {}, "计划名称"), nameInput),
+        el("div", { class: "field full" }, el("span", {}, "锁定时间"), el("div", { class: "time-row" }, startInput, el("span", {}, "至"), endInput)),
+        el("div", { class: "field full" }, el("span", {}, "重复星期"), dayWrap, quick),
+        el("div", { class: "field full" }, el("span", {}, "适用设备"), scopeWrap),
+        el("div", { class: "field full" }, enabledWrap),
+        el("p", { class: "hint full" }, "学生可以输入管理员设置的解锁密码提前解除锁定；管理员手动解锁后，也会按你设置的时长恢复计划。")
+      ),
+      footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), save],
+    });
+    setTimeout(() => nameInput.focus(), 30);
+  }
+  async function toggleSchedule(s) {
+    try {
+      await api(`/api/schedules/${s.id}`, { method: "PUT", body: { name: s.name, days: s.days, startTime: s.startTime, endTime: s.endTime, enabled: !s.enabled, deviceIds: s.deviceIds } });
+      toast(s.enabled ? "计划已停用" : "计划已启用", s.name, "success", 2000);
+      loadSchedules();
+    } catch (e) { toast("操作失败", e.message, "danger"); }
+  }
+  function deleteSchedule(s) {
+    confirmDialog({
+      title: "删除锁定计划",
+      message: `确定删除「${s.name}」吗？正在被该计划锁定的学生机将立即解除锁定（除非另有计划）。`,
+      confirmText: "删除",
+      danger: true,
+      onConfirm: async () => {
+        await api(`/api/schedules/${s.id}`, { method: "DELETE" });
+        toast("计划已删除", s.name, "success", 2000);
+        loadSchedules();
+      },
+    });
+  }
+
+  // ------------------------------------------------------------ blocklist view
+  let blocklistBuilt = false;
+  function renderBlocklist() {
+    const view = $("#view-blocklist");
+    if (!view) return;
+    if (!blocklistBuilt) {
+      view.innerHTML = "";
+      view.append(
+        el("div", { class: "page-head" },
+          el("div", {}, el("h2", {}, "网站警报"), el("p", {}, "不拦截网络访问，只做静默监测：学生访问列表中的网站时，学生端不会收到任何提示，服务端与通知中心会立即记录并提醒管理员。")),
+          el("div", { class: "spacer" })
+        ),
+        el("div", { class: "bl-layout" },
+          el("div", {},
+            el("md-outlined-card", { class: "panel panel-pad" },
+              el("div", { style: "display:flex;align-items:center;gap:10px;margin-bottom:12px" },
+                el("md-switch", { id: "bl-enabled", "aria-label": "启用网站访问监测" }),
+                el("span", { style: "font-weight:600" }, "启用网站访问监测"),
+                el("span", { class: "spacer", style: "flex:1" }),
+                el("span", { class: "tag-inline", id: "bl-count" })
+              ),
+              el("textarea", { class: "bl-textarea", id: "bl-textarea", spellcheck: "false", placeholder: "每行一个域名，例如：\nbilibili.com\nwww.douyin.com\n# 以 # 开头的行会被忽略" }),
+              el("div", { style: "display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center" },
+                el("button", { class: "btn primary", id: "bl-save", onclick: saveBlocklist }, "保存规则"),
+                el("button", { class: "btn ghost", id: "bl-preview-btn", onclick: renderBlocklistPreview }, "预览解析结果"),
+                el("span", { class: "hint", style: "margin:0" }, "支持直接粘贴网址，会自动提取域名并去除 www.")
+              ),
+              el("div", { class: "bl-saved", id: "bl-saved" })
+            ),
+            el("md-outlined-card", { class: "panel panel-pad", style: "margin-top:16px", id: "bl-preview-panel" })
+          ),
+          el("div", {},
+            el("md-outlined-card", { class: "panel panel-pad" },
+              el("h3", { class: "m3e-type-title-medium-emphasized", style: "margin:0 0 10px" }, "工作原理"),
+              el("div", { class: "step" }, el("span", { class: "num" }, "1"), el("div", {}, el("h4", {}, "学生端本机检测"), el("p", {}, "学生端每 10 秒读取一次本机 Edge / Chrome 的浏览历史，并检查系统 DNS 缓存与窗口标题，匹配到的域名会立即上报。"))),
+              el("div", { class: "step" }, el("span", { class: "num" }, "2"), el("div", {}, el("h4", {}, "只看不拦、无感上报"), el("p", {}, "整个过程不修改网络设置、不拦截访问、不弹出任何提示。学生端界面上不会出现与监测有关的标识。"))),
+              el("div", { class: "step" }, el("span", { class: "num" }, "3"), el("div", {}, el("h4", {}, "通知中心与桌面提醒"), el("p", {}, "命中规则后，管理面板会立刻收到「学生机访问了受限网站」通知，同一台机器对同一网站 10 分钟内只提醒一次。"))),
+              el("div", { class: "hint" }, "说明：无痕模式下不会留下浏览历史记录，但访问时仍可能出现在 DNS 缓存与窗口标题中。")
+            ),
+            el("md-outlined-card", { class: "panel panel-pad", style: "margin-top:16px" },
+              el("h3", { class: "m3e-type-title-medium-emphasized", style: "margin:0 0 8px" }, "匹配规则"),
+              el("p", { class: "hint", style: "margin:0 0 8px" }, "• 规则填写域名后缀，可自动去掉 http://、路径与 www.。"),
+              el("p", { class: "hint", style: "margin:0 0 8px" }, "• 例如 bilibili.com 会命中 bilibili.com 以及所有子域名。"),
+              el("p", { class: "hint", style: "margin:0 0 8px" }, "• 不含点号的条目会被忽略，避免误伤整个网络。"),
+              el("p", { class: "hint", style: "margin:0" }, "• 修改规则后，在线学生机会在约 1 秒内收到新的配置。")
+            )
+          )
+        )
+      );
+      blocklistBuilt = true;
+    }
+    const ta = $("#bl-textarea");
+    if (ta && document.activeElement !== ta) ta.value = (state.blocklist.patterns || []).join("\n");
+    const chk = $("#bl-enabled");
+    if (chk) chk.selected = state.blocklist.enabled !== false;
+    updateBlocklistCount();
+    renderBlocklistSaved();
+    renderBlocklistPreview();
+  }
+  function parseBlocklistText() {
+    const raw = ($("#bl-textarea")?.value || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const out = []; const invalid = []; const seen = new Set();
+    for (const item of raw) {
+      if (item.startsWith("#")) continue;
+      let s = item.toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").split(/[/?#]/)[0].split("@").pop().split(":")[0].replace(/^\*\./, "").replace(/^www\./, "").replace(/\.+$/, "");
+      if (!s.includes(".") || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(s) || s.length > 253) { invalid.push(item); continue; }
+      if (!seen.has(s)) { seen.add(s); out.push(s); }
+    }
+    return { patterns: out, invalid, rawCount: raw.filter((x) => !x.startsWith("#")).length };
+  }
+  function updateBlocklistCount() {
+    const c = $("#bl-count");
+    if (!c) return;
+    const p = parseBlocklistText();
+    c.textContent = `输入 ${p.patterns.length} 条有效规则` + (p.invalid.length ? `，${p.invalid.length} 条无效` : "");
+  }
+  let blTimer = null;
+  document.addEventListener("input", (e) => {
+    if (e.target && e.target.id === "bl-textarea") {
+      clearTimeout(blTimer);
+      blTimer = setTimeout(() => { updateBlocklistCount(); renderBlocklistPreview(); }, 350);
+    }
+  });
+  function renderBlocklistSaved() {
+    const box = $("#bl-saved");
+    if (!box) return;
+    box.innerHTML = "";
+    const pats = state.blocklist.patterns || [];
+    if (!pats.length) { box.append(el("span", { class: "hint" }, "当前没有已保存的规则。")); return; }
+    for (const p of pats) {
+      box.append(el("span", { class: "bl-tag" }, p, el("button", { class: "bl-tag-x", title: "删除该规则", onclick: () => removeBlocklistPattern(p) }, icon("x", 15))));
+    }
+  }
+  function removeBlocklistPattern(p) {
+    state.blocklist.patterns = (state.blocklist.patterns || []).filter((x) => x !== p);
+    const ta = $("#bl-textarea");
+    if (ta) ta.value = state.blocklist.patterns.join("\n");
+    updateBlocklistCount(); renderBlocklistSaved(); renderBlocklistPreview();
+    toast("已从草稿移除", "点击「保存规则」后生效。", "info", 2200);
+  }
+  function renderBlocklistPreview() {
+    const panel = $("#bl-preview-panel");
+    if (!panel) return;
+    const p = parseBlocklistText();
+    const raw = ($("#bl-textarea")?.value || "").split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith("#"));
+    panel.innerHTML = "";
+    panel.append(el("h3", { class: "m3e-type-title-medium-emphasized", style: "margin:0 0 10px" }, "解析预览"));
+    if (!raw.length) { panel.append(el("p", { class: "hint", style: "margin:0" }, "在左侧输入域名后，这里会显示规范化后的规则。")); return; }
+    const box = el("div", { class: "bl-preview" });
+    for (const orig of raw) {
+      const normalized = p.patterns.find((n) => orig.toLowerCase().includes(n)) || "";
+      box.append(el("div", { class: "bl-prev-item" }, el("span", { class: "host" }, orig), el("span", { class: "rule" }, normalized ? `→ ${normalized}` : "无效，已忽略")));
+    }
+    panel.append(box);
+    if (p.invalid.length) panel.append(el("p", { class: "hint" }, `有 ${p.invalid.length} 条无法识别，将被忽略：${p.invalid.slice(0, 3).join("、")}${p.invalid.length > 3 ? "…" : ""}`));
+  }
+  async function saveBlocklist() {
+    const p = parseBlocklistText();
+    if (p.rawCount > 500) { toast("规则过多", "最多支持 500 条规则", "warning"); return; }
+    if (!p.patterns.length) {
+      confirmDialog({
+        title: "保存空白规则",
+        message: "规则列表为空，保存后将不会有任何网站触发警报。确定继续吗？",
+        confirmText: "继续保存",
+        onConfirm: async () => {
+          const res = await api("/api/blocklist", { method: "PUT", body: { enabled: $("#bl-enabled").selected, patterns: [] } });
+          state.blocklist = { enabled: res.enabled, patterns: res.patterns, updatedAt: res.updatedAt };
+          renderBlocklist();
+          toast("已保存", "规则列表已清空。", "success", 2200);
+        },
+      });
+      return;
+    }
+    const btn = $("#bl-save"); btn.disabled = true;
+    try {
+      const res = await api("/api/blocklist", { method: "PUT", body: { enabled: $("#bl-enabled").selected, patterns: p.patterns } });
+      state.blocklist = { enabled: res.enabled, patterns: res.patterns, updatedAt: res.updatedAt };
+      const ta = $("#bl-textarea"); if (ta) ta.value = res.patterns.join("\n");
+      renderBlocklist();
+      toast("规则已保存", `共 ${res.patterns.length} 条规则${res.enabled ? "" : "（监测目前处于停用状态）"}，已推送到在线学生机。`, "success", 3000);
+    } catch (e) { toast("保存失败", e.message, "danger"); }
+    finally { btn.disabled = false; }
+  }
+
+  // ------------------------------------------------------------ events view
+  let eventsBuilt = false;
+  const EVENT_FILTERS = [
+    ["all", "全部"],
+    ["alerts", "仅提醒"],
+    ["web_alert", "网站警报"],
+    ["unlock", "解锁相关"],
+    ["device", "设备上下线"],
+  ];
+  function eventInFilter(ev, filter) {
+    if (filter === "all") return true;
+    if (filter === "alerts") return Boolean(ev.notify);
+    if (filter === "web_alert") return ev.type === "web_alert";
+    if (filter === "unlock") return ["password_unlock", "unlock_request", "manual_unlock", "manual_lock", "lock_tamper"].includes(ev.type);
+    if (filter === "device") return ["device_online", "device_offline"].includes(ev.type);
+    return true;
+  }
+  function renderEvents() {
+    const view = $("#view-events");
+    if (!view) return;
+    if (!eventsBuilt) {
+      view.innerHTML = "";
+      view.append(
+        el("div", { class: "page-head" },
+          el("div", {}, el("h2", {}, "通知中心"), el("p", {}, "学生机掉线、密码解锁、访问受限网站等事件都会记录在这里；高危事件会弹出提醒。")),
+          el("div", { class: "spacer" }),
+          el("button", { class: "btn ghost sm", onclick: () => markAllRead() }, "全部标为已读")
+        ),
+        el("md-chip-set", { class: "m3-chip-set event-filter", id: "event-filter" }),
+        el("div", { class: "event-list", id: "event-list" }),
+        el("div", { style: "text-align:center;margin-top:16px" },
+          el("button", { class: "btn ghost sm hidden", id: "events-more", onclick: () => loadEvents(true) }, "加载更多")
+        )
+      );
+      const fw = $("#event-filter");
+      for (const [key, label] of EVENT_FILTERS) {
+        fw.append(m3Chip(label, key === state.eventFilter, {
+          "data-ef": key,
+          onclick: () => {
+            state.eventFilter = key;
+            $$("#event-filter md-filter-chip").forEach((chip) => { chip.selected = chip.dataset.ef === key; });
+            renderEventList();
+          },
+        }));
+      }
+      eventsBuilt = true;
+    }
+    renderEventList();
+  }
+  let eventsLoading = false;
+  async function loadEvents(append = false) {
+    if (eventsLoading) return;
+    eventsLoading = true;
+    try {
+      const limit = append ? 80 : state.eventLimit;
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (append && state.events.length) params.set("before_id", String(state.events[state.events.length - 1].id));
+      const res = await api(`/api/events?${params}`);
+      const got = res.events || [];
+      if (append) {
+        const have = new Set(state.events.map((e) => e.id));
+        state.events.push(...got.filter((e) => !have.has(e.id)));
+        $("#events-more")?.classList.toggle("hidden", got.length < limit);
+      } else {
+        state.events = got;
+        state.unreadCount = res.unreadCount ?? state.unreadCount;
+        $("#events-more")?.classList.toggle("hidden", !res.hasMore);
+      }
+      updateBadges();
+      renderEventList();
+    } catch (e) { if (!append) toast("加载通知失败", e.message, "danger"); }
+    finally { eventsLoading = false; }
+  }
+  function renderEventList() {
+    const list = $("#event-list");
+    if (!list) return;
+    list.innerHTML = "";
+    const filtered = state.events.filter((ev) => eventInFilter(ev, state.eventFilter));
+    if (!filtered.length) {
+      list.append(el("md-outlined-card", { class: "empty" },
+        el("div", { class: "ico" }, icon("shield", 28)),
+        el("h3", { class: "m3e-type-headline-small-emphasized" }, "暂时没有通知"),
+        el("p", {}, "一切看起来都很安静。学生机掉线、解锁、访问受限网站时会第一时间出现在这里。")
+      ));
+      return;
+    }
+    let lastDay = "";
+    for (const ev of filtered) {
+      const day = dayLabel(ev.ts);
+      if (day !== lastDay) { list.append(el("div", { class: "event-day" }, day)); lastDay = day; }
+      list.append(eventItem(ev));
+    }
+  }
+  function dayLabel(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return "未知时间";
+    const now = new Date();
+    const ymd = (x) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
+    if (ymd(d) === ymd(now)) return "今天";
+    const y = new Date(now.getTime() - 86400000);
+    if (ymd(d) === ymd(y)) return "昨天";
+    return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  }
+  function eventItem(ev) {
+    const meta = EVENT_META[ev.type] || { icon: "info", label: ev.type };
+    const d = ev.deviceId ? state.devices.get(ev.deviceId) : null;
+    const body = el("div", { class: "event-body" }, ev.body || "");
+    const actions = el("div", { class: "event-meta" });
+    if (ev.deviceId) {
+      const devBtn = el("button", { onclick: () => { switchView("monitor"); selectDevice(ev.deviceId); } }, d ? `查看设备：${d.name}` : `查看设备：${ev.deviceId}`);
+      actions.append(devBtn);
+    }
+    if (ev.data && typeof ev.data.url === "string" && /^https?:\/\//i.test(ev.data.url)) {
+      const a = el("a", { href: ev.data.url, target: "_blank", rel: "noopener noreferrer" }, "打开记录中的网址");
+      actions.append(a);
+    }
+    if (ev.type === "unlock_request" && ev.deviceId) {
+      actions.append(el("button", {
+        onclick: async () => {
+          await sendCommand("unlock", [ev.deviceId]);
+          await markRead([ev.id]);
+        },
+      }, "允许解锁"));
+    }
+    actions.append(el("span", {}, fmtFull(ev.ts)));
+    if (ev.notify && !ev.read) {
+      actions.append(el("button", { onclick: () => markRead([ev.id]) }, "标为已读"));
+    }
+    return el("div", { class: `event-item ${ev.notify && !ev.read ? "unread" : ""}`, dataset: { eventId: ev.id } },
+      el("div", { class: `event-icon ${ev.severity}` }, icon(meta.icon, 17)),
+      el("div", { class: "event-main" },
+        el("div", { class: "event-title" }, ev.title,
+          el("span", { class: `pill ${ev.severity === "danger" ? "danger" : ev.severity === "warning" ? "warn" : "accent"}` }, meta.label),
+          ev.notify && !ev.read ? el("span", { class: "pill accent" }, "未读") : null
+        ),
+        body, actions
+      )
+    );
+  }
+  function appendEvent(ev) {
+    if (state.view !== "events") return;
+    const list = $("#event-list");
+    if (!list) return;
+    if (!eventInFilter(ev, state.eventFilter)) return;
+    const empty = list.querySelector(".empty");
+    if (empty) list.innerHTML = "";
+    const first = list.querySelector("[data-event-id]");
+    if (!first) {
+      list.append(el("div", { class: "event-day" }, dayLabel(ev.ts)), eventItem(ev));
+      return;
+    }
+    // Events arrive newest-first. Insert before the first item (or after its
+    // day header when the day differs).
+    const firstId = first.dataset.eventId;
+    const firstEvent = state.events.find((e) => String(e.id) === firstId);
+    if (firstEvent && dayLabel(firstEvent.ts) !== dayLabel(ev.ts)) {
+      list.insertBefore(el("div", { class: "event-day" }, dayLabel(ev.ts)), first);
+    }
+    list.insertBefore(eventItem(ev), first);
+  }
+  async function markRead(ids) {
+    try {
+      await api("/api/events/read", { method: "POST", body: { ids } });
+      const set = new Set(ids);
+      state.events.forEach((e) => { if (set.has(e.id)) e.read = true; });
+      state.unreadCount = Math.max(0, state.unreadCount - ids.length);
+      updateBadges();
+      renderEventList();
+    } catch (e) { toast("操作失败", e.message, "danger"); }
+  }
+  async function markAllRead() {
+    try {
+      await api("/api/events/read", { method: "POST", body: { all: true } });
+      state.events.forEach((e) => { e.read = true; });
+      state.unreadCount = 0;
+      updateBadges();
+      renderEventList();
+      toast("已全部标为已读", "", "success", 1800);
+    } catch (e) { toast("操作失败", e.message, "danger"); }
+  }
+  function updateBadges() {
+    const bell = $("#bell-badge");
+    const tab = $("#tab-badge");
+    const n = state.unreadCount || 0;
+    for (const b of [bell, tab]) {
+      if (!b) continue;
+      b.textContent = n > 99 ? "99+" : String(n);
+      b.classList.toggle("hidden", n <= 0);
+    }
+    renderStatRow();
+  }
+
+  // ------------------------------------------------------------ settings modal
+  async function openSettingsModal() {
+    try {
+      if (!state.settings) { const data = await api("/api/state"); applyState(data); }
+    } catch (e) { toast("加载设置失败", e.message, "danger"); return; }
+    const s = state.settings || {};
+    const schoolName = el("input", { class: "input", type: "text", value: s.schoolName || "", maxlength: "60" });
+    const tzSel = el("select", { class: "input" });
+    for (const z of ["Asia/Shanghai", "Asia/Hong_Kong", "Asia/Taipei", "Asia/Tokyo", "Asia/Singapore", "UTC"]) {
+      const o = el("option", { value: z }, z); if ((s.timezone || "Asia/Shanghai") === z) o.selected = true; tzSel.append(o);
+    }
+    const lockNotice = el("input", { class: "input", type: "text", value: s.lockNotice || "", maxlength: "200" });
+    const unlockDur = el("input", { class: "input", type: "number", min: "1", max: "1440", value: s.unlockDurationMinutes || 15 });
+    const timeout = el("input", { class: "input", type: "number", min: "10", max: "300", value: s.offlineTimeoutSeconds || 25 });
+    const screenInterval = el("input", { class: "input", type: "number", min: "300", max: "10000", step: "100", value: s.screenIntervalMs || 1500 });
+    const publicUrl = el("input", { class: "input", type: "text", value: s.publicServerUrl || "", placeholder: "留空则自动使用当前访问地址" });
+    const save = el("button", { class: "btn primary", type: "button" }, "保存设置");
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      try {
+        const res = await api("/api/settings", {
+          method: "PUT",
+          body: {
+            schoolName: schoolName.value, timezone: tzSel.value, lockNotice: lockNotice.value,
+            unlockDurationMinutes: Number(unlockDur.value), offlineTimeoutSeconds: Number(timeout.value),
+            screenIntervalMs: Number(screenInterval.value), publicServerUrl: publicUrl.value,
+          },
+        });
+        state.settings = res.settings;
+        $("#brand-school").textContent = state.settings.schoolName || "教室一体机管理系统";
+        toast("设置已保存", res.changed && res.changed.length ? `已更新：${res.changed.length} 项` : "没有需要更新的项目", "success", 2200);
+        closeModal();
+      } catch (e) { toast("保存失败", e.message, "danger"); save.disabled = false; }
+    });
+    const body = el("div", {},
+      el("label", { class: "field" }, el("span", {}, "学校 / 系统名称（显示在顶部与锁屏上）"), schoolName),
+      el("div", { class: "form-grid" },
+        el("label", { class: "field" }, el("span", {}, "时区（锁屏计划按此时区计算）"), tzSel),
+        el("label", { class: "field" }, el("span", {}, "学生密码解锁时长（分钟）"), unlockDur),
+        el("label", { class: "field" }, el("span", {}, "离线判定时间（秒）"), timeout),
+        el("label", { class: "field" }, el("span", {}, "实时画面刷新间隔（毫秒）"), screenInterval),
+        el("label", { class: "field full" }, el("span", {}, "锁屏寄语"), lockNotice),
+        el("label", { class: "field full" }, el("span", {}, "服务器对外地址（用于生成学生端安装脚本，可留空）"), publicUrl)
+      ),
+      el("div", { class: "divider" }),
+      el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
+        el("button", { class: "btn sm ghost", onclick: openUnlockPasswordModal }, icon("unlock", 14), "设置学生解锁密码"),
+        el("button", { class: "btn sm ghost", onclick: () => { closeModal(); switchView("monitor"); openEnrollmentModal(); } }, icon("terminal", 14), "安装学生端"),
+        el("button", { class: "btn sm danger", onclick: openClearOverridesDialog }, "恢复全部锁屏计划")
+      )
+    );
+    openModal({ title: "系统设置", width: "wide", body, footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "关闭"), save] });
+  }
+  function openUnlockPasswordModal() {
+    const s = state.settings || {};
+    const input = el("input", { class: "input", type: "password", autocomplete: "new-password", maxlength: "64", placeholder: "4~64 位，留空则关闭密码解锁" });
+    const save = el("button", { class: "btn primary", type: "button" }, "保存");
+    save.addEventListener("click", async () => {
+      const pw = input.value;
+      if (pw && (pw.length < 4 || pw.length > 64)) { toast("密码长度不符", "请输入 4~64 位密码", "warning"); return; }
+      save.disabled = true;
+      try {
+        await api("/api/unlock-password", { method: "PUT", body: { password: pw } });
+        state.settings.hasUnlockPassword = Boolean(pw);
+        toast(pw ? "解锁密码已设置" : "已关闭密码解锁", pw ? "学生可在锁屏界面输入该密码，在设定时长内解锁。" : "", "success", 2600);
+        closeModal();
+      } catch (e) { toast("保存失败", e.message, "danger"); save.disabled = false; }
+    });
+    openModal({
+      title: s.hasUnlockPassword ? "修改 / 关闭学生解锁密码" : "设置学生解锁密码",
+      width: "narrow",
+      body: el("div", {},
+        el("p", {}, s.hasUnlockPassword ? "当前已设置解锁密码。输入新密码可替换；留空并保存则关闭该功能。" : "设置后，学生可以在锁屏界面输入密码提前解除锁定，解锁持续时长由「系统设置」中的学生密码解锁时长决定。"),
+        el("label", { class: "field" }, el("span", {}, "解锁密码"), input)
+      ),
+      footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), save],
+    });
+    setTimeout(() => input.focus(), 30);
+  }
+  function openClearOverridesDialog() {
+    confirmDialog({
+      title: "恢复全部锁屏计划",
+      message: "将清除所有学生机的手动锁定/解锁状态，并立即按当前锁屏计划重新计算锁定。确定继续吗？",
+      confirmText: "恢复计划",
+      onConfirm: async () => {
+        const res = await api("/api/devices/clear-overrides", { method: "POST" });
+        toast("已恢复锁屏计划", `共处理 ${res.cleared} 台学生机。`, "success", 2400);
+      },
+    });
+  }
+  function openEnrollmentModal() {
+    const e = state.enrollment || {};
+    const cmd = e.psCommand || "";
+    const cmdBlock = el("div", { class: "copy-wrap" });
+    cmdBlock.append(el("div", { class: "code-box" }, cmd));
+    cmdBlock.append(el("button", { class: "btn sm primary", type: "button", title: "复制 PowerShell 安装命令", onclick: () => copyText(cmd) }, icon("copy", 14), "复制"));
+    const modal = el("div", {},
+      el("p", {}, "在学生机上以管理员身份打开 PowerShell，粘贴并执行下面的命令即可安装学生端、连接到服务器并自动加入集控。整个过程静默完成，学生无需操作。"),
+      el("div", { class: "code-label" }, el("span", {}, "PowerShell（推荐）"), el("span", { class: "tag-inline" }, e.clientZipAvailable ? "服务器已就绪" : "⚠ 尚未上传客户端安装包")),
+      cmdBlock,
+      el("div", { class: "code-label" }, el("span", {}, "CMD（适合批处理 / 域策略下发）"),
+        el("button", { class: "btn xs ghost", type: "button", onclick: () => copyText(e.cmdCommand || "") }, icon("copy", 12), "复制")),
+      el("div", { class: "code-box" }, e.cmdCommand || ""),
+      el("div", { class: "code-label" }, el("span", {}, "当前服务器地址")),
+      el("div", { class: "code-box" }, e.serverUrl || ""),
+      el("div", { class: "code-label" }, el("span", {}, `安装密钥（安装脚本中已包含，重置后旧脚本立即失效）`),
+        el("button", { class: "btn xs ghost", type: "button", onclick: () => copyText(e.enrollmentKey || "") }, icon("copy", 12), "复制密钥")),
+      el("div", { class: "code-box" }, e.enrollmentKey || ""),
+      el("div", { class: "divider" }),
+      el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
+        el("a", { class: "btn sm ghost", href: "/download/client?download=1", download: e.clientZipName || "iLockClient-win32-x64.zip" }, "下载学生端压缩包" + (e.clientZipSize ? `（${(e.clientZipSize / 1048576).toFixed(1)} MB）` : "")),
+        el("button", { class: "btn sm ghost", type: "button", onclick: () => copyText(e.installPs1Url || "") }, "复制 install.ps1 地址")),
+      el("p", { class: "hint" }, "学生机需要能够访问此服务器地址；若服务器位于本机测试，请确保脚本中使用的是学生机可访问的局域网 IP。安装脚本会在开始菜单创建快捷方式，并加入开机自启。"),
+      el("div", { class: "divider" }),
+      el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
+        el("button", { class: "btn sm danger", type: "button", onclick: () => confirmDialog({
+          title: "重置安装密钥", message: "重置后，之前复制的安装脚本将全部失效，需要重新复制新的命令。已安装的学生端不受影响。",
+          confirmText: "重置", danger: true, onConfirm: async () => {
+            const res = await api("/api/enrollment/rotate", { method: "POST" });
+            state.enrollment = res;
+            closeModal();
+            toast("安装密钥已重置", "请重新复制安装命令。", "success", 2600);
+            openEnrollmentModal();
+          },
+        }) }, "重置安装密钥")
+      )
+    );
+    openModal({ title: "安装学生端", width: "wide", body: modal, onClose: () => {} });
+  }
+
+  // ------------------------------------------------------------ profile menu
+  function closeProfileMenu() {
+    const menu = $("#profile-menu");
+    if (menu && menu.open) menu.open = false;
+    const trigger = $("#btn-profile");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+  }
+  function openPasswordModal() {
+    const oldPw = el("input", { class: "input", type: "password", autocomplete: "current-password" });
+    const newPw = el("input", { class: "input", type: "password", autocomplete: "new-password", minlength: "6" });
+    const newPw2 = el("input", { class: "input", type: "password", autocomplete: "new-password", minlength: "6" });
+    const save = el("button", { class: "btn primary", type: "button" }, "修改密码");
+    save.addEventListener("click", async () => {
+      if (!oldPw.value || !newPw.value) { toast("请填写完整", "", "warning"); return; }
+      if (newPw.value.length < 6) { toast("新密码太短", "至少 6 位", "warning"); return; }
+      if (newPw.value !== newPw2.value) { toast("两次输入不一致", "", "warning"); return; }
+      save.disabled = true;
+      try {
+        await api("/api/auth/password", { method: "PUT", body: { oldPassword: oldPw.value, newPassword: newPw.value } });
+        toast("密码已修改", "其他设备上的登录已失效。", "success", 2600);
+        closeModal();
+      } catch (e) { toast("修改失败", e.message, "danger"); save.disabled = false; }
+    });
+    openModal({
+      title: "修改登录密码", width: "narrow",
+      body: el("div", {},
+        el("label", { class: "field" }, el("span", {}, "当前密码"), oldPw),
+        el("label", { class: "field" }, el("span", {}, "新密码（至少 6 位）"), newPw),
+        el("label", { class: "field" }, el("span", {}, "再次输入新密码"), newPw2)
+      ),
+      footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), save],
+    });
+    setTimeout(() => oldPw.focus(), 30);
+  }
+
+  // ------------------------------------------------------------ refresh state
+  async function refreshState() {
+    try {
+      const data = await api("/api/state");
+      applyState(data);
+      renderAll();
+    } catch (e) { toast("刷新失败", e.message, "danger"); }
+  }
+
+  // ------------------------------------------------------------ global render
+  function renderAll() {
+    if (state.settings) $("#brand-school").textContent = state.settings.schoolName || "教室一体机管理系统";
+    updateBadges();
+    if (state.view === "monitor") { renderMonitor(); renderSidebar(); }
+    if (state.view === "schedules") renderSchedules();
+    if (state.view === "blocklist") renderBlocklist();
+    if (state.view === "messages") renderMessages();
+    if (state.view === "events") renderEvents();
+  }
+
+  // ------------------------------------------------------------ boot & listeners
+  function bindGlobal() {
+    $("#login-form").addEventListener("submit", submitLogin);
+    $("#login-form").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      if (e.target && e.target.closest && e.target.closest("md-filled-button, md-outlined-button, button")) return;
+      e.preventDefault();
+      submitLogin(e);
+    });
+    $$("#tabs .tab").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+    $("#btn-bell").addEventListener("click", () => { closeProfileMenu(); switchView("events"); });
+    $("#btn-deploy").addEventListener("click", async () => {
+      try { const res = await api("/api/enrollment"); state.enrollment = res; } catch (e) { toast("获取安装信息失败", e.message, "danger"); return; }
+      openEnrollmentModal();
+    });
+    $("#btn-settings").addEventListener("click", () => openSettingsModal());
+    $("#btn-profile").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const menu = $("#profile-menu");
+      menu.open = !menu.open;
+      $("#btn-profile").setAttribute("aria-expanded", String(menu.open));
+    });
+    $("#profile-menu").addEventListener("closed", () => $("#btn-profile").setAttribute("aria-expanded", "false"));
+    $("#menu-change-password").addEventListener("click", () => { closeProfileMenu(); openPasswordModal(); });
+    $("#menu-logout").addEventListener("click", () => { closeProfileMenu(); doLogout(); });
+    window.addEventListener("beforeunload", () => {
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        try { state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: Array.from(state.screenSubs) })); } catch (err) {}
+      }
+    });
+    // periodic: refresh lock display text in sidebar/bulkbar/stat row
+    setInterval(() => {
+      if (!state.token) return;
+      if (state.view === "monitor") {
+        renderStatRow();
+        if (state.selectedId) renderSidebarIfIdle();
+      }
+    }, 15000);
+  }
+  // Light periodic sidebar text refresh only when the user isn't interacting with inputs
+  let sidebarRefreshAt = 0;
+  function renderSidebarIfIdle() {
+    const active = document.activeElement;
+    if (active && ["INPUT", "TEXTAREA", "SELECT", "MD-OUTLINED-TEXT-FIELD", "MD-OUTLINED-SELECT", "MD-SWITCH", "MD-SLIDER"].includes(active.tagName)) return;
+    if (Date.now() - sidebarRefreshAt < 14000) return;
+    sidebarRefreshAt = Date.now();
+    renderSidebar();
+  }
+
+  bindGlobal();
+  bootstrap();
+})();

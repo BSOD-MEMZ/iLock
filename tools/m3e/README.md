@@ -25,7 +25,11 @@ licence texts under `fonts/`; the app never requests a web font at runtime.
 `compose-m3e.css` is a small CSS port of tokens from Jetpack Compose Material3
 (`androidx-main`):
 
-* **ColorScheme** — the baseline light and dark color roles.
+* **ColorScheme** — the baseline light and dark color roles. The admin panel can
+  also select light/dark explicitly via `:root[data-theme="light"|"dark"]`; both
+  full palettes and their elevation values are repeated there with higher
+  specificity than the `prefers-color-scheme` fallback, so the choice works
+  independently of the operating system.
 * **Shapes** — `ShapeTokens.kt`: 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48 dp corners
   and full pills, exposed as `--md-sys-shape-corner-*`.
 * **Typography** — all 15 baseline styles plus the 15 Material 3 Expressive
@@ -52,6 +56,11 @@ The Material Web components read the same color and shape variables, so their
 buttons, fields, chips, switches, sliders, dialogs, menus and cards sit on the
 same Compose token set. Application CSS is therefore reduced to layout and
 LineageOS SystemUI geometry.
+
+The admin panel's 24-hour dial time picker is in `server/web/m3e-time-picker.js`.
+It is not generated here; it consumes this token layer plus the vendored
+Material Web `md-dialog` / `md-text-button` components and replaces every native
+`<input type="time">` in the panel.
 
 ## Build
 

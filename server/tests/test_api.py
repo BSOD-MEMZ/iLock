@@ -276,6 +276,35 @@ def test_password_unlock_flow(server):
     assert res["ok"] is False
 
 
+def test_unlock_password_accepts_digits_only(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    for bad in ("12ab", "abcd", "12 34", "１２３４", "123"):
+        r = httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": bad})
+        assert r.status_code == 400 and "纯数字" in r.json()["detail"]
+    r = httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "123456"})
+    assert r.status_code == 200 and r.json()["hasUnlockPassword"] is True
+
+
+def test_accident_unlock_reports_to_admin(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    httpx.post(f"{server.base}/api/devices/command", headers=headers,
+               json={"action": "lock", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is True)
+    dev.ws.send({"type": "unlock:accident", "requestId": "acc-1"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:accident:result" and m["requestId"] == "acc-1")
+    assert res["ok"] is True
+    msg = dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is False)
+    assert msg["state"]["source"] == "manual" and msg["state"]["override"] == "unlock"
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    evs = [e for e in st["events"] if e["type"] == "accident_unlock"]
+    assert evs and evs[0]["notify"] is True and evs[0]["severity"] == "warning"
+    assert evs[0]["deviceId"] == dev.id and "意外" in evs[0]["title"]
+
+
 def test_unlock_request_notifies_admin_and_rate_limits(server):
     set_admin_password(server, "admin-pass")
     headers, _ = api_login(server)
@@ -378,11 +407,12 @@ def test_lock_state_changes_with_schedule_while_connected(server):
     dev = _enroll(server, headers)
     dev.ws.recv_until(lambda m: m["type"] == "lock")
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
-    start = (now - timedelta(minutes=5)).strftime("%H:%M")
-    end = (now + timedelta(minutes=10)).strftime("%H:%M")
-    days = [now.isoweekday()]
-    if end <= start:
-        end = "23:59"
+    start_dt = now - timedelta(minutes=5)
+    end_dt = now + timedelta(minutes=10)
+    start = start_dt.strftime("%H:%M")
+    end = end_dt.strftime("%H:%M")
+    # Cross-midnight windows are anchored to the day they start.
+    days = [start_dt.isoweekday()]
     r = httpx.post(f"{server.base}/api/schedules", headers=headers,
                    json={"name": "当前时段", "days": days, "startTime": start, "endTime": end, "enabled": True})
     assert r.status_code == 200, r.text

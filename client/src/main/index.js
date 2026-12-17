@@ -4,7 +4,7 @@
  *
  * Windows 下：
  *   iLockClient.exe --autostart   开机自启（默认行为）
- *   iLockClient.exe --settings    打开学生端设置窗口（需要解锁密码或处于未锁定状态）
+ *   iLockClient.exe --settings    打开学生端设置窗口（锁定时也可用）
  *   iLockClient.exe --test-lock   以测试模式强制进入锁定界面（仅开发使用）
  */
 const {
@@ -27,7 +27,7 @@ const { ToastCapture } = require("./toast");
 const { WebMonitor, HistoryReader } = require("./webmonitor");
 const { MessagePopup } = require("./messagePopup");
 const system = require("./system");
-const { computeLocalState } = require("../shared/schedule");
+const { computeLocalState, nextLockStart } = require("../shared/schedule");
 const presets = require("../shared/presets");
 const { sanitizeUrl } = require("../shared/util");
 const pkg = require("../../package.json");
@@ -65,6 +65,8 @@ let messagesHistory = [];
 let notificationsHistory = [];
 let localSettingsUnlockedAt = 0;
 let unlockedPasswordMode = false; // admin disabled student password unlock
+let localUnlock = null;
+let accidentSyncing = null;
 
 app.commandLine.appendSwitch("disable-features", "HardwareMediaKeyHandling");
 app.setAppUserModelId("iLock.Client");
@@ -76,10 +78,6 @@ if (!gotLock) {
 } else {
   app.on("second-instance", (event, argv) => {
     // A second launch (Start menu / desktop shortcut) behaves as "open settings".
-    if (lockState.locked) {
-      try { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } } catch (e) {}
-      return;
-    }
     openSettingsWindow({ allowWithoutPassword: true });
   });
 }
@@ -149,7 +147,7 @@ function initStores() {
   store = new JsonStore(path.join(dataDir, "state.json"), {
     serverUrl: "", deviceId: "", deviceSecret: "", enrollmentKey: "",
     prefs: presets.DEFAULT_PREFS, devicePrefs: { alwaysOnTop: null, keepFocus: null, customText: null },
-    messages: [], notifications: [], unlockedUntil: 0, lastScheduleCache: null,
+    messages: [], notifications: [], unlockedUntil: 0, lastScheduleCache: null, localUnlock: null,
   });
   prefsStore = new JsonStore(path.join(dataDir, "prefs.json"), {});
   // merge existing state.prefs into prefs.json on first run
@@ -159,6 +157,12 @@ function initStores() {
   prefsStore.replace(merged);
   store.set({ prefs: undefined });
   if (!st.unlockedUntil) st.unlockedUntil = 0;
+  const savedLocalUnlock = st.localUnlock;
+  if (savedLocalUnlock && typeof savedLocalUnlock === "object") {
+    const until = savedLocalUnlock.overrideUntil ? Date.parse(savedLocalUnlock.overrideUntil) : NaN;
+    if (savedLocalUnlock.overrideUntil && !Number.isFinite(until)) store.set({ localUnlock: null });
+    else localUnlock = savedLocalUnlock;
+  }
 }
 
 function savePrefs(next) {
@@ -172,6 +176,15 @@ function nowMs() { return Date.now(); }
 
 function computeLockState() {
   const s = serverConfig;
+  if (localUnlock && (!localUnlock.overrideUntil || Date.parse(localUnlock.overrideUntil) > Date.now())) {
+    return computeLocalState({
+      schedules: s.schedules || [],
+      override: "unlock",
+      overrideUntil: localUnlock.overrideUntil || null,
+      nowMs: Date.now(),
+      timeZone: s.timezone || "Asia/Shanghai",
+    });
+  }
   const override = serverState && serverState.override ? serverState.override : null;
   const overrideUntil = serverState && serverState.overrideUntil ? serverState.overrideUntil : null;
   // Prefer server-confirmed state while connected; fall back to local schedule math.
@@ -207,6 +220,61 @@ function computeLockState() {
   return local;
 }
 
+function clearLocalUnlock() {
+  localUnlock = null;
+  if (accidentSyncing) {
+    clearTimeout(accidentSyncing.timeout);
+    accidentSyncing = null;
+  }
+  try { if (store) store.set({ localUnlock: null }); } catch (e) {}
+}
+
+function flushAccidentUnlock() {
+  if (!localUnlock || localUnlock.synced) return;
+  if (!connection || connection.state !== "connected" || accidentSyncing) return;
+  const requestId = crypto.randomUUID();
+  const timeout = setTimeout(() => {
+    if (!accidentSyncing || accidentSyncing.requestId !== requestId) return;
+    accidentSyncing = null;
+    if (localUnlock && !localUnlock.synced) flushAccidentUnlock();
+  }, 8000);
+  accidentSyncing = { requestId, timeout };
+  if (!connection.send({ type: "unlock:accident", requestId })) {
+    clearTimeout(timeout);
+    accidentSyncing = null;
+  }
+}
+
+function performAccidentUnlock() {
+  const now = Date.now();
+  const next = nextLockStart(serverConfig.schedules || [], now, serverConfig.timezone || "Asia/Shanghai");
+  localUnlock = {
+    overrideUntil: next ? new Date(next.at).toISOString() : null,
+    setAt: new Date(now).toISOString(),
+    synced: false,
+  };
+  try { if (store) store.set({ localUnlock }); } catch (e) {}
+  flushAccidentUnlock();
+  updateLockState();
+  return { ok: true };
+}
+
+function applyServerLockState(raw) {
+  serverState = normalizeServerState(raw);
+  if (localUnlock && localUnlock.synced && serverState.locked) clearLocalUnlock();
+  updateLockState();
+}
+
+let lockEvalTimer = null;
+function scheduleLockEvaluation() {
+  clearTimeout(lockEvalTimer);
+  lockEvalTimer = null;
+  const next = lockState && lockState.nextChangeAt ? Date.parse(lockState.nextChangeAt) : NaN;
+  if (!Number.isFinite(next)) return;
+  const delay = Math.max(250, Math.min(next - Date.now() + 40, 60000));
+  lockEvalTimer = setTimeout(updateLockState, delay);
+}
+
 function updateLockState() {
   const prev = lockState;
   lockState = computeLockState();
@@ -218,6 +286,7 @@ function updateLockState() {
   }
   applyLockUI(prev);
   reportStateIfChanged();
+  scheduleLockEvaluation();
 }
 
 let topmostRevertTimer = null;
@@ -296,12 +365,19 @@ function applyLockUI(prev) {
       mainWindow.webContents.send("lock:state", publicLockState());
       showLockWindow();
       startPowerBlocker();
-      registerLockShortcuts();
+      if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) unregisterLockShortcuts();
+      else registerLockShortcuts();
+      if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) {
+        try { settingsWindow.setAlwaysOnTop(true, "screen-saver"); settingsWindow.moveTop(); } catch (e) {}
+      }
     } else {
       stopPowerBlocker();
       unregisterLockShortcuts();
       mainWindow.webContents.send("lock:state", publicLockState());
       showLockWindow();
+      if (settingsWindow && !settingsWindow.isDestroyed()) {
+        try { settingsWindow.setAlwaysOnTop(false); } catch (e) {}
+      }
     }
   } else if (lockState.locked) {
     // Keep countdown/next-change info fresh.
@@ -387,7 +463,7 @@ function createTray() {
     rebuildTrayMenu = () => {
       if (!tray) return;
       const menu = Menu.buildFromTemplate([
-        { label: "打开设置", click: () => { if (lockState.locked) { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } } else openSettingsWindow({ allowWithoutPassword: true }); } },
+        { label: "打开设置", click: () => openSettingsWindow({ allowWithoutPassword: true }) },
         { label: "锁屏时置顶", type: "checkbox", enabled: !lockState.locked, checked: Boolean(getPrefs().alwaysOnTop), click: (item) => { if (lockState.locked) return; savePrefs(Object.assign({}, getPrefs(), { alwaysOnTop: item.checked })); if (mainWindow) { try { mainWindow.setAlwaysOnTop(item.checked, "screen-saver"); } catch (e) {} } broadcastPrefs(); } },
         { type: "separator" },
         // While the screen is locked there is no exit from the tray menu.
@@ -396,8 +472,8 @@ function createTray() {
       tray.setContextMenu(menu);
     };
     rebuildTrayMenu();
-    tray.on("double-click", () => { if (!lockState.locked) openSettingsWindow({ allowWithoutPassword: true }); });
-    tray.on("click", () => { if (!lockState.locked) openSettingsWindow({ allowWithoutPassword: true }); });
+    tray.on("double-click", () => openSettingsWindow({ allowWithoutPassword: true }));
+    tray.on("click", () => openSettingsWindow({ allowWithoutPassword: true }));
   } catch (e) { log("tray error", e.message); }
 }
 
@@ -437,6 +513,7 @@ function createMainWindow() {
     // On the lock screen, reclaim focus after the student alt-tabs away.
     if (lockState.locked && getPrefs().keepFocus !== false && mainWindow && !mainWindow.isDestroyed()) {
       setTimeout(() => {
+        if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) return;
         if (lockState.locked && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
           mainWindow.focus();
           mainWindow.moveTop();
@@ -467,11 +544,6 @@ function updateMainWindowIdlePlacement() {
 
 function openSettingsWindow(opts = {}) {
   if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.focus(); return; }
-  if (lockState.locked && !opts.allowWithoutPassword) {
-    // Settings while locked require password unlock first.
-    if (mainWindow) mainWindow.webContents.send("ui:open-settings-request");
-    return;
-  }
   settingsWindow = new BrowserWindow({
     width: 940, height: 700, minWidth: 760, minHeight: 560,
     title: "iLock 学生端设置", backgroundColor: "#0b1020", show: false,
@@ -484,8 +556,27 @@ function openSettingsWindow(opts = {}) {
   });
   settingsWindow.setMenu(null);
   settingsWindow.loadFile(SETTINGS_PAGE);
-  settingsWindow.once("ready-to-show", () => settingsWindow.show());
-  settingsWindow.on("closed", () => { settingsWindow = null; });
+  settingsWindow.on("focus", () => { if (lockState.locked) unregisterLockShortcuts(); });
+  settingsWindow.once("ready-to-show", () => {
+    if (lockState.locked) {
+      try {
+        settingsWindow.setAlwaysOnTop(true, "screen-saver");
+        settingsWindow.setSkipTaskbar(false);
+      } catch (e) {}
+      unregisterLockShortcuts();
+    }
+    settingsWindow.show();
+    if (lockState.locked) {
+      try { settingsWindow.moveTop(); settingsWindow.focus(); } catch (e) {}
+    }
+  });
+  settingsWindow.on("closed", () => {
+    settingsWindow = null;
+    if (lockState.locked && mainWindow && !mainWindow.isDestroyed()) {
+      try { mainWindow.show(); mainWindow.focus(); mainWindow.moveTop(); } catch (e) {}
+      registerLockShortcuts();
+    }
+  });
 }
 
 // ------------------------------------------------------------ server connection
@@ -541,8 +632,15 @@ function setupConnection() {
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       settingsWindow.webContents.send("conn:state", { state, connected, serverUrl, error: error || null });
     }
-    if (!connected) { serverState = null; }
+    if (!connected) {
+      serverState = null;
+      if (accidentSyncing) {
+        clearTimeout(accidentSyncing.timeout);
+        accidentSyncing = null;
+      }
+    }
     updateLockState();
+    if (connected) flushAccidentUnlock();
   });
   connection.on("message", handleServerMessage);
   connection.start();
@@ -560,8 +658,9 @@ function handleServerMessage(msg) {
       if (st.enrollmentKey) { enrollmentKey = ""; changed = true; }
       if (changed) store.set({ deviceId: st.deviceId, deviceSecret: st.deviceSecret, enrollmentKey: "" });
       if (msg.config) applyServerConfig(msg.config);
-      if (msg.state) { serverState = normalizeServerState(msg.state); }
-      updateLockState();
+      if (msg.state) applyServerLockState(msg.state);
+      else updateLockState();
+      flushAccidentUnlock();
       break;
     }
     case "config": {
@@ -569,10 +668,7 @@ function handleServerMessage(msg) {
       break;
     }
     case "lock": {
-      if (msg.state) {
-        serverState = normalizeServerState(msg.state);
-        updateLockState();
-      }
+      if (msg.state) applyServerLockState(msg.state);
       break;
     }
     case "message": {
@@ -605,6 +701,21 @@ function handleServerMessage(msg) {
         clearTimeout(pending.timeout);
         pendingUnlock = null;
         pending.resolve({ ok: Boolean(msg.ok), error: msg.error || null, unlockUntil: msg.unlockUntil || null });
+      }
+      break;
+    }
+    case "unlock:accident:result": {
+      const pending = accidentSyncing;
+      const matched = Boolean(pending && pending.requestId === msg.requestId);
+      if (matched) {
+        clearTimeout(pending.timeout);
+        accidentSyncing = null;
+      }
+      if (msg.ok && matched && localUnlock) {
+        localUnlock = Object.assign({}, localUnlock, { synced: true });
+        try { if (store) store.set({ localUnlock }); } catch (e) {}
+      } else if (!msg.ok && matched) {
+        setTimeout(() => { if (localUnlock && !localUnlock.synced) flushAccidentUnlock(); }, 2000);
       }
       break;
     }
@@ -830,6 +941,7 @@ function registerIpc() {
     prefs: getPrefs(),
   }));
   ipcMain.handle("lock:state", () => publicLockState());
+  ipcMain.handle("unlock:accident", () => performAccidentUnlock());
   ipcMain.handle("unlock:request", async () => requestUnlockFromAdmin());
   ipcMain.handle("unlock:attempt", async (event, password) => {
     const res = await requestUnlock(password);
@@ -866,8 +978,8 @@ function registerIpc() {
     const prefs = getPrefs();
     return savePrefs(Object.assign({}, prefs, { customText: String(text || "").slice(0, 60) }));
   });
-  ipcMain.handle("settings:open", () => { openSettingsWindow({ allowWithoutPassword: lockState.source === "manual" || !lockState.locked }); return true; });
-  ipcMain.handle("settings:request", () => { openSettingsWindow({ allowWithoutPassword: !lockState.locked }); return true; });
+  ipcMain.handle("settings:open", () => { openSettingsWindow({ allowWithoutPassword: true }); return true; });
+  ipcMain.handle("settings:request", () => { openSettingsWindow({ allowWithoutPassword: true }); return true; });
   ipcMain.handle("system:shutdown", () => system.shutdownComputer("shutdown"));
   ipcMain.handle("system:restart", () => system.shutdownComputer("restart"));
   ipcMain.handle("system:start-apps", () => system.listStartApps());
@@ -1086,7 +1198,7 @@ async function bootstrapApp() {
   updateLockState();
   setInterval(() => updateLockState(), 5000);
 
-  if (process.argv.includes("--settings") && !lockState.locked) {
+  if (process.argv.includes("--settings")) {
     mainWindow.webContents.once("did-finish-load", () => openSettingsWindow({ allowWithoutPassword: true }));
   }
 

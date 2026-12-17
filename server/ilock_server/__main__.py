@@ -6,6 +6,9 @@ import argparse
 import logging
 import os
 import socket
+import threading
+import time
+import webbrowser
 
 
 def main() -> None:
@@ -14,6 +17,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("ILOCK_PORT", "8000")))
     parser.add_argument("--data-dir", default=os.environ.get("ILOCK_DATA_DIR") or None)
     parser.add_argument("--downloads-dir", default=os.environ.get("ILOCK_DOWNLOADS_DIR") or None)
+    parser.add_argument("--open-browser", action="store_true", help="启动后自动打开管理面板")
     parser.add_argument("--reload", action="store_true", help="开发模式：代码变化自动重载")
     args = parser.parse_args()
 
@@ -39,6 +43,22 @@ def main() -> None:
     for ip in local_ipv4_addresses():
         print(f"  管理面板（局域网）： http://{ip}:{args.port}/")
     print("=" * 64 + "\n", flush=True)
+    if args.open_browser:
+        url = f"http://127.0.0.1:{args.port}/"
+
+        def _open_when_ready() -> None:
+            for _ in range(75):
+                try:
+                    with socket.create_connection(("127.0.0.1", args.port), timeout=0.3):
+                        break
+                except OSError:
+                    time.sleep(0.2)
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+
+        threading.Thread(target=_open_when_ready, name="open-admin-browser", daemon=True).start()
     try:
         socket.getaddrinfo("127.0.0.1", args.port)
     except Exception:

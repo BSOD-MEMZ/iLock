@@ -7,6 +7,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 import time
 from collections import defaultdict, deque
@@ -784,10 +785,10 @@ def create_app(
     async def put_unlock_password(body: UnlockPasswordBody, session: dict = Depends(require_admin)):
         password = body.password
         if password:
-            if len(password) < 4 or len(password) > 64:
-                raise HTTPException(status_code=400, detail="解锁密码长度需为 4~64 位")
+            if not re.fullmatch(r"[0-9]{4,64}", password):
+                raise HTTPException(status_code=400, detail="解锁密码只能为 4~64 位纯数字")
             cfg.set("unlock_password_hash", hash_password(password))
-            body_text = "管理员已设置学生解锁密码。"
+            body_text = "管理员已设置学生解锁密码（纯数字）。"
         else:
             cfg.set("unlock_password_hash", "")
             body_text = "管理员已关闭学生密码解锁功能。"

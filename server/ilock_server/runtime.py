@@ -88,6 +88,7 @@ class Runtime:
         self._lock_state_since: dict[str, float] = {}
         self._unlock_request_seen: dict[str, float] = {}
         self._unlock_rate: dict[str, list[float]] = defaultdict(list)
+        self._accident_seen: dict[str, float] = {}
         self._screen_subs: dict[str, set[AdminConn]] = defaultdict(set)
         self._stopping = False
         self.started_at = utcnow()
@@ -508,6 +509,9 @@ class Runtime:
         if t == "unlock:attempt":
             await self._handle_unlock_attempt(conn, msg)
             return
+        if t == "unlock:accident":
+            await self._handle_accident_unlock(conn, msg)
+            return
         if t == "unlock:request":
             await self._handle_unlock_request(conn, msg)
             return
@@ -608,6 +612,36 @@ class Runtime:
         await self._send(conn, {"type": "unlock:request:result", "requestId": request_id,
                                 "ok": True, "message": "已通知老师，请稍候"})
 
+    async def _handle_accident_unlock(self, conn: DeviceConn, msg: dict) -> None:
+        request_id = msg.get("requestId")
+        row = self.get_device_row(conn.device_id)
+        if row is None:
+            await self._send(conn, {"type": "unlock:accident:result", "requestId": request_id,
+                                    "ok": False, "error": "设备未登记"})
+            return
+        now = self.now()
+        now_mono = time.monotonic()
+        if now_mono - self._accident_seen.get(conn.device_id, -1e9) < 30:
+            await self._send(conn, {"type": "unlock:accident:result", "requestId": request_id, "ok": True})
+            return
+        self._accident_seen[conn.device_id] = now_mono
+        self.db.execute(
+            "UPDATE devices SET override_state = 'unlock', override_until = NULL, override_set_at = ? WHERE id = ?",
+            (iso(now), conn.device_id),
+        )
+        await self._send(conn, {"type": "unlock:accident:result", "requestId": request_id, "ok": True})
+        await self.add_event(
+            "accident_unlock",
+            "学生机意外退出锁定",
+            f"{row['name']} 报告意外退出了锁定状态，已解除锁定；下一次锁屏计划开始时会恢复锁定。",
+            "warning",
+            conn.device_id,
+            {"requestId": request_id},
+            notify=True,
+        )
+        await self.evaluate_device(conn.device_id, force_payload_push=True)
+        await self.push_device(conn.device_id)
+
     async def _handle_unlock_attempt(self, conn: DeviceConn, msg: dict) -> None:
         request_id = msg.get("requestId")
         password = str(msg.get("password") or "")
@@ -624,7 +658,7 @@ class Runtime:
             await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
                                     "error": "管理员尚未设置学生解锁密码"})
             return
-        if not password or not verify_password(password, stored):
+        if not password or not (password.isascii() and password.isdigit()) or not verify_password(password, stored):
             conn.unlock_attempts.append(now_mono)
             await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
                                     "error": "密码不正确"})

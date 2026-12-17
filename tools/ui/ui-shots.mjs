@@ -126,6 +126,12 @@ async function admin(browser) {
   await page.waitForTimeout(700);
   await page.screenshot({ path: resolve(shots, 'admin-dashboard.png') });
   console.log('wrote admin-dashboard');
+  await page.locator('#btn-theme').click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: resolve(shots, 'admin-dashboard-light.png') });
+  console.log('wrote admin-dashboard-light');
+  await page.locator('#btn-theme').click();
+  await page.waitForTimeout(200);
 
   const firstCard = page.locator('.device-card').first();
   if (await firstCard.count()) {
@@ -140,6 +146,20 @@ async function admin(browser) {
     await page.waitForTimeout(500);
     await page.screenshot({ path: resolve(shots, `${name}.png`) });
     console.log('wrote', name);
+    if (view === 'schedules') {
+      await page.getByRole('button', { name: '新建计划' }).click();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: resolve(shots, 'admin-schedule-modal.png') });
+      console.log('wrote admin-schedule-modal');
+      await page.locator('m3e-time-picker').first().locator('md-outlined-text-field').click();
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: resolve(shots, 'admin-time-picker.png') });
+      console.log('wrote admin-time-picker');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(250);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(250);
+    }
   }
   await page.locator('#btn-settings').click();
   await page.waitForTimeout(500);

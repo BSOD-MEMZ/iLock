@@ -34,10 +34,10 @@ html, body { overflow: hidden; }
 .st-body { flex: 1; min-height: 0; display: flex; }
 .st-nav {
   width: 88px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 12px 8px; overflow-y: auto; background: var(--md-sys-color-surface);
+  padding: 12px 8px; overflow-x: hidden; overflow-y: auto; background: var(--md-sys-color-surface);
 }
 .st-tab {
-  width: 80px; padding: 6px 0 8px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: 100%; max-width: 80px; min-width: 0; padding: 6px 0 8px; display: flex; flex-direction: column; align-items: center; gap: 4px;
   border: 0; background: transparent; color: var(--md-sys-color-on-surface-variant);
   font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.5px;
   transition: color 150ms var(--md-sys-motion-easing-standard);
@@ -189,7 +189,7 @@ body.light .st-preview .wallpaper-dim { background: rgba(255, 255, 255, .34); }
   .st-title strong { font-size: 20px; line-height: 26px; }
   .st-pill { display: none; }
   .st-nav { width: 76px; padding: 8px 4px; }
-  .st-tab { width: 68px; font-size: 11px; }
+  .st-tab { max-width: 68px; font-size: 11px; }
   .st-tab-icon { width: 46px; height: 28px; }
   .st-main { padding: 12px 16px 28px; }
   md-elevated-card.st-section { padding: 16px; }
@@ -198,7 +198,7 @@ body.light .st-preview .wallpaper-dim { background: rgba(255, 255, 255, .34); }
 }
 @media (max-width: 700px) {
   .st-nav { width: 64px; }
-  .st-tab { width: 56px; }
+  .st-tab { max-width: 56px; }
   .st-tab-label { display: none; }
   .grid2 { grid-template-columns: 1fr; }
   .st-main { padding: 12px; }

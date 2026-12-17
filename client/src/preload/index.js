@@ -20,6 +20,7 @@ const api = {
   },
   lock: {
     state: () => ipcRenderer.invoke("lock:state"),
+    accidentUnlock: () => ipcRenderer.invoke("unlock:accident"),
     attemptUnlock: (password) => ipcRenderer.invoke("unlock:attempt", String(password || "")),
     requestUnlock: () => ipcRenderer.invoke("unlock:request"),
     unlockStatus: () => ipcRenderer.invoke("unlock:status"),

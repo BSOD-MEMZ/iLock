@@ -25,7 +25,7 @@
             <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M24,7.39L12,22L0,7.39C2.97,4.08,7.25,2,12,2S21.03,4.08,24,7.39z"/></svg>
             <i></i><span id="conn-text" class="sr-only">未连接</span>
           </span>
-          <button class="icon-button" id="btn-open-settings" title="显示设置（需先解锁）" aria-label="显示设置">
+          <button class="icon-button" id="btn-open-settings" title="打开设置" aria-label="打开设置">
             <span class="mi mi-settings" style="font-size:22px" aria-hidden="true"></span>
           </button>
         </div>
@@ -93,7 +93,7 @@
         <h2 class="bouncer-title" id="unlock-title">输入解锁密码</h2>
         <p class="bouncer-sub" id="unlock-msg"></p>
         <div class="pin-dots" id="pin-dots" role="img" aria-label="已输入 0 位"></div>
-        <input class="bouncer-input" id="unlock-input" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="解锁密码">
+        <input class="bouncer-input" id="unlock-input" type="password" maxlength="64" inputmode="numeric" pattern="[0-9]*" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="数字解锁密码">
         <div class="pin-pad" role="group" aria-label="数字键盘">
           <button type="button" class="pin-key" data-digit="1">1</button>
           <button type="button" class="pin-key" data-digit="2">2</button>

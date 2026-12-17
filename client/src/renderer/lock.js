@@ -550,8 +550,9 @@
     renderPinDotsStatic(newLen);
   }
   function handleUnlockValueChange() {
-    let value = String(el.unlockInput.value || "");
-    if (value.length > PIN_MAX_LENGTH) { value = value.slice(0, PIN_MAX_LENGTH); el.unlockInput.value = value; }
+    let value = String(el.unlockInput.value || "").replace(/[^0-9]/g, "");
+    if (value.length > PIN_MAX_LENGTH) value = value.slice(0, PIN_MAX_LENGTH);
+    if (value !== el.unlockInput.value) el.unlockInput.value = value;
     const prev = state.pinValue || "";
     state.pinValue = value;
     syncPinDots(prev, value);
@@ -876,15 +877,37 @@
     if (e.key === "Escape") { e.preventDefault(); closeUnlockForm(); }
   });
   el.unlockInput.addEventListener("input", handleUnlockValueChange);
-  el.btnOpenSettings.addEventListener("click", () => {
-    if (state.lock.locked) {
-      // Settings require unlocking first.
-      showMiniToast({ app: "iLock", title: "请先解锁", body: "屏幕锁定时无法打开设置，请输入解锁密码。" });
-    } else {
-      api.settings.request();
-    }
-  });
+  el.btnOpenSettings.addEventListener("click", () => api.settings.request());
   el.idleSettings.addEventListener("click", () => api.settings.request());
+
+  let edgeStep = 0;
+  let edgeLast = 0;
+  let edgeStarted = 0;
+  function resetEdgeSequence() { edgeStep = 0; edgeLast = 0; edgeStarted = 0; }
+  window.addEventListener("pointerdown", (event) => {
+    if (!state.lock.locked || event.button !== 0) return;
+    if (!el.unlockForm.classList.contains("hidden")) return;
+    const target = event.target;
+    if (target && target.closest && target.closest("button, a, input, md-dialog, md-menu, md-outlined-text-field, md-switch, md-slider, label")) return;
+    const zone = Math.min(72, Math.min(window.innerWidth, window.innerHeight) * 0.12);
+    let corner = "";
+    if (event.clientX <= zone && event.clientY <= zone) corner = "tl";
+    else if (event.clientX <= zone && event.clientY >= window.innerHeight - zone) corner = "bl";
+    if (!corner) return;
+    const now = performance.now();
+    const want = edgeStep < 2 ? "tl" : "bl";
+    if (corner !== want) { resetEdgeSequence(); return; }
+    if (!edgeStarted || now - edgeLast > 1700 || now - edgeStarted > 5000) resetEdgeSequence();
+    if (!edgeStarted) edgeStarted = now;
+    edgeLast = now;
+    edgeStep += 1;
+    if (edgeStep >= 4) {
+      resetEdgeSequence();
+      if (api.lock && typeof api.lock.accidentUnlock === "function") {
+        try { api.lock.accidentUnlock().catch(() => {}); } catch (e) {}
+      }
+    }
+  }, true);
 
   window.addEventListener("keydown", (e) => {
     if (!state.lock.locked) return;
@@ -920,7 +943,7 @@
     el.connPill.classList.toggle("on", state.connected);
     el.connText.textContent = state.connected ? "已连接" : cs.error ? "连接异常" : "连接中…";
     el.connPill.title = el.connText.textContent;
-    el.btnOpenSettings.title = "显示设置（需先解锁）";
+    el.btnOpenSettings.title = "打开设置";
     if (!state.lock.locked) lockLayoutIdle();
   });
   api.config.onUpdated((cfg) => {

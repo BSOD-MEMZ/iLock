@@ -12,6 +12,7 @@
     device_offline: { icon: "power-off", label: "离线" },
     web_alert: { icon: "globe", label: "网站警报" },
     password_unlock: { icon: "unlock", label: "密码解锁" },
+    accident_unlock: { icon: "unlock", label: "意外退出" },
     unlock_request: { icon: "unlock", label: "解锁申请" },
     lock_tamper: { icon: "shield", label: "锁屏异常" },
     command_failed: { icon: "alert", label: "指令失败" },
@@ -36,6 +37,40 @@
   };
   const SEVERITY_LABELS = { info: "提示", warning: "提醒", danger: "高危" };
   const LEVEL_LABELS = { info: "普通", important: "重要", urgent: "紧急" };
+  const THEME_KEY = "ilock.theme";
+
+  // ------------------------------------------------------------ appearance
+  function storedTheme() {
+    try {
+      const value = localStorage.getItem(THEME_KEY);
+      if (value === "light" || value === "dark" || value === "auto") return value;
+    } catch (e) {}
+    return "auto";
+  }
+  function prefersDark() {
+    try { return window.matchMedia("(prefers-color-scheme: dark)").matches; }
+    catch (e) { return true; }
+  }
+  function resolvedTheme(theme = storedTheme()) {
+    if (theme === "light" || theme === "dark") return theme;
+    return prefersDark() ? "dark" : "light";
+  }
+  function updateThemeButton() {
+    const btn = $("#btn-theme");
+    if (!btn) return;
+    const dark = resolvedTheme() === "dark";
+    const label = dark ? "浅色" : "深色";
+    if (btn.textContent !== label) btn.textContent = label;
+    btn.title = dark ? "切换到浅色模式" : "切换到深色模式";
+    btn.setAttribute("aria-label", btn.title);
+  }
+  function applyTheme(theme) {
+    const value = theme === "light" || theme === "dark" ? theme : "auto";
+    try { localStorage.setItem(THEME_KEY, value); } catch (e) {}
+    if (value === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = value;
+    updateThemeButton();
+  }
 
   // ------------------------------------------------------------ state
   const state = {
@@ -138,15 +173,18 @@
     const type = attrs.type || "text";
     if (type === "checkbox") return createChoiceInput("md-checkbox", attrs);
     if (type === "radio") return createChoiceInput("md-radio", attrs);
-    if (["time", "date", "datetime-local", "month", "week", "file", "color", "range"].includes(type)) {
-      const native = document.createElement("input");
-      applyAttrs(native, attrs);
-      return native;
+    if (type === "time") {
+      const picker = document.createElement("m3e-time-picker");
+      const pickerAttrs = Object.assign({}, attrs);
+      delete pickerAttrs.type;
+      applyAttrs(picker, pickerAttrs);
+      return picker;
     }
     const node = document.createElement("md-outlined-text-field");
     const mapped = Object.assign({}, attrs);
     mapped.class = stripClassToken(mapped.class, "input");
-    mapped.type = type;
+    if (["date", "datetime-local", "month", "week", "file", "color", "range"].includes(type)) mapped.type = "text";
+    else mapped.type = type;
     const maxLength = mapped.maxlength ?? mapped.maxLength;
     delete mapped.maxlength;
     delete mapped.maxLength;
@@ -196,6 +234,7 @@
   }
   function m3Chip(label, selected, attrs = {}) {
     const node = document.createElement("md-filter-chip");
+    node.setAttribute("label", label);
     node.label = label;
     node.selected = Boolean(selected);
     applyAttrs(node, attrs);
@@ -1478,8 +1517,12 @@
         dayBtns.forEach((b, i) => { b.selected = daysState.has(i + 1); });
       } }, label));
     }
-    const startInput = el("input", { class: "input", type: "time", value: s.startTime, step: "60" });
-    const endInput = el("input", { class: "input", type: "time", value: s.endTime, step: "60" });
+    const startInput = document.createElement("m3e-time-picker");
+    startInput.setAttribute("label", "开始时间");
+    startInput.value = s.startTime;
+    const endInput = document.createElement("m3e-time-picker");
+    endInput.setAttribute("label", "结束时间");
+    endInput.value = s.endTime;
     const enabledToggle = el("input", { type: "checkbox" }); enabledToggle.checked = s.enabled !== false;
     const enabledWrap = el("label", { class: "checkline" }, enabledToggle, "启用该计划");
     // device scope
@@ -1724,7 +1767,7 @@
     if (filter === "all") return true;
     if (filter === "alerts") return Boolean(ev.notify);
     if (filter === "web_alert") return ev.type === "web_alert";
-    if (filter === "unlock") return ["password_unlock", "unlock_request", "manual_unlock", "manual_lock", "lock_tamper"].includes(ev.type);
+    if (filter === "unlock") return ["password_unlock", "accident_unlock", "unlock_request", "manual_unlock", "manual_lock", "lock_tamper"].includes(ev.type);
     if (filter === "device") return ["device_online", "device_offline"].includes(ev.type);
     return true;
   }
@@ -1914,6 +1957,12 @@
     for (const z of ["Asia/Shanghai", "Asia/Hong_Kong", "Asia/Taipei", "Asia/Tokyo", "Asia/Singapore", "UTC"]) {
       const o = el("option", { value: z }, z); if ((s.timezone || "Asia/Shanghai") === z) o.selected = true; tzSel.append(o);
     }
+    const currentTheme = storedTheme();
+    const themeSel = el("select", { class: "input" });
+    for (const [z, label] of [["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]]) {
+      const o = el("option", { value: z }, label); if (currentTheme === z) o.selected = true; themeSel.append(o);
+    }
+    themeSel.addEventListener("change", () => applyTheme(themeSel.value));
     const lockNotice = el("input", { class: "input", type: "text", value: s.lockNotice || "", maxlength: "200" });
     const unlockDur = el("input", { class: "input", type: "number", min: "1", max: "1440", value: s.unlockDurationMinutes || 15 });
     const timeout = el("input", { class: "input", type: "number", min: "10", max: "300", value: s.offlineTimeoutSeconds || 25 });
@@ -1939,6 +1988,7 @@
     });
     const body = el("div", {},
       el("label", { class: "field" }, el("span", {}, "学校 / 系统名称（显示在顶部与锁屏上）"), schoolName),
+      el("label", { class: "field" }, el("span", {}, "管理面板主题（仅保存在当前浏览器）"), themeSel),
       el("div", { class: "form-grid" },
         el("label", { class: "field" }, el("span", {}, "时区（锁屏计划按此时区计算）"), tzSel),
         el("label", { class: "field" }, el("span", {}, "学生密码解锁时长（分钟）"), unlockDur),
@@ -1958,16 +2008,20 @@
   }
   function openUnlockPasswordModal() {
     const s = state.settings || {};
-    const input = el("input", { class: "input", type: "password", autocomplete: "new-password", maxlength: "64", placeholder: "4~64 位，留空则关闭密码解锁" });
+    const input = el("input", { class: "input", type: "password", autocomplete: "new-password", inputmode: "numeric", pattern: "[0-9]*", maxlength: "64", placeholder: "4~64 位纯数字，留空则关闭密码解锁" });
+    input.addEventListener("input", () => {
+      const digits = String(input.value || "").replace(/[^0-9]/g, "").slice(0, 64);
+      if (digits !== input.value) input.value = digits;
+    });
     const save = el("button", { class: "btn primary", type: "button" }, "保存");
     save.addEventListener("click", async () => {
-      const pw = input.value;
-      if (pw && (pw.length < 4 || pw.length > 64)) { toast("密码长度不符", "请输入 4~64 位密码", "warning"); return; }
+      const pw = String(input.value || "");
+      if (pw && !/^[0-9]{4,64}$/.test(pw)) { toast("密码格式不符", "解锁密码只能为 4~64 位纯数字", "warning"); return; }
       save.disabled = true;
       try {
         await api("/api/unlock-password", { method: "PUT", body: { password: pw } });
         state.settings.hasUnlockPassword = Boolean(pw);
-        toast(pw ? "解锁密码已设置" : "已关闭密码解锁", pw ? "学生可在锁屏界面输入该密码，在设定时长内解锁。" : "", "success", 2600);
+        toast(pw ? "解锁密码已设置" : "已关闭密码解锁", pw ? "学生可在锁屏界面使用数字键盘输入该密码，在设定时长内解锁。" : "", "success", 2600);
         closeModal();
       } catch (e) { toast("保存失败", e.message, "danger"); save.disabled = false; }
     });
@@ -1975,8 +2029,8 @@
       title: s.hasUnlockPassword ? "修改 / 关闭学生解锁密码" : "设置学生解锁密码",
       width: "narrow",
       body: el("div", {},
-        el("p", {}, s.hasUnlockPassword ? "当前已设置解锁密码。输入新密码可替换；留空并保存则关闭该功能。" : "设置后，学生可以在锁屏界面输入密码提前解除锁定，解锁持续时长由「系统设置」中的学生密码解锁时长决定。"),
-        el("label", { class: "field" }, el("span", {}, "解锁密码"), input)
+        el("p", {}, s.hasUnlockPassword ? "当前已设置解锁密码。输入新的纯数字密码可替换；留空并保存则关闭该功能。" : "设置后，学生可以在锁屏界面输入纯数字密码提前解除锁定，解锁持续时长由「系统设置」中的学生密码解锁时长决定。"),
+        el("label", { class: "field" }, el("span", {}, "解锁密码（仅限数字）"), input)
       ),
       footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), save],
     });
@@ -2104,6 +2158,7 @@
       openEnrollmentModal();
     });
     $("#btn-settings").addEventListener("click", () => openSettingsModal());
+    $("#btn-theme").addEventListener("click", () => applyTheme(resolvedTheme() === "dark" ? "light" : "dark"));
     $("#btn-profile").addEventListener("click", (e) => {
       e.stopPropagation();
       const menu = $("#profile-menu");
@@ -2137,6 +2192,12 @@
     renderSidebar();
   }
 
+  applyTheme(storedTheme());
+  try {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (storedTheme() === "auto") updateThemeButton();
+    });
+  } catch (e) {}
   bindGlobal();
   bootstrap();
 })();

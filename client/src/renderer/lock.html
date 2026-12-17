@@ -21,11 +21,12 @@
         </div>
         <div class="status-icons">
           <span class="conn-pill" id="conn-pill" title="连接状态">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg>
+            <!-- LineageOS 22.2 status bar WiFi: AOSP's filled sector (fan), not the Material Symbols arcs. -->
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M24,7.39L12,22L0,7.39C2.97,4.08,7.25,2,12,2S21.03,4.08,24,7.39z"/></svg>
             <i></i><span id="conn-text" class="sr-only">未连接</span>
           </span>
           <button class="icon-button" id="btn-open-settings" title="显示设置（需先解锁）" aria-label="显示设置">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1.1z"/></svg>
+            <span class="mi mi-settings" style="font-size:22px" aria-hidden="true"></span>
           </button>
         </div>
       </header>
@@ -69,7 +70,7 @@
       <footer class="lock-foot">
         <button class="unlock-entry" id="btn-show-unlock">
           <span class="lock-unlock-glyph" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="3"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+            <span class="mi mi-lock mi-fill" style="font-size:24px"></span>
           </span>
           <span id="btn-show-unlock-label">输入密码解锁</span>
         </button>
@@ -83,11 +84,11 @@
     <section class="unlock-form bouncer hidden" id="unlock-form" role="dialog" aria-modal="true" aria-labelledby="unlock-title">
       <div class="bouncer-backdrop" id="unlock-backdrop"></div>
       <button type="button" class="bouncer-back" id="unlock-cancel" aria-label="取消并返回锁屏" title="取消">
-        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4M10 6l-6 6 6 6"/></svg>
+        <span class="mi mi-arrow_back" style="font-size:24px" aria-hidden="true"></span>
       </button>
       <div class="bouncer-content" id="bouncer-content">
         <div class="bouncer-lock" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="3"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+          <span class="mi mi-lock mi-fill" style="font-size:26px"></span>
         </div>
         <h2 class="bouncer-title" id="unlock-title">输入解锁密码</h2>
         <p class="bouncer-sub" id="unlock-msg"></p>
@@ -104,11 +105,11 @@
           <button type="button" class="pin-key" data-digit="8">8</button>
           <button type="button" class="pin-key" data-digit="9">9</button>
           <button type="button" class="pin-key icon" id="unlock-delete" aria-label="删除">
-            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6H9l-5 6 5 6h11a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/><path d="M12 9l5 6M17 9l-5 6"/></svg>
+            <span class="mi mi-backspace" style="font-size:26px" aria-hidden="true"></span>
           </button>
           <button type="button" class="pin-key" data-digit="0">0</button>
           <button type="button" class="pin-key icon" id="unlock-submit" aria-label="解锁">
-            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            <span class="mi mi-arrow_forward" style="font-size:26px" aria-hidden="true"></span>
           </button>
         </div>
         <button type="button" class="emergency-button" id="btn-request-unlock">

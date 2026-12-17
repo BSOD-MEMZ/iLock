@@ -15,9 +15,8 @@ html, body { overflow: hidden; }
 }
 .st-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .st-mark {
-  width: 40px; height: 40px; flex: none; display: grid; place-items: center;
+  width: 40px; height: 40px; flex: none; display: block; object-fit: contain;
   border-radius: var(--md-sys-shape-corner-medium);
-  background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);
 }
 .st-title { display: flex; flex-direction: column; min-width: 0; }
 .st-title strong { font-family: var(--m3e-font-brand); font-size: 22px; line-height: 28px; font-weight: 500; letter-spacing: 0; }
@@ -47,6 +46,7 @@ html, body { overflow: hidden; }
 .st-tab:hover .st-tab-icon { background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent); }
 .st-tab.active { color: var(--md-sys-color-on-surface); }
 .st-tab.active .st-tab-icon { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.st-tab.active .st-tab-icon .mi { --mi-fill: 1; }
 .st-main { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 24px 40px; }
 .st-panel { display: flex; flex-direction: column; gap: 16px; animation: stFade 250ms var(--md-sys-motion-easing-emphasized-decelerate) both; }
 @keyframes stFade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -99,10 +99,11 @@ body.light .st-preview .wallpaper-dim { background: rgba(255, 255, 255, .34); }
 .pv-date { position: absolute; top: 0; left: 18px; margin: 0; color: var(--pv-text-2); font-size: 10px; line-height: 14px; font-weight: 500; white-space: nowrap; }
 .pv-clock {
   display: flex; flex-direction: column; align-items: center; margin-top: 1px;
-  font-family: var(--m3e-font-brand); font-size: 48px; line-height: .82; font-weight: 300;
-  letter-spacing: -.04em; font-variant-numeric: tabular-nums; color: var(--pv-text);
+  font-family: var(--m3e-font-clock); font-size: 48px; line-height: .84; font-weight: 500;
+  font-variation-settings: "ROND" 100; font-optical-sizing: auto; letter-spacing: -.055em;
+  font-variant-numeric: tabular-nums; color: var(--pv-text);
 }
-.pv-clock-line { display: flex; align-items: flex-start; justify-content: center; line-height: .82; }
+.pv-clock-line { display: flex; align-items: flex-start; justify-content: center; line-height: .84; }
 .pv-clock-suffix { margin-top: .30em; margin-left: .04em; font-size: .18em; line-height: 1; font-weight: 500; letter-spacing: .04em; color: var(--pv-text-2); }
 .pv-clock-seconds { margin-top: .10em; }
 .pv-notice { max-width: 100%; margin-top: 4px; color: var(--pv-text-2); font-size: 8.5px; line-height: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

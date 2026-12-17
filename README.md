@@ -60,7 +60,7 @@ ilock/
 │  ├─ tests/                   node --test 单元测试
 │  ├─ scripts/pack.js          离线打包脚本（生成 dist/ 并发布 zip 到服务端）
 │  └─ package.json
-└─ tools/                      图标生成脚本、Material Web / Compose M3E 离线构建（tools/m3e）、UI 截图验证脚本（tools/ui，开发用）
+└─ tools/                      应用图标母版与生成脚本（tools/icons）、Material Web / Compose M3E 离线构建（tools/m3e）、UI 截图验证脚本（tools/ui，开发用）
 ```
 
 ## 快速开始
@@ -102,6 +102,8 @@ npm run pack                   # 生成 dist/iLockClient-win32-x64/ 与 zip，�
 
 > `pack.js` 使用本地已下载的 Electron 运行时（`node_modules/electron/dist`）离线组装，
 > 不需要再次联网下载 Electron。压缩包内的 `iLockClient.exe` 位于根目录。
+> 打包时会将 `src/renderer/icon.ico` 写入 `iLockClient.exe` 的资源，因此资源管理器、
+> 任务栏与开始菜单快捷方式显示的都是 iLock 应用图标。
 
 把 `server/static/downloads/iLockClient-win32-x64.zip` 留在服务端即可（也可以直接在
 `client/dist/` 里用 `npm run pack` 生成的 zip）。
@@ -161,7 +163,10 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - PIN 位下方是隐藏的原生密码输入框与物理键盘输入；管理员设置的任意字母数字密码仍可输入，按 Enter 提交。原来的 `keyguard_eca` 紧急呼叫按钮位置改成「请求解锁」（tertiaryFixed 圆角胶囊）；服务端事件类型为 `unlock_request`，通知中心可直接「允许解锁」。按 Enter 打开 bouncer，Esc 或左上角返回关闭。
 - 莫奈取色：强调色模式选择「莫奈取色」时，内置渐变壁纸在 `presets.js` 中带有 `seed`，自定义图片由主进程给出种子色，再由官方 `@material/material-color-utilities` 的 `SchemeTonalSpot` 生成明暗两套 Material You 色板（`tools/m3e/monet.js` 与 `monet-node.cjs`）。自定义图片在主进程通过 `nativeImage` 缩放到 128px 后用 `QuantizerCelebi + Score` 提取种子，不依赖网络。被选中的色板会注入锁屏 Bouncer、通知表面、时间/状态强调色，以及设置内的实时预览。更换壁纸时自动切回莫奈并刷新整套配色。
 - 学生端设置的实时预览同步展示新的双行时钟、分栏/居中规则、通知卡与课堂小组件；时钟秒数、12/24 小时制、小组件开关仍完全受设置控制。毛玻璃强度现在同时调节通知/小组件表面的不透明度与背景模糊。设置中的强调色行包含「莫奈取色」色轮（第一项），换壁纸后自动启用并跟随壁纸重算。
-- 锁屏外观是参考 AOSP/LineageOS 几何参数的桌面端适配，不依赖 Android 运行时；已离线内嵌 Apache-2.0 的 Roboto 可变字体，中文回落到本机 Microsoft YaHei UI 等系统字体。
+- **图标**：管理面板、锁屏、学生端设置与老师消息弹窗的图标统一改为离线打包的 **Material Symbols Rounded**（可变图标字体，`tools/m3e/compose-m3e.css` 的 `.mi` / `.mi-*`）。锁屏状态栏的 WiFi 图标单独采用 LineageOS 22.2 / AOSP `ic_statusbar_wifi.xml` 的扇形矢量：Material Symbols 的 `wifi` 是弧线加圆点，不是 AOSP 的扇形。界面中不再保留手绘的 Feather 风格 SVG（PIN 点形变与 AOSP WiFi 除外）。图标子集当前包含 34 个字形，全部在 `tools/m3e/fonts/material-symbols-rounded.woff2` 中离线提供。
+- **字体**：整套界面改用 Android / Pixel 字体栈，全部离线内嵌：Roboto（正文，Apache-2.0）、Noto Sans SC（中文，101 个 `unicode-range` 分片，SIL OFL）、Roboto Mono（IP/时间等等宽值，SIL OFL）、Google Sans Flex（品牌标题与展示字，可变轴 `opsz` / `wght` / `ROND`，SIL OFL）。中文不再回落到 Windows 的 Microsoft YaHei 等本机字体（仅在缺少对应分片时作为最后兜底）。
+- **锁屏大时钟**：使用 Pixel 的 Google Sans Flex，`font-variation-settings: "ROND" 100`（最大圆角）、字重 500，并让 `opsz` 随字号自动变化；学生端设置预览使用同一字体设置。
+- **应用图标**：重新设计为 Google 自家产品风格——Google Blue 渐变圆角方形、白色 Material 实心锁与四色 Google 锁孔；母版在 `tools/icons/icon.svg`，生成脚本为 `tools/make_icon.py`（需要 `pillow` 与 `resvg-py`），会同时更新 `tools/icons/`、学生端渲染进程与服务器静态目录，并供 `pack.js` 嵌入可执行文件。
 
 ### 锁定状态机
 
@@ -250,6 +255,10 @@ cd tools/ui
 npm install
 npm run shots            # 全部页面
 npm run shots -- --only=lock,settings,admin,message
+
+# 重新生成应用图标（开发时）
+python -m pip install pillow resvg-py
+python tools/make_icon.py
 ```
 
 `tools/ui/ui-shots.mjs` 通过 `window.ILock` 的确定性 mock 渲染真实的锁屏、设置、老师消息页面，并登录管理面板截图；默认使用本机 Edge，可用 `EDGE_PATH` 指定浏览器，用 `ILOCK_URL` 指定服务端地址。输出在 `tools/ui/shots/`。

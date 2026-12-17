@@ -1,6 +1,6 @@
 # Material Web + Compose Material 3 Expressive for the Web
 
-iLock keeps two vendored, offline runtime assets in sync from this directory:
+iLock keeps these vendored, offline runtime assets in sync from this directory:
 
 | Asset | Source | Consumers |
 | --- | --- | --- |
@@ -9,6 +9,16 @@ iLock keeps two vendored, offline runtime assets in sync from this directory:
 | `vendor/monet.js` | `monet-entry.js` + `@material/material-color-utilities` 0.3.0 | settings preview, lock screen dynamic color |
 | `src/main/vendor/monet-node.cjs` | `monet-node-entry.js` + `@material/material-color-utilities` 0.3.0 | Electron main wallpaper seed extraction |
 | `vendor/fonts/roboto-*.woff2` | Roboto v51 variable webfont, Apache-2.0 (`fonts/LICENSE.txt`) | all of the above |
+| `vendor/fonts/google-sans-flex-*.woff2` | Google Sans Flex variable (opsz, wght, ROND), SIL OFL 1.1 (`fonts/GoogleSansFlex-OFL.txt`) | brand headings, lock-screen clock (`ROND 100`), settings preview |
+| `vendor/fonts/noto-sans-sc-*.woff2` + `noto-sans-sc.css` | Noto Sans SC variable, 101 unicode-range slices, SIL OFL 1.1 (`fonts/NotoSansSC-OFL.txt`) | Chinese text in every UI |
+| `vendor/fonts/roboto-mono-*.woff2` | Roboto Mono variable, SIL OFL 1.1 (`fonts/RobotoMono-OFL.txt`) | monospace IPs, times, domains |
+| `vendor/fonts/material-symbols-rounded.woff2` | Material Symbols Rounded variable, Apache-2.0 (`fonts/MaterialSymbols-LICENSE.txt`), subsetted to iLock's 34 glyphs | every UI icon via `.mi` / `.mi-*` |
+
+The font stack is the Android/Pixel one: Roboto for Latin body text, Noto Sans SC
+for CJK, Google Sans Flex for Pixel-style brand/display text and the lock clock.
+The clock sets `"ROND" 100` (maximum roundness) and leaves optical sizing on
+`auto`; all other elements use the fonts' default axes. All glyphs include their
+licence texts under `fonts/`; the app never requests a web font at runtime.
 
 ## What is ported from Compose Material 3
 
@@ -51,12 +61,35 @@ npm install
 npm run build
 ```
 
-`build.mjs` bundles Material Web and copies `compose-m3e.css` into both the
-server and client vendor folders. Nothing is fetched at runtime.
+`build.mjs` bundles Material Web, copies `compose-m3e.css` into both the server
+and client vendor folders, and copies the font files, licence texts and
+`noto-sans-sc.css` beside them. Nothing is fetched at runtime.
+
+## Icons
+
+Icons use the Material Symbols Rounded variable font rather than hand-drawn
+SVG. Markup names the glyph with classes, e.g.
+`<span class="mi mi-notifications" style="font-size:21px" aria-hidden="true"></span>`;
+every name maps to a PUA codepoint in `compose-m3e.css`. The vendored woff2 is a
+34-glyph subset of
+`MaterialSymbolsRounded[FILL,GRAD,opsz,wght].woff2`.
+Set `--mi-fill: 1` (or `mi-fill`) for the filled Material state used by active
+navigation items. The only hand-authored status-bar icon left is the LineageOS
+WiFi sector (`ic_statusbar_wifi.xml` from AOSP), because Material Symbols'
+`wifi` glyph is arc-and-dot rather than the AOSP fan shape. (The lock screen
+PIN-dot morph uses AOSP vector shapes, not icon glyphs.)
+
+The lock-screen clock uses `Google Sans Flex` with `font-variation-settings:
+"ROND" 100`, which is the maximum rounded axis on that variable font. Font
+files should be refreshed from Google Fonts / the Material Design Icons repo
+and the icon subset regenerated when new glyphs are needed.
 
 ## References
 
 * Material 3 Expressive: <https://m3.material.io/blog/building-with-m3-expressive>
+* Material Symbols Rounded: <https://fonts.google.com/icons?icon.set=Material+Symbols&icon.style=Rounded>
+* Google Sans Flex: <https://fonts.google.com/specimen/Google+Sans+Flex>
+* Noto Sans SC: <https://fonts.google.com/noto/specimen/Noto+Sans+SC>
 * Jetpack Compose Material 3: <https://developer.android.com/develop/ui/compose/designsystems/material3>
 * Compose Material3 source (`androidx-main`), tokens under
   `compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/tokens/`:

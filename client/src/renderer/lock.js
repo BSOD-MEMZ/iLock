@@ -3,6 +3,7 @@
 (() => {
   const api = window.ILock;
   const $ = (s) => document.querySelector(s);
+  const iconHtml = (name, size = 24) => `<span class="mi mi-${name}" style="font-size:${size}px" aria-hidden="true"></span>`;
   const presets = window.ILOCK_PRESETS;
   const scheduleLib = window.ILockSchedule;
   const A = window.ILockAppearance;
@@ -271,10 +272,7 @@
 
     // next card
     const parts = [];
-    const iconSvg = L.locked
-      ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="3"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
-      : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
-    el.widgetNextIcon.innerHTML = iconSvg;
+    el.widgetNextIcon.innerHTML = iconHtml(L.locked ? "lock" : "schedule", 16);
     const body = el.nextBody;
     body.innerHTML = "";
     if (L.locked) {
@@ -731,13 +729,13 @@
   }
 
   // ------------------------------------------------------------ messages
-  function notifCard({ source, time, title, body, level, iconText, iconSvg, dismiss }) {
+  function notifCard({ source, time, title, body, level, iconText, iconName, dismiss }) {
     const item = document.createElement("md-elevated-card");
     item.className = "notif-card " + (level || "info");
     const ico = document.createElement("div");
     ico.className = "notif-icon";
     ico.setAttribute("aria-hidden", "true");
-    if (iconSvg) ico.innerHTML = iconSvg; else ico.textContent = iconText || "";
+    if (iconName) ico.innerHTML = iconHtml(iconName, 18); else ico.textContent = iconText || "";
     const content = document.createElement("div");
     content.className = "notif-content";
     const meta = document.createElement("div");
@@ -771,7 +769,7 @@
       btn.className = "notif-dismiss";
       btn.title = "知道了";
       btn.setAttribute("aria-label", "知道了");
-      btn.textContent = "×";
+      btn.innerHTML = iconHtml("close", 18);
       btn.addEventListener("click", (e) => { e.stopPropagation(); dismiss(); });
       item.append(ico, content, btn);
     } else {
@@ -792,7 +790,7 @@
         title: m.title || "消息",
         body: m.body || "",
         level: m.level || "info",
-        iconSvg: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+        iconName: "chat_bubble",
         dismiss: async () => {
           m.dismissed = true;
           try { await api.messages.dismiss(m.id); } catch (err) {}

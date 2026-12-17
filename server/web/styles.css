@@ -46,10 +46,8 @@ md-elevated-card.login-card {
 .login-card-inner { width: 100%; padding: clamp(28px, 4vw, 40px); }
 .login-brand { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; }
 .brand-mark {
-  display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px;
+  display: block; flex: none; width: 40px; height: 40px; object-fit: contain;
   border-radius: var(--md-sys-shape-corner-medium);
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
 }
 .brand-mark-lg { width: 56px; height: 56px; border-radius: var(--md-sys-shape-corner-large); }
 .login-card-eyebrow { display: block; color: var(--md-sys-color-on-surface-variant); }
@@ -64,8 +62,6 @@ md-elevated-card.login-card {
 .login-foot { margin: 20px 0 0; color: var(--md-sys-color-on-surface-variant); font-size: 12px; line-height: 16px; text-align: center; }
 
 /* --------------------------------------------- Material Web utility hooks */
-md-filled-button svg[slot="icon"], md-filled-tonal-button svg[slot="icon"], md-outlined-button svg[slot="icon"],
-md-elevated-button svg[slot="icon"], md-text-button svg[slot="icon"] { fill: none !important; }
 md-filled-button.btn.danger {
   --md-filled-button-container-color: var(--md-sys-color-error);
   --md-filled-button-label-text-color: var(--md-sys-color-on-error);
@@ -150,6 +146,7 @@ md-filled-tonal-button.btn.ok {
 .tab:hover .tab-icon { background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent); }
 .tab.active { color: var(--md-sys-color-on-surface); }
 .tab.active .tab-icon { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.tab.active .tab-icon .mi { --mi-fill: 1; }
 .tab-label { line-height: 16px; }
 .tab-badge {
   position: absolute; top: 2px; right: 14px; min-width: 18px; height: 18px; padding: 0 5px;
@@ -279,7 +276,7 @@ md-outlined-card.empty {
 
 /* ---------------------------------------------------------------- sidebar */
 .sb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 72%; gap: 12px; padding: 0 18px; text-align: center; color: var(--md-sys-color-on-surface-variant); }
-.sb-empty svg { padding: 16px; width: 64px; height: 64px; border-radius: var(--md-sys-shape-corner-extra-large); background: var(--md-sys-color-surface-container-high); box-sizing: content-box; color: var(--md-sys-color-on-surface-variant); }
+.sb-empty .mi { width: 64px; height: 64px; border-radius: var(--md-sys-shape-corner-extra-large); background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); }
 .sb-empty p { margin: 0; font-size: 14px; line-height: 22px; white-space: pre-line; }
 .sb-head { display: flex; align-items: center; gap: 8px; padding: 0 0 12px; }
 .sb-head h3 { flex: 1; min-width: 0; margin: 0; font-family: var(--m3e-font-brand); font-size: 22px; line-height: 28px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

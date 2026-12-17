@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const asar = require("@electron/asar");
+const { load: loadResEdit } = require("resedit/cjs");
 
 const ROOT = path.join(__dirname, "..");
 const PKG = require(path.join(ROOT, "package.json"));
@@ -25,7 +26,27 @@ function copyDir(src, dest) {
   }
 }
 
-function main() {
+async function embedExeIcon(exePath, icoPath) {
+  // Electron's stock executable still carries the Electron icon. Replace its
+  // icon group with the iLock ico so Explorer, the taskbar and Start-menu
+  // shortcuts all show the app icon, not just the BrowserWindow.
+  const ResEdit = await loadResEdit();
+  const exe = ResEdit.NtExecutable.from(fs.readFileSync(exePath), { ignoreCert: true });
+  const res = ResEdit.NtExecutableResource.from(exe);
+  const iconFile = ResEdit.Data.IconFile.from(fs.readFileSync(icoPath));
+  const groups = ResEdit.Resource.IconGroupEntry.fromEntries(res.entries);
+  if (!groups.length) throw new Error("no icon group found in Electron executable");
+  for (const group of groups) {
+    ResEdit.Resource.IconGroupEntry.replaceIconsForResource(
+      res.entries, group.id, group.lang, iconFile.icons.map((icon) => icon.data),
+    );
+  }
+  res.outputResource(exe);
+  fs.writeFileSync(exePath, Buffer.from(exe.generate()));
+  console.log(`icon: embedded ${iconFile.icons.length} sizes into ${path.basename(exePath)}`);
+}
+
+async function main() {
   if (!fs.existsSync(path.join(ELECTRON_DIST, "electron.exe"))) {
     throw new Error("electron runtime missing; run `node node_modules/electron/install.js` in client/ first");
   }
@@ -35,6 +56,10 @@ function main() {
   // Rename the launcher. Electron does not care about the exe name; it looks
   // for resources/app.asar next to it.
   fs.renameSync(path.join(APP_DIR, "electron.exe"), path.join(APP_DIR, "iLockClient.exe"));
+  await embedExeIcon(
+    path.join(APP_DIR, "iLockClient.exe"),
+    path.join(ROOT, "src", "renderer", "icon.ico"),
+  );
   const resources = path.join(APP_DIR, "resources");
   fs.rmSync(path.join(resources, "default_app.asar"), { force: true });
   // Trim Chromium's locale packs down to the languages the app and its users
@@ -62,20 +87,19 @@ function main() {
   delete pkg.scripts;
   fs.writeFileSync(path.join(stage, "package.json"), JSON.stringify(pkg, null, 2), "utf8");
   const asarPath = path.join(resources, "app.asar");
-  asar.createPackage(stage, asarPath).then(() => {
-    fs.rmSync(stage, { recursive: true, force: true });
-    console.log("app.asar:", asarPath, fs.statSync(asarPath).size);
-    // Setup zip for /download/client: exe + resources at the zip root.
-    const zipPath = path.join(OUT, "iLockClient-win32-x64.zip");
-    execFileSync("tar.exe", ["-a", "-cf", zipPath, "-C", APP_DIR, "."], { stdio: "inherit" });
-    const mb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
-    console.log("zip:", zipPath, mb + " MB");
-    // Copy to the server's download directory when it exists.
-    const serverDl = path.join(ROOT, "..", "server", "static", "downloads");
-    fs.mkdirSync(serverDl, { recursive: true });
-    fs.copyFileSync(zipPath, path.join(serverDl, "iLockClient-win32-x64.zip"));
-    console.log("published to", serverDl);
-  }).catch((e) => { console.error(e); process.exit(1); });
+  await asar.createPackage(stage, asarPath);
+  fs.rmSync(stage, { recursive: true, force: true });
+  console.log("app.asar:", asarPath, fs.statSync(asarPath).size);
+  // Setup zip for /download/client: exe + resources at the zip root.
+  const zipPath = path.join(OUT, "iLockClient-win32-x64.zip");
+  execFileSync("tar.exe", ["-a", "-cf", zipPath, "-C", APP_DIR, "."], { stdio: "inherit" });
+  const mb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
+  console.log("zip:", zipPath, mb + " MB");
+  // Copy to the server's download directory when it exists.
+  const serverDl = path.join(ROOT, "..", "server", "static", "downloads");
+  fs.mkdirSync(serverDl, { recursive: true });
+  fs.copyFileSync(zipPath, path.join(serverDl, "iLockClient-win32-x64.zip"));
+  console.log("published to", serverDl);
 }
 
-main();
+main().catch((e) => { console.error(e); process.exit(1); });

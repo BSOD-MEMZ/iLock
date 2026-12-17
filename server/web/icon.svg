@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- iLock application icon, Google app style.
+       Google Blue squircle, filled Material Symbols Rounded lock and the
+       four-color Google keyhole. Master artwork; make_icon.py renders the
+       PNG/ICO sizes and copies the SVG to the admin panel and student client. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4C8DF6"/>
+      <stop offset="0.55" stop-color="#1F72E6"/>
+      <stop offset="1" stop-color="#1967D2"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.22" cy="0.1" r="0.85">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="190%">
+      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#0b2f6b" flood-opacity="0.28"/>
+    </filter>
+    <clipPath id="clip"><rect width="1024" height="1024" rx="236"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#glow)"/>
+    <!-- Material Symbols Rounded · lock (FILL 1), scaled to the icon safe zone -->
+    <g filter="url(#shadow)">
+      <path fill="#fff" transform="translate(512 520) scale(0.72) translate(-480 500)"
+            d="M240-80q-33 0-56.5-23.5T160-160v-400q0-33 23.5-56.5T240-640h40v-80q0-83 58.5-141.5T480-920q83 0 141.5 58.5T680-720v80h40q33 0 56.5 23.5T800-560v400q0 33-23.5 56.5T720-80H240Zm240-200q33 0 56.5-23.5T560-360q0-33-23.5-56.5T480-440q-33 0-56.5 23.5T400-360q0 33 23.5 56.5T480-280ZM360-640h240v-80q0-50-35-85t-85-35q-50 0-85 35t-35 85v80Z"/>
+    </g>
+    <!-- Google four-color keyhole, laid into the lock's circular cutout -->
+    <g>
+      <circle cx="484" cy="593" r="24" fill="#EA4335"/>
+      <circle cx="540" cy="593" r="24" fill="#4285F4"/>
+      <circle cx="484" cy="649" r="24" fill="#FBBC05"/>
+      <circle cx="540" cy="649" r="24" fill="#34A853"/>
+    </g>
+  </g>
+</svg>

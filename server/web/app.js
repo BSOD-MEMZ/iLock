@@ -95,14 +95,15 @@
       }
     }
   }
+  const isIconElement = (node) => Boolean(node && node.nodeType === 1 && (String(node.tagName).toLowerCase() === "svg" || node.classList.contains("mi")));
   function createActionButton(origTag, attrs, children) {
     const rawClass = String(attrs.class || "");
     const classSet = new Set(rawClass.split(/\s+/).filter(Boolean));
-    const hasIcon = children.some((c) => c && c.nodeType === 1 && String(c.tagName).toLowerCase() === "svg");
+    const hasIcon = children.some(isIconElement);
     const hasText = children.some((c) => {
       if (c === null || c === undefined || c === false) return false;
       if (typeof c === "string" || typeof c === "number") return String(c).trim().length > 0;
-      if (c.nodeType === 1) return String(c.tagName).toLowerCase() !== "svg";
+      if (c.nodeType === 1) return !isIconElement(c);
       return false;
     });
     const knownIconButton = classSet.has("modal-close") || classSet.has("sb-close") || classSet.has("bl-tag-x");
@@ -120,7 +121,7 @@
     if (iconOnly) node.classList.add("m3-icon-only");
     for (const c of children) {
       if (c === null || c === undefined || c === false) continue;
-      if (!iconOnly && c.nodeType === 1 && String(c.tagName).toLowerCase() === "svg") c.setAttribute("slot", "icon");
+      if (!iconOnly && isIconElement(c)) c.setAttribute("slot", "icon");
       node.append(c);
     }
     return node;
@@ -224,42 +225,38 @@
     return node;
   };
   const escapeAttr = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Every UI glyph is a Material Symbols Rounded glyph (see compose-m3e.css).
+  // The short names below are the admin panel's legacy call sites.
+  const ICON_GLYPHS = {
+    power: "power_settings_new",
+    "power-off": "power_off",
+    globe: "public",
+    unlock: "lock_open",
+    lock: "lock",
+    shield: "shield",
+    alert: "warning",
+    check: "check",
+    refresh: "refresh",
+    send: "send",
+    calendar: "calendar_month",
+    settings: "settings",
+    trash: "delete",
+    key: "key",
+    monitor: "desktop_windows",
+    search: "search",
+    x: "close",
+    copy: "content_copy",
+    info: "info",
+    terminal: "terminal",
+    wifi: "wifi",
+    add: "add",
+  };
   const icon = (name, size = 18) => {
-    const paths = {
-      power: '<path d="M12 3v9"/><path d="M6.3 6.6a8 8 0 1 0 11.4 0"/>',
-      "power-off": '<path d="M12 3v9"/><path d="M6.3 6.6a8 8 0 1 0 11.4 0"/><path d="M3 3l18 18"/>',
-      globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"/>',
-      unlock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.5"/>',
-      lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
-      shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v4"/><circle cx="12" cy="15.5" r=".6" fill="currentColor"/>',
-      alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4"/><circle cx="12" cy="17" r=".7" fill="currentColor"/>',
-      check: '<path d="M4 12.5l5 5L20 6.5"/>',
-      refresh: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/>',
-      send: '<path d="M21 3L10 14"/><path d="M21 3l-6.5 18-4-8-8-4z"/>',
-      calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
-      settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-      trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
-      key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l3 3"/>',
-      monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 21h8M12 16v5"/>',
-      search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
-      x: '<path d="M6 6l12 12M18 6L6 18"/>',
-      copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
-      info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".7" fill="currentColor"/>',
-      terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
-      wifi: '<path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/>',
-      play: '<path d="M7 4l12 8-12 8z"/>',
-    };
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", size);
-    svg.setAttribute("height", size);
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "1.7");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    svg.innerHTML = paths[name] || paths.info;
-    return svg;
+    const node = document.createElement("span");
+    node.className = `mi mi-${ICON_GLYPHS[name] || ICON_GLYPHS.info}`;
+    node.style.fontSize = `${size}px`;
+    node.setAttribute("aria-hidden", "true");
+    return node;
   };
   function m3SearchField(attrs) {
     const field = document.createElement("md-outlined-text-field");
@@ -1406,7 +1403,7 @@
         el("div", { class: "page-head" },
           el("div", {}, el("h2", {}, "锁定计划"), el("p", {}, "按星期与时间段自动锁定学生机屏幕，可叠加多个计划。手动锁定/解锁优先于计划。")),
           el("div", { class: "spacer" }),
-          el("button", { class: "btn primary", onclick: () => scheduleModal() }, "＋ 新建计划")
+          el("button", { class: "btn primary", onclick: () => scheduleModal() }, icon("add", 18), "新建计划")
         ),
         el("div", { id: "schedules-content" })
       );

@@ -42,8 +42,10 @@ for (const outfile of cssOutputs) {
   console.log(`${outfile}: ${(statSync(outfile).size / 1024).toFixed(1)} KB`);
 }
 
-// Roboto (Apache-2.0) is the Android/Compose default typeface. The CSS layer
-// references it with @font-face, so keep the fonts next to each CSS copy.
+// Offline font stack: Roboto (Apache-2.0), Noto Sans SC + Google Sans Flex +
+// Roboto Mono (SIL OFL 1.1) and the subsetted Material Symbols Rounded
+// (Apache-2.0). The CSS layer references them with @font-face, so keep the
+// fonts and the Noto unicode-range stylesheet next to each CSS copy.
 // Material Color Utilities (Monet): browser binding for the renderers and a
 // small Node binding used by the Electron main process for wallpaper seeds.
 const monetOutputs = [
@@ -91,8 +93,8 @@ const fontsOutputs = [
 for (const outdir of fontsOutputs) {
   mkdirSync(outdir, { recursive: true });
   for (const name of readdirSync(fontsSource)) {
-    if (!/\.(woff2|txt)$/.test(name)) continue;
+    if (!/\.(woff2|txt|css)$/.test(name)) continue;
     copyFileSync(join(fontsSource, name), join(outdir, name));
   }
-  console.log(`${outdir}: Roboto fonts copied`);
+  console.log(`${outdir}: font files + Noto stylesheet copied`);
 }

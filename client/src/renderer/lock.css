@@ -30,8 +30,8 @@
   --lock-ok: #8fd8a1;
   --lock-warn: #ffd36b;
   --lock-on-accent: #0d1117;
-  --font: "Roboto", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  --font-clock: "Roboto", "Google Sans Flex", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font: "Roboto", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-clock: "Google Sans Flex", "Roboto", "Noto Sans SC", system-ui, sans-serif;
 }
 body.light {
   --lock-text: #1b1b1f;
@@ -149,11 +149,14 @@ body.light .wallpaper-dim { background: #fff; }
 }
 .clock-time {
   display: flex; flex-direction: column; align-items: center;
-  font-family: var(--font-clock); font-size: var(--clock-size); font-weight: 300;
-  line-height: .82; letter-spacing: -.045em; font-variant-numeric: tabular-nums;
+  /* Pixel lock clock: Google Sans Flex with the ROND axis at its maximum
+   * (100), optical sizing left automatic so it tracks the display size. */
+  font-family: var(--font-clock); font-size: var(--clock-size); font-weight: 500;
+  font-variation-settings: "ROND" 100; font-optical-sizing: auto;
+  line-height: .84; letter-spacing: -.055em; font-variant-numeric: tabular-nums;
   color: var(--lock-text);
 }
-.clock-line { display: flex; align-items: flex-start; justify-content: center; line-height: .82; }
+.clock-line { display: flex; align-items: flex-start; justify-content: center; line-height: .84; }
 .clock-hour, .clock-minute { display: block; }
 .clock-period {
   margin-top: .32em; margin-left: .06em; font-size: .16em; line-height: 1; font-weight: 500;

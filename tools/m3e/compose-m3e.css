@@ -16,9 +16,57 @@
  * here; .m3e-motion-standard opts a subtree into the standard (calmer) scheme.
  * ========================================================================== */
 
-/* Compose's TypefaceTokens.Brand / Plain both resolve to the system SansSerif
- * family (Roboto on Android). Roboto is vendored as a variable WOFF2; CJK and
- * other scripts fall back to the local system fonts below. */
+/* Android / Pixel type stack.
+ *   Roboto          Android's system sans (Latin, Greek, Cyrillic)
+ *   Noto Sans SC    Android's CJK fallback, vendored as woff2 unicode-range slices
+ *   Google Sans Flex Pixel's brand/display face, variable opsz/wght/ROND
+ *   Roboto Mono     Android's Roboto companion for monospace values
+ * Every face is stored under vendor/fonts; nothing is fetched at runtime. */
+@import url("./fonts/noto-sans-sc.css");
+
+@font-face {
+  font-family: "Google Sans Flex";
+  font-style: normal;
+  font-weight: 1 1000;
+  font-display: swap;
+  src: url("./fonts/google-sans-flex-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Google Sans Flex";
+  font-style: normal;
+  font-weight: 1 1000;
+  font-display: swap;
+  src: url("./fonts/google-sans-flex-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("./fonts/roboto-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Roboto Mono";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("./fonts/roboto-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Material Symbols Rounded (Apache-2.0), subsetted to the icons used by iLock.
+ * Markup names the icon by class (<span class="mi mi-notifications"></span>);
+ * the PUA codepoint itself stays in the `.mi-*` rules below. */
+@font-face {
+  font-family: "Material Symbols Rounded";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: block;
+  src: url("./fonts/material-symbols-rounded.woff2") format("woff2");
+}
+
 @font-face {
   font-family: "Roboto";
   font-style: normal;
@@ -151,9 +199,10 @@
   --md-sys-motion-duration-slow-effects: 400ms;
 
   /* ------------------------------------------------------------------ Type */
-  --m3e-font-plain: "Roboto", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  --m3e-font-brand: "Roboto", "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  --m3e-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Courier New", monospace;
+  --m3e-font-plain: "Roboto", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  --m3e-font-brand: "Google Sans Flex", "Roboto", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  --m3e-font-clock: "Google Sans Flex", "Roboto", "Noto Sans SC", system-ui, sans-serif;
+  --m3e-font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, monospace;
 
   /* Material Web mapping (@material/web 2.5.0). */
   --md-ref-typeface-plain: var(--m3e-font-plain);
@@ -302,6 +351,60 @@ button { cursor: pointer; }
 a { color: var(--md-sys-color-primary); }
 .hidden { display: none !important; }
 .m3e-mono { font-family: var(--m3e-font-mono); }
+
+/* Material Symbols Rounded. Set --mi-fill: 1 for the active/selected state. */
+.mi {
+  --mi-fill: 0;
+  display: inline-flex; align-items: center; justify-content: center; flex: none; overflow: hidden;
+  width: 1em; height: 1em; vertical-align: middle;
+  font-family: "Material Symbols Rounded";
+  font-weight: 400; font-style: normal;
+  font-size: 24px; line-height: 1;
+  letter-spacing: normal; text-transform: none; white-space: nowrap; word-wrap: normal;
+  direction: ltr;
+  font-variation-settings: "FILL" var(--mi-fill), "wght" 400, "GRAD" 0, "opsz" 24;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+.mi::before { content: var(--mi-glyph, ""); display: block; line-height: 1; }
+.mi-fill, .mi[data-fill="1"] { --mi-fill: 1; }
+
+/* Material Symbols Rounded codepoints (the 34-icon subset in
+ * vendor/fonts/material-symbols-rounded.woff2). */
+.mi-lock { --mi-glyph: "\e88d"; }
+.mi-lock_open { --mi-glyph: "\e898"; }
+.mi-power_settings_new { --mi-glyph: "\e8ac"; }
+.mi-power_off { --mi-glyph: "\e646"; }
+.mi-public { --mi-glyph: "\e80b"; }
+.mi-shield { --mi-glyph: "\e75b"; }
+.mi-warning { --mi-glyph: "\e002"; }
+.mi-check { --mi-glyph: "\e5ca"; }
+.mi-refresh { --mi-glyph: "\e5d5"; }
+.mi-send { --mi-glyph: "\e163"; }
+.mi-calendar_month { --mi-glyph: "\ebcc"; }
+.mi-settings { --mi-glyph: "\e8b8"; }
+.mi-delete { --mi-glyph: "\e872"; }
+.mi-key { --mi-glyph: "\e73c"; }
+.mi-desktop_windows { --mi-glyph: "\e30c"; }
+.mi-search { --mi-glyph: "\e8b6"; }
+.mi-close { --mi-glyph: "\e14c"; }
+.mi-content_copy { --mi-glyph: "\e14d"; }
+.mi-info { --mi-glyph: "\e88e"; }
+.mi-terminal { --mi-glyph: "\eb8e"; }
+.mi-wifi { --mi-glyph: "\e63e"; }
+.mi-notifications { --mi-glyph: "\e7f4"; }
+.mi-expand_more { --mi-glyph: "\e5cf"; }
+.mi-add { --mi-glyph: "\e145"; }
+.mi-chat_bubble { --mi-glyph: "\e0ca"; }
+.mi-arrow_back { --mi-glyph: "\e5c4"; }
+.mi-backspace { --mi-glyph: "\e14a"; }
+.mi-arrow_forward { --mi-glyph: "\e5c8"; }
+.mi-schedule { --mi-glyph: "\e192"; }
+.mi-wallpaper { --mi-glyph: "\e1bc"; }
+.mi-widgets { --mi-glyph: "\e1bd"; }
+.mi-verified_user { --mi-glyph: "\e8e8"; }
+.mi-apps { --mi-glyph: "\e5c3"; }
+.mi-monitoring { --mi-glyph: "\f190"; }
 
 button:focus-visible, [tabindex]:focus-visible {
   outline: 3px solid var(--md-sys-color-secondary);

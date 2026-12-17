@@ -13,9 +13,7 @@
   <div class="settings-app">
     <header class="st-head">
       <div class="st-brand">
-        <span class="st-mark" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="22" height="22"><path d="M32 15a12 12 0 0 0-12 12v7h-3v16h30V34h-3v-7a12 12 0 0 0-12-12zm0 6a6 6 0 0 1 6 6v7H26v-7a6 6 0 0 1 6-6zm-2 14h4v5h-4z" fill="currentColor"/></svg>
-        </span>
+        <img class="st-mark" src="icon.svg" alt="" width="40" height="40">
         <div class="st-title">
           <strong>iLock 设置</strong>
           <span id="st-device-label">本机外观与连接设置</span>
@@ -31,27 +29,27 @@
     <div class="st-body">
       <nav class="st-nav" id="st-nav" aria-label="设置分区">
         <button class="st-tab active" data-panel="appearance">
-          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="5"/><circle cx="8.5" cy="9.5" r="1.2" fill="currentColor"/><path d="M21 15l-5-5L5 20"/></svg></span>
+          <span class="st-tab-icon"><span class="mi mi-wallpaper" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">外观</span>
         </button>
         <button class="st-tab" data-panel="widgets">
-          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="3"/><rect x="13" y="3" width="8" height="8" rx="3"/><rect x="3" y="13" width="8" height="8" rx="3"/><rect x="13" y="13" width="8" height="8" rx="3"/></svg></span>
+          <span class="st-tab-icon"><span class="mi mi-widgets" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">组件</span>
         </button>
         <button class="st-tab" data-panel="behavior">
-          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+          <span class="st-tab-icon"><span class="mi mi-verified_user" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">行为</span>
         </button>
         <button class="st-tab" data-panel="connection">
-          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10 10 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg></span>
+          <span class="st-tab-icon"><span class="mi mi-wifi" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">连接</span>
         </button>
         <button class="st-tab" data-panel="apps">
-          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg></span>
+          <span class="st-tab-icon"><span class="mi mi-apps" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">应用</span>
         </button>
         <button class="st-tab" data-panel="status">
-          <span class="st-tab-icon"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg></span>
+          <span class="st-tab-icon"><span class="mi mi-monitoring" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">状态</span>
         </button>
       </nav>
@@ -81,7 +79,7 @@
                     <div class="pv-right">
                       <div class="pv-notif-card" id="pv-card-msg">
                         <span class="pv-notif-ico">
-                          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                          <span class="mi mi-chat_bubble" style="font-size:11px" aria-hidden="true"></span>
                         </span>
                         <div class="pv-notif-text">
                           <span class="pv-notif-app">老师消息 · 09:41</span>
@@ -90,7 +88,7 @@
                         </div>
                       </div>
                       <div class="pv-notif-card" id="pv-card-sys">
-                        <span class="pv-notif-ico">i</span>
+                        <span class="pv-notif-ico"><span class="mi mi-info" style="font-size:11px" aria-hidden="true"></span></span>
                         <div class="pv-notif-text">
                           <span class="pv-notif-app">系统通知 · 09:40</span>
                           <b>新通知会显示在这里</b>
@@ -100,7 +98,7 @@
                     </div>
                   </div>
                   <div class="pv-foot">
-                    <svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="3"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>
+                    <span class="mi mi-lock mi-fill" style="font-size:10px" aria-hidden="true"></span>
                     <span>输入密码解锁</span>
                   </div>
                 </div>
@@ -233,9 +231,11 @@
             <p class="st-hint">这里列出开始菜单中的应用，点击可在解锁状态下直接启动。搜索框可快速筛选。</p>
             <div class="row">
               <md-outlined-text-field id="apps-search" class="st-input" type="search" aria-label="搜索应用" placeholder="搜索应用…">
-                <svg slot="leading-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+                <span slot="leading-icon" class="mi mi-search" style="font-size:20px" aria-hidden="true"></span>
               </md-outlined-text-field>
-              <md-outlined-button class="st-btn ghost sm" id="apps-refresh">刷新</md-outlined-button>
+              <md-outlined-button class="st-btn ghost sm" id="apps-refresh">
+                <span slot="icon" class="mi mi-refresh" style="font-size:18px" aria-hidden="true"></span>刷新
+              </md-outlined-button>
             </div>
             <div class="app-grid" id="apps-grid"></div>
           </md-elevated-card>

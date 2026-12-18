@@ -16,7 +16,7 @@
         <img class="st-mark" src="icon.svg" alt="" width="40" height="40">
         <div class="st-title">
           <strong>iLock 设置</strong>
-          <span id="st-device-label">本机外观与连接设置</span>
+          <span id="st-device-label">本机外观与行为设置</span>
         </div>
       </div>
       <div class="st-status">
@@ -40,14 +40,6 @@
           <span class="st-tab-icon"><span class="mi mi-verified_user" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">行为</span>
         </button>
-        <button class="st-tab" data-panel="connection">
-          <span class="st-tab-icon"><span class="mi mi-wifi" style="font-size:23px" aria-hidden="true"></span></span>
-          <span class="st-tab-label">连接</span>
-        </button>
-        <button class="st-tab" data-panel="apps">
-          <span class="st-tab-icon"><span class="mi mi-apps" style="font-size:23px" aria-hidden="true"></span></span>
-          <span class="st-tab-label">应用</span>
-        </button>
         <button class="st-tab" data-panel="status">
           <span class="st-tab-icon"><span class="mi mi-monitoring" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">状态</span>
@@ -63,8 +55,8 @@
                 <div class="wp"><div class="wallpaper"></div><div class="wallpaper-dim"></div></div>
                 <div class="pv-content">
                   <div class="pv-top">
-                    <span id="pv-school">iLock 课堂</span>
-                    <span class="pv-status"><i></i>已连接</span>
+                    <span></span>
+                    <span class="pv-status"><span class="mi mi-wifi" style="font-size:9px" aria-hidden="true"></span></span>
                   </div>
                   <div class="pv-main">
                     <div class="pv-left">
@@ -125,20 +117,14 @@
 
           <md-elevated-card class="st-section">
             <h3>主题与质感</h3>
-            <div class="grid2">
-              <div class="st-field">
-                <span>主题</span>
-                <md-outlined-segmented-button-set id="theme-seg" aria-label="主题">
-                  <md-outlined-segmented-button data-v="auto" label="跟随壁纸" selected></md-outlined-segmented-button>
-                  <md-outlined-segmented-button data-v="dark" label="深色"></md-outlined-segmented-button>
-                  <md-outlined-segmented-button data-v="light" label="浅色"></md-outlined-segmented-button>
-                </md-outlined-segmented-button-set>
-              </div>
-              <div class="st-field">
-                <span>强调色 / 莫奈取色</span>
-                <div class="accent-row" id="accent-row"></div>
-                <p class="st-hint" style="margin-top:4px">选择壁纸取色后，更换壁纸会自动用 Monet 重新生成整套 Material You 配色；也可固定某个强调色。</p>
-              </div>
+            <div class="st-field">
+              <span>主题</span>
+              <md-outlined-segmented-button-set id="theme-seg" aria-label="主题">
+                <md-outlined-segmented-button data-v="auto" label="跟随壁纸" selected></md-outlined-segmented-button>
+                <md-outlined-segmented-button data-v="dark" label="深色"></md-outlined-segmented-button>
+                <md-outlined-segmented-button data-v="light" label="浅色"></md-outlined-segmented-button>
+              </md-outlined-segmented-button-set>
+              <p class="st-hint">主题色固定使用壁纸的莫奈取色，并随壁纸自动更新。</p>
             </div>
             <div class="sliders">
               <label class="slider-field"><span>毛玻璃强度</span><md-slider id="s-glass" min="8" max="90" step="1" aria-label="毛玻璃强度"></md-slider><output id="o-glass"></output></label>
@@ -197,47 +183,6 @@
               <md-outlined-button class="st-btn ghost sm" id="btn-quick-restart">重启计算机</md-outlined-button>
             </div>
             <p class="st-hint">这些操作会立即执行；如果锁屏中有提示，请确认后再操作。</p>
-          </md-elevated-card>
-        </section>
-
-        <!-- 服务器连接 -->
-        <section class="st-panel hidden" data-panel="connection">
-          <md-elevated-card class="st-section">
-            <h3>服务器地址</h3>
-            <div class="st-field inline">
-              <span>iLock 服务端地址（例如 http://192.168.1.10:8000）</span>
-              <md-outlined-text-field id="conn-url" type="text" aria-label="服务器地址" placeholder="http://192.168.1.10:8000"></md-outlined-text-field>
-            </div>
-            <div class="row">
-              <md-filled-button class="st-btn primary sm" id="conn-save">保存并重连</md-filled-button>
-              <md-outlined-button class="st-btn ghost sm" id="conn-reconnect">立即重连</md-outlined-button>
-            </div>
-            <p class="st-hint">修改服务器地址后，本机将使用新的服务器进行设备登记。普通学生无需修改此设置。</p>
-          </md-elevated-card>
-          <md-elevated-card class="st-section">
-            <h3>连接信息</h3>
-            <div class="kv-grid" id="conn-info"></div>
-          </md-elevated-card>
-          <md-elevated-card class="st-section">
-            <h3>自动启动</h3>
-            <div class="toggle-line"><span><b>开机自动启动学生端</b><small>安装脚本通常会写入开机启动项；如需关闭可在此取消。</small></span><md-switch id="t-autostart" aria-label="开机自动启动学生端" selected></md-switch></div>
-          </md-elevated-card>
-        </section>
-
-        <!-- 应用 -->
-        <section class="st-panel hidden" data-panel="apps">
-          <md-elevated-card class="st-section">
-            <h3>应用列表</h3>
-            <p class="st-hint">这里列出开始菜单中的应用，点击可在解锁状态下直接启动。搜索框可快速筛选。</p>
-            <div class="row">
-              <md-outlined-text-field id="apps-search" class="st-input" type="search" aria-label="搜索应用" placeholder="搜索应用…">
-                <span slot="leading-icon" class="mi mi-search" style="font-size:20px" aria-hidden="true"></span>
-              </md-outlined-text-field>
-              <md-outlined-button class="st-btn ghost sm" id="apps-refresh">
-                <span slot="icon" class="mi mi-refresh" style="font-size:18px" aria-hidden="true"></span>刷新
-              </md-outlined-button>
-            </div>
-            <div class="app-grid" id="apps-grid"></div>
           </md-elevated-card>
         </section>
 

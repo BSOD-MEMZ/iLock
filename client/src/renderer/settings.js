@@ -95,7 +95,6 @@
     const theme = await resolvePreviewTheme();
     previewColorVars(theme);
     applyWindowScheme(theme);
-    updateMonetSwatch(theme);
     applyPreviewContent();
   }
   function applyPreviewContent() {
@@ -135,7 +134,6 @@
     const showNotice = prefs.widgets.notice && serverLockNotice();
     notice.textContent = stateNotice();
     notice.style.display = showNotice ? "" : "none";
-    const pvSchool = $("#pv-school"); if (pvSchool) pvSchool.textContent = serverSchool() || "iLock 课堂";
 
     const nextCard = $("#pv-card-next");
     if (nextCard) nextCard.style.display = prefs.widgets.nextChange ? "" : "none";
@@ -179,9 +177,7 @@
     grid.append(custom);
     syncCustomVisibility();
   }
-  // A wallpaper change re-evaluates Monet for built-in and custom images, so
-  // always switch the accent source back to "monet" (like Android's wallpaper
-  // picker refreshing its Material You palette).
+  // A wallpaper change re-evaluates Monet for built-in and custom images.
   function chooseWallpaper(value) {
     A.clearThemeCache();
     currentTheme = null;
@@ -201,47 +197,10 @@
       if (url.startsWith("http") || url.startsWith("file")) $("#wp-url").value = url;
     }
   }
-  function monetSwatchColors(theme) {
-    let scheme = theme && theme.useMonet ? theme.scheme : null;
-    if (!scheme) {
-      if (prefs.wallpaper.startsWith("preset:")) {
-        const wall = presets.findWallpaper(prefs.wallpaper.slice(7));
-        scheme = window.ILockMonet.schemeFromSeed(wall.seed || "#6750a4", A.themeIsLight(prefs, presets));
-      } else if (theme) {
-        scheme = theme.scheme;
-      }
-    }
-    return scheme ? scheme.colors : null;
-  }
-  function updateMonetSwatch(theme) {
-    const b = rowMonetButton();
-    if (!b) return;
-    const c = monetSwatchColors(theme || currentTheme);
-    if (!c) return;
-    b.style.background = `conic-gradient(from 40deg, ${c.primary} 0 25%, ${c.secondary} 0 50%, ${c.tertiary} 0 75%, ${c.primaryContainer} 0 100%)`;
-    b.title = "壁纸取色（莫奈）";
-  }
-  function rowMonetButton() {
-    const row = $("#accent-row");
-    return row ? row.querySelector(".accent-dot.monet") : null;
-  }
   function renderThemeAndAccents() {
+    // The primary colour is fixed to the wallpaper's Monet palette; only the
+    // light/dark theme choice remains configurable.
     $$("#theme-seg md-outlined-segmented-button").forEach((b) => { b.selected = b.dataset.v === prefs.theme; });
-    const row = $("#accent-row");
-    row.innerHTML = "";
-    for (const a of presets.ACCENT_OPTIONS) {
-      const b = document.createElement("button");
-      b.className = "accent-dot" + (a.id === "monet" ? " monet" : "") + (prefs.accent === a.id ? " selected" : "");
-      if (a.id === "monet") {
-        b.style.background = "conic-gradient(from 40deg, #3b82f6 0 25%, #8b5cf6 0 50%, #ec4899 0 75%, #38bdf8 0 100%)";
-      } else {
-        b.style.background = `radial-gradient(circle at 35% 30%, #ffffff66, transparent 45%), ${a.color}`;
-      }
-      b.title = a.name; b.setAttribute("aria-label", a.name);
-      b.addEventListener("click", () => { save({ accent: a.id }, true); renderThemeAndAccents(); });
-      row.append(b);
-    }
-    updateMonetSwatch(currentTheme);
   }
   function setSlider(id, outId, value, fmt) {
     const s = $("#" + id); const o = $("#" + outId);
@@ -290,25 +249,10 @@
 
   // ------------------------------------------------------------ connection / status
   function renderConnection() {
-    $("#conn-url").value = info.serverUrl || "";
-    $("#st-conn-pill").classList.toggle("on", connected);
-    $("#st-conn-text").textContent = connected ? "已连接" : info.serverUrl ? "连接中…" : "未配置服务器";
-    const grid = $("#conn-info");
-    grid.innerHTML = "";
-    const rows = [
-      ["服务器地址", info.serverUrl || "未配置"],
-      ["连接状态", connected ? "已连接" : "未连接"],
-      ["本机设备 ID", info.deviceId || "尚未登记"],
-      ["主机名", info.hostname || "—"],
-      ["Windows 用户", info.username || "—"],
-      ["客户端版本", info.version || "—"],
-    ];
-    for (const [k, v] of rows) {
-      const d = document.createElement("div"); d.className = "kv";
-      const a = document.createElement("div"); a.className = "k"; a.textContent = k;
-      const b = document.createElement("div"); b.className = "v"; b.textContent = String(v);
-      d.append(a, b); grid.append(d);
-    }
+    const pill = $("#st-conn-pill");
+    if (pill) pill.classList.toggle("on", connected);
+    const text = $("#st-conn-text");
+    if (text) text.textContent = connected ? "已连接" : info.serverUrl ? "连接中…" : "未配置服务器";
   }
   function renderStatus() {
     const grid = $("#status-grid");
@@ -353,45 +297,11 @@
     } catch (e) {}
   }
 
-  // ------------------------------------------------------------ apps
-  let appsCache = null;
-  async function loadApps(force = false) {
-    if (appsCache && !force) return appsCache;
-    const grid = $("#apps-grid");
-    grid.innerHTML = '<div class="st-hint">正在读取开始菜单…</div>';
-    try {
-      appsCache = await api.system.startApps();
-    } catch (e) { appsCache = []; }
-    renderApps();
-    return appsCache;
-  }
-  function renderApps() {
-    const grid = $("#apps-grid");
-    const q = ($("#apps-search").value || "").trim().toLowerCase();
-    grid.innerHTML = "";
-    const list = (appsCache || []).filter((a) => !q || a.name.toLowerCase().includes(q));
-    if (!list.length) { const d = document.createElement("div"); d.className = "st-hint"; d.textContent = q ? "没有匹配的应用" : "未读取到应用"; grid.append(d); return; }
-    for (const a of list.slice(0, 200)) {
-      const b = document.createElement("button"); b.className = "app-item"; b.title = a.name;
-      const ico = document.createElement("span"); ico.className = "ico"; ico.textContent = (a.name || "?").slice(0, 1);
-      const n = document.createElement("span"); n.className = "n"; n.textContent = a.name;
-      b.append(ico, n);
-      b.addEventListener("click", async () => {
-        if (lockState && lockState.locked) return;
-        const res = await api.system.launchApp(a.appId);
-        if (!res || !res.ok) alert("启动失败：" + a.name);
-      });
-      grid.append(b);
-    }
-  }
-
   // ------------------------------------------------------------ nav
   function showPanel(name) {
     $$(".st-tab").forEach((t) => t.classList.toggle("active", t.dataset.panel === name));
     $$(".st-panel").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
-    if (name === "apps") loadApps();
     if (name === "status") { renderStatus(); renderHistory(); }
-    if (name === "connection") renderConnection();
   }
 
   // ------------------------------------------------------------ events
@@ -440,16 +350,6 @@
     $("#t-always-on-top").addEventListener("change", (e) => save({ alwaysOnTop: e.target.selected }, true));
     $("#t-keep-focus").addEventListener("change", (e) => save({ keepFocus: e.target.selected }, true));
 
-    $("#conn-save").addEventListener("click", async () => {
-      const url = $("#conn-url").value.trim();
-      if (!url) { alert("请输入服务器地址"); return; }
-      const res = await api.settings.save({ serverUrl: url });
-      if (res && res.ok) { info.serverUrl = res.serverUrl; renderConnection(); }
-    });
-    $("#conn-reconnect").addEventListener("click", () => api.connection.reconnect());
-    $("#t-autostart").addEventListener("change", async (e) => {
-      await api.autostart.set(e.target.selected);
-    });
     $("#btn-quick-shutdown").addEventListener("click", async () => {
       if (lockState && lockState.locked) return;
       if (!confirm("确定要关闭计算机吗？")) return;
@@ -460,8 +360,6 @@
       if (!confirm("确定要重启计算机吗？")) return;
       await api.system.restart();
     });
-    $("#apps-search").addEventListener("input", () => renderApps());
-    $("#apps-refresh").addEventListener("click", () => loadApps(true));
   }
 
   // ------------------------------------------------------------ subscriptions
@@ -469,8 +367,6 @@
   api.connection.onState((cs) => {
     connected = Boolean(cs.connected);
     info.connected = connected;
-    $("#st-conn-pill").classList.toggle("on", connected);
-    $("#st-conn-text").textContent = connected ? "已连接" : cs.error ? "连接异常" : "连接中…";
     renderConnection();
     if (document.querySelector('.st-panel[data-panel="status"]:not(.hidden)')) renderStatus();
   });

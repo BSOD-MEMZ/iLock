@@ -6,6 +6,10 @@ import json
 import secrets
 from typing import Any
 
+from .security import hash_password
+
+DEFAULT_UNLOCK_PASSWORD = "123456"
+
 DEFAULTS: dict[str, Any] = {
     "timezone": "Asia/Shanghai",
     "enrollment_key": "",
@@ -20,7 +24,7 @@ DEFAULTS: dict[str, Any] = {
     "school_name": "iLock 课堂",
     "screen_interval_ms": 1500,
     "screen_width": 480,
-    "screen_quality": 55,
+    "screen_quality": 42,
     "admin_session_days": 7,
     "max_upload_bytes": 5 * 1024 * 1024,
 }
@@ -42,6 +46,9 @@ class Config:
             if row is None:
                 if key == "enrollment_key":
                     value = secrets.token_urlsafe(18)
+                elif key == "unlock_password_hash":
+                    # First-run default: students may unlock with 123456.
+                    value = hash_password(DEFAULT_UNLOCK_PASSWORD)
                 self.db.execute(
                     "INSERT INTO settings(key, value) VALUES (?, ?)",
                     (key, json.dumps(value, ensure_ascii=False)),

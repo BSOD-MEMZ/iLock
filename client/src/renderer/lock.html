@@ -14,16 +14,17 @@
     <div class="wallpaper-dim" id="wallpaper-dim"></div>
 
     <div class="lock-layout">
-      <!-- Android 15 / LineageOS 22 status bar: plain carrier text left, icons right. -->
+      <!-- Android 15 / LineageOS 22 status bar: icons right. The carrier label
+           is intentionally omitted on the iLock lock screen. -->
       <header class="lock-top">
-        <div class="lock-carrier">
-          <span id="school-name">iLock 课堂</span>
-        </div>
         <div class="status-icons">
-          <span class="conn-pill" id="conn-pill" title="连接状态">
-            <!-- LineageOS 22.2 status bar WiFi: AOSP's filled sector (fan), not the Material Symbols arcs. -->
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M24,7.39L12,22L0,7.39C2.97,4.08,7.25,2,12,2S21.03,4.08,24,7.39z"/></svg>
-            <i></i><span id="conn-text" class="sr-only">未连接</span>
+          <span class="status-network hidden" id="status-network" title="网络连接">
+            <!-- LineageOS 22.2 status bar Wi-Fi: ic_wifi_signal_1..4 from
+                 core/res/res/drawable (filled sector fan, three inner levels). -->
+            <svg class="net-wifi" id="net-wifi" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"></svg>
+            <!-- LineageOS 22.2 validated Ethernet icon: stat_sys_ethernet_fully. -->
+            <svg class="net-ethernet hidden" id="net-ethernet" viewBox="0 0 53 48" width="22" height="20" fill="currentColor" aria-hidden="true"><path d="M15.54 13.52l-3.08-2.55L1.64 24l10.82 13.04 3.08-2.55L6.84 24l8.7-10.48zM14 26h4v-4h-4v4zm20-4h-4v4h4v-4zm-12 4h4v-4h-4v4zm13.54-15.04l-3.08 2.55L41.16 24l-8.7 10.48 3.08 2.55L46.36 24 35.54 10.96z"/></svg>
+            <span id="net-text" class="sr-only">网络已连接</span>
           </span>
           <button class="icon-button" id="btn-open-settings" title="打开设置" aria-label="打开设置">
             <span class="mi mi-settings" style="font-size:22px" aria-hidden="true"></span>
@@ -109,7 +110,10 @@
           </button>
           <button type="button" class="pin-key" data-digit="0">0</button>
           <button type="button" class="pin-key icon" id="unlock-submit" aria-label="解锁">
-            <span class="mi mi-arrow_forward" style="font-size:26px" aria-hidden="true"></span>
+            <span class="mi mi-arrow_forward" id="unlock-submit-icon" style="font-size:26px" aria-hidden="true"></span>
+            <span class="contained-loader mini hidden" id="unlock-submit-loader" aria-hidden="true">
+              <md-circular-progress indeterminate></md-circular-progress>
+            </span>
           </button>
         </div>
         <button type="button" class="emergency-button" id="btn-request-unlock">
@@ -120,7 +124,9 @@
 
     <div class="power-overlay hidden" id="power-overlay">
       <md-elevated-card class="power-card">
-        <md-circular-progress indeterminate></md-circular-progress>
+        <span class="contained-loader" role="status" aria-label="正在执行电源操作">
+          <md-circular-progress indeterminate></md-circular-progress>
+        </span>
         <div class="power-title" id="power-title">正在关机…</div>
         <div class="power-sub">教学设备即将进入关机状态，请耐心等待。</div>
       </md-elevated-card>

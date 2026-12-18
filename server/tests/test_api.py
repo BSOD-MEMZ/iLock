@@ -552,6 +552,38 @@ def test_static_web_served(server):
     assert r.headers.get("x-frame-options") == "DENY"
 
 
+def test_first_run_defaults_and_user_center(server):
+    # No set_admin_password(): the fresh database must use the documented 123456 default.
+    headers, _ = api_login(server, password="123456")
+    state = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert state["settings"]["hasUnlockPassword"] is True
+    assert state["settings"]["screenQuality"] <= 50
+    assert state["settings"]["screenWidth"] <= 640
+    dev = _enroll(server, headers)
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    httpx.post(f"{server.base}/api/devices/command", headers=headers,
+               json={"action": "lock", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is True)
+    dev.ws.send({"type": "unlock:attempt", "requestId": "default-pw", "password": "123456"})
+    result = dev.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == "default-pw")
+    assert result["ok"] is True
+    # User center: username + avatar update.
+    avatar = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4"
+              "2mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    r = httpx.put(f"{server.base}/api/auth/profile", headers=headers,
+                  json={"username": "teacher", "avatar": avatar})
+    assert r.status_code == 200 and r.json()["admin"] == {"username": "teacher", "avatar": avatar}
+    me = httpx.get(f"{server.base}/api/auth/me", headers=headers).json()
+    assert me == {"username": "teacher", "avatar": avatar}
+    assert httpx.post(f"{server.base}/api/auth/login",
+                      json={"username": "admin", "password": "123456"}).status_code == 401
+    assert httpx.post(f"{server.base}/api/auth/login",
+                      json={"username": "teacher", "password": "123456"}).status_code == 200
+    bad = httpx.put(f"{server.base}/api/auth/profile", headers=headers,
+                    json={"avatar": "data:text/html;base64,abc"})
+    assert bad.status_code == 400
+
+
 def test_timezone_setting_affects_schedule(server):
     set_admin_password(server, "admin-pass")
     headers, _ = api_login(server)

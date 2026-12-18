@@ -75,6 +75,7 @@ function bridgeInit(data) {
     connection: { onState: () => {}, reconnect: async () => {} },
     window: { setCursorEvents: () => {}, closeSettings: () => {}, onPowerAction: () => {} },
     settings: { request: () => {} },
+    network: { status: async () => ({ kind: data.networkKind || 'wifi', internet: true, signal: data.networkSignal || 3 }) },
     wallpaper: { pickLocal: async () => '', monetSeed: async () => ({ seed: data.monetSeed || '#2f66e0' }) },
     system: { startApps: async () => [], launchApp: async () => ({}), shutdown: async () => {}, restart: async () => {} },
     autostart: { set: async () => {} },
@@ -240,13 +241,6 @@ try {
     await renderStatic(browser, {
       file: 'client/src/renderer/settings.html', name: 'settings-widgets', width: 1000, height: 760, data: pageData(),
       after: async (page) => { await page.locator('.st-tab[data-panel="widgets"]').click(); await page.waitForTimeout(300); },
-    });
-    await renderStatic(browser, {
-      file: 'client/src/renderer/settings.html', name: 'settings-accent', width: 1000, height: 760, data: pageData(),
-      after: async (page) => {
-        await page.locator('#accent-row').scrollIntoViewIfNeeded();
-        await page.waitForTimeout(400);
-      },
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-forest', width: 1920, height: 1080,

@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import socket
+import sqlite3
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -50,6 +51,11 @@ class LoginBody(BaseModel):
 class ChangePasswordBody(BaseModel):
     oldPassword: str = Field(min_length=1, max_length=256)
     newPassword: str = Field(min_length=6, max_length=256)
+
+
+class ProfileBody(BaseModel):
+    username: str | None = Field(default=None, max_length=32)
+    avatar: str | None = Field(default=None, max_length=400_000)
 
 
 class ScheduleBody(BaseModel):
@@ -258,7 +264,7 @@ def create_app(
         username = os.environ.get("ILOCK_ADMIN_USER", "admin").strip() or "admin"
         env_pw = os.environ.get("ILOCK_ADMIN_PASSWORD", "")
         generated = not env_pw
-        password = env_pw or new_token(6)
+        password = env_pw or "123456"
         db.execute("INSERT INTO admins(username, password_hash, created_at) VALUES (?, ?, ?)",
                    (username, hash_password(password), iso(utcnow())))
         banner = (
@@ -409,7 +415,7 @@ def create_app(
         expires = utcnow() + timedelta(days=days)
         db.execute("INSERT INTO sessions(token_hash, admin_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                    (hash_token(token), row["id"], iso(utcnow()), iso(expires)))
-        return {"token": token, "username": row["username"], "expiresAt": iso(expires)}
+        return {"token": token, "username": row["username"], "avatar": row["avatar"] or "", "expiresAt": iso(expires)}
 
     @app.post("/api/auth/logout")
     async def logout(session: dict = Depends(require_admin)):
@@ -418,7 +424,42 @@ def create_app(
 
     @app.get("/api/auth/me")
     async def me(session: dict = Depends(require_admin)):
-        return {"username": session["username"]}
+        return {"username": session["username"], "avatar": row_avatar(session["adminId"])}
+
+    def row_avatar(admin_id: int) -> str:
+        row = db.query_one("SELECT avatar FROM admins WHERE id = ?", (admin_id,))
+        return (row["avatar"] if row else "") or ""
+
+    @app.put("/api/auth/profile")
+    async def update_profile(body: ProfileBody, session: dict = Depends(require_admin)):
+        row = db.query_one("SELECT * FROM admins WHERE id = ?", (session["adminId"],))
+        if row is None:
+            raise HTTPException(status_code=404, detail="管理员不存在")
+        username = row["username"]
+        avatar = row["avatar"] or ""
+        if body.username is not None:
+            username = body.username.strip()
+            if not username:
+                raise HTTPException(status_code=400, detail="用户名不能为空")
+            if len(username) > 32:
+                raise HTTPException(status_code=400, detail="用户名不能超过 32 个字符")
+        if body.avatar is not None:
+            avatar = body.avatar.strip()
+            if avatar:
+                if len(avatar) > 300_000:
+                    raise HTTPException(status_code=400, detail="头像图片过大，请换一张更小的图片")
+                if not re.match(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$", avatar):
+                    raise HTTPException(status_code=400, detail="头像格式无效")
+        try:
+            db.execute("UPDATE admins SET username = ?, avatar = ? WHERE id = ?",
+                       (username, avatar, row["id"]))
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="该用户名已被使用")
+        if username != row["username"] or avatar != (row["avatar"] or ""):
+            await rt.add_event("admin_profile", "管理员资料已更新",
+                               f"管理员 {row['username']} 更新了用户中心资料。", "info", None,
+                               {"actor": username}, notify=False)
+        return {"ok": True, "admin": {"username": username, "avatar": avatar}}
 
     @app.put("/api/auth/password")
     async def change_password(body: ChangePasswordBody, session: dict = Depends(require_admin)):
@@ -448,7 +489,7 @@ def create_app(
             m["delivered"] = int(m.get("delivered") or 0)
         return {
             "serverTime": iso(rt.now()),
-            "admin": {"username": session["username"]},
+            "admin": {"username": session["username"], "avatar": row_avatar(session["adminId"])},
             "devices": devices,
             "schedules": rt.schedules_public(),
             "settings": settings_public(request),
@@ -754,14 +795,14 @@ def create_app(
             changed.append("screenIntervalMs")
             screen_changed = True
         if body.screenWidth is not None and body.screenWidth != cfg.get("screen_width"):
-            if not 160 <= body.screenWidth <= 1280:
-                raise HTTPException(status_code=400, detail="缩略图宽度需在 160~1280 之间")
+            if not 160 <= body.screenWidth <= 640:
+                raise HTTPException(status_code=400, detail="缩略图宽度需在 160~640 之间")
             cfg.set("screen_width", body.screenWidth)
             changed.append("screenWidth")
             screen_changed = True
         if body.screenQuality is not None and body.screenQuality != cfg.get("screen_quality"):
-            if not 20 <= body.screenQuality <= 95:
-                raise HTTPException(status_code=400, detail="画面质量需在 20~95 之间")
+            if not 20 <= body.screenQuality <= 50:
+                raise HTTPException(status_code=400, detail="画面质量需在 20~50 之间")
             cfg.set("screen_quality", body.screenQuality)
             changed.append("screenQuality")
             screen_changed = True

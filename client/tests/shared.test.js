@@ -93,6 +93,7 @@ test("presets normalization", () => {
   assert.strictEqual(presets.findAccent("nope").id, "sky");
   assert.strictEqual(presets.normalizePrefs({ wallpaperRev: 7 }).wallpaperRev, 7);
   assert.strictEqual(presets.normalizePrefs({ accent: "nope" }).accent, "monet");
+  assert.strictEqual(presets.normalizePrefs({ accent: "rose" }).accent, "monet");
   assert.strictEqual(presets.MONET_ACCENT.id, "monet");
   assert.strictEqual(presets.ACCENT_OPTIONS[0].id, "monet");
 });

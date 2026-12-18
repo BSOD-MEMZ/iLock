@@ -26,6 +26,7 @@ const { ScreenStreamer } = require("./screen");
 const { ToastCapture } = require("./toast");
 const { WebMonitor, HistoryReader } = require("./webmonitor");
 const { MessagePopup } = require("./messagePopup");
+const { getNetworkStatus } = require("./network");
 const system = require("./system");
 const { computeLocalState, nextLockStart } = require("../shared/schedule");
 const presets = require("../shared/presets");
@@ -290,6 +291,7 @@ function updateLockState() {
 }
 
 let topmostRevertTimer = null;
+let settingsRaiseTimer = null;
 
 // Re-enter full screen so Windows re-applies coverage of the taskbar. Simply
 // clearing "always on top" can leave the taskbar visible over a full-screen
@@ -302,6 +304,7 @@ function reassertFullscreenCover() {
     clearTimeout(coverTimer);
     coverTimer = setTimeout(() => {
       if (!mainWindow || mainWindow.isDestroyed() || !lockState.locked) return;
+      if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) return;
       try {
         mainWindow.setFullScreen(true);
         if (getPrefs().keepFocus !== false) { mainWindow.focus(); mainWindow.moveTop(); }
@@ -331,6 +334,9 @@ function showLockWindow() {
         clearTimeout(topmostRevertTimer);
         topmostRevertTimer = setTimeout(() => {
           if (!mainWindow || mainWindow.isDestroyed() || !lockState.locked) return;
+          // The settings window is intentionally above the lock screen; do not
+          // re-raise or re-fullscreen the lock window while it is open.
+          if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) return;
           try {
             // Lower the topmost flag *and* re-claim the display so the window stays
             // in front of the previous foreground window and covers the taskbar.
@@ -542,8 +548,36 @@ function updateMainWindowIdlePlacement() {
   if (lockState.locked) showLockWindow();
 }
 
+function raiseSettingsAboveLock() {
+  if (!lockState.locked || !settingsWindow || settingsWindow.isDestroyed()) return;
+  const apply = () => {
+    if (!lockState.locked || !settingsWindow || settingsWindow.isDestroyed()) return;
+    try {
+      // Drop the fullscreen lock window out of the topmost band for the
+      // duration of this window, otherwise Windows can keep it above the
+      // settings dialog (especially with "锁定界面置顶显示" enabled).
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setAlwaysOnTop(false);
+    } catch (e) {}
+    try {
+      settingsWindow.setAlwaysOnTop(true, "screen-saver");
+      settingsWindow.moveTop();
+      settingsWindow.focus();
+    } catch (e) {}
+  };
+  apply();
+  clearTimeout(settingsRaiseTimer);
+  settingsRaiseTimer = setTimeout(() => {
+    apply();
+    settingsRaiseTimer = setTimeout(apply, 600);
+  }, 180);
+}
+
 function openSettingsWindow(opts = {}) {
-  if (settingsWindow && !settingsWindow.isDestroyed()) { settingsWindow.focus(); return; }
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (lockState.locked) { settingsWindow.show(); raiseSettingsAboveLock(); }
+    else settingsWindow.focus();
+    return;
+  }
   settingsWindow = new BrowserWindow({
     width: 940, height: 700, minWidth: 760, minHeight: 560,
     title: "iLock 学生端设置", backgroundColor: "#0b1020", show: false,
@@ -566,13 +600,13 @@ function openSettingsWindow(opts = {}) {
       unregisterLockShortcuts();
     }
     settingsWindow.show();
-    if (lockState.locked) {
-      try { settingsWindow.moveTop(); settingsWindow.focus(); } catch (e) {}
-    }
+    if (lockState.locked) raiseSettingsAboveLock();
   });
   settingsWindow.on("closed", () => {
     settingsWindow = null;
+    clearTimeout(settingsRaiseTimer);
     if (lockState.locked && mainWindow && !mainWindow.isDestroyed()) {
+      try { mainWindow.setAlwaysOnTop(Boolean(getPrefs().alwaysOnTop), "screen-saver"); } catch (e) {}
       try { mainWindow.show(); mainWindow.focus(); mainWindow.moveTop(); } catch (e) {}
       registerLockShortcuts();
     }
@@ -1044,6 +1078,7 @@ function registerIpc() {
   });
   ipcMain.handle("window:close-settings", () => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close(); return true; });
   ipcMain.handle("unlock:status", () => ({ enabled: unlockedPasswordMode, durationMinutes: serverConfig.unlockDurationMinutes || 15, connected: Boolean(connection && connection.state === "connected") }));
+  ipcMain.handle("network:status", () => getNetworkStatus());
   ipcMain.handle("wallpaper:pick-local", async () => {
     const fsx = require("fs");
     const pathx = require("path");

@@ -18,6 +18,9 @@ const api = {
   app: {
     info: () => ipcRenderer.invoke("app:info"),
   },
+  network: {
+    status: () => ipcRenderer.invoke("network:status"),
+  },
   lock: {
     state: () => ipcRenderer.invoke("lock:state"),
     accidentUnlock: () => ipcRenderer.invoke("unlock:accident"),

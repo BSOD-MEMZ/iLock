@@ -31,6 +31,7 @@
     device_enabled: { icon: "check", label: "设备启用" },
     device_deleted: { icon: "trash", label: "设备删除" },
     admin_password: { icon: "settings", label: "管理员密码" },
+    admin_profile: { icon: "settings", label: "用户中心" },
     unlock_password_changed: { icon: "unlock", label: "解锁密码" },
     enrollment_rotated: { icon: "key", label: "安装密钥" },
     clear_overrides: { icon: "refresh", label: "恢复计划" },
@@ -59,8 +60,10 @@
     const btn = $("#btn-theme");
     if (!btn) return;
     const dark = resolvedTheme() === "dark";
-    const label = dark ? "浅色" : "深色";
-    if (btn.textContent !== label) btn.textContent = label;
+    const sun = $("#theme-icon-light");
+    const moon = $("#theme-icon-dark");
+    if (sun) sun.classList.toggle("hidden", dark);
+    if (moon) moon.classList.toggle("hidden", !dark);
     btn.title = dark ? "切换到浅色模式" : "切换到深色模式";
     btn.setAttribute("aria-label", btn.title);
   }
@@ -87,6 +90,9 @@
     enrollment: null,
     online: false,
     view: "monitor",
+    loading: true,
+    sidebarCollapsed: false,
+    liveAll: false,
     selectedId: null,
     checked: new Set(),
     screenSubs: new Set(),
@@ -341,7 +347,7 @@
   }
   function fmtAgoShort(tsMs) {
     const diff = Math.max(0, Date.now() - tsMs) / 1000;
-    if (diff < 2) return "实时";
+    if (diff < 2) return "刚刚";
     if (diff < 60) return `${Math.floor(diff)} 秒前`;
     return `${Math.floor(diff / 60)} 分钟前`;
   }
@@ -552,12 +558,23 @@
     }
   }
   async function enterApp() {
-    const data = await api("/api/state");
-    applyState(data);
     $("#login-screen").classList.add("hidden");
     $("#app").classList.remove("hidden");
-    $("#admin-name").textContent = state.admin ? state.admin.username : "admin";
-    $("#admin-avatar").textContent = state.admin ? state.admin.username.slice(0, 1).toUpperCase() : "A";
+    renderAdminIdentity();
+    // Render the shell immediately with a skeleton monitor while /api/state
+    // is in flight, instead of leaving the login card on screen.
+    state.loading = true;
+    renderAll();
+    try {
+      const data = await api("/api/state");
+      applyState(data);
+      state.loading = false;
+    } catch (e) {
+      state.loading = false;
+      if (/未登录|登录已过期/.test(e.message || "")) { logoutLocal(); showLogin(e.message); return; }
+      toast("加载失败", e.message || "无法获取面板状态，请稍后重试", "danger");
+    }
+    renderAdminIdentity();
     renderAll();
     connectWs();
     setConn("pending");
@@ -566,8 +583,26 @@
       if (restoreView && ["monitor", "schedules", "blocklist", "messages", "events"].includes(restoreView)) switchView(restoreView);
     } catch (e) {}
   }
+  function fillAvatar(node, name, avatar) {
+    if (!node) return;
+    node.innerHTML = "";
+    if (avatar) {
+      const img = document.createElement("img");
+      img.src = avatar; img.alt = "";
+      node.append(img);
+    } else {
+      node.textContent = String(name || "A").slice(0, 1).toUpperCase();
+    }
+  }
+  function renderAdminIdentity() {
+    const name = state.admin ? state.admin.username : "admin";
+    const nameEl = $("#admin-name");
+    if (nameEl) nameEl.textContent = name;
+    fillAvatar($("#admin-avatar"), name, (state.admin && state.admin.avatar) || "");
+  }
   function applyState(data) {
     state.admin = data.admin || state.admin;
+    renderAdminIdentity();
     state.deviceOrder = (data.devices || []).map((d) => d.id);
     state.devices = new Map((data.devices || []).map((d) => [d.id, d]));
     state.schedules = data.schedules || [];
@@ -620,15 +655,8 @@
       handleWsMessage(msg);
     };
   }
-  const CONN_LABELS = { online: "实时连接", offline: "连接断开", pending: "连接中" };
   function setConn(kind) {
     state.online = kind === "online";
-    const node = $("#conn-state");
-    if (!node) return;
-    node.classList.toggle("online", kind === "online");
-    node.classList.toggle("offline", kind === "offline");
-    const label = node.querySelector("span");
-    if (label) label.textContent = CONN_LABELS[kind] || "连接中";
   }
   function handleWsMessage(msg) {
     switch (msg.type) {
@@ -640,6 +668,7 @@
         renderMonitor();
         renderSidebar();
         resubscribeScreens();
+        syncLiveCheckbox();
         break;
       }
       case "device": {
@@ -652,9 +681,11 @@
         updateDeviceCard(d);
         updateBulkbar();
         if (state.selectedId === d.id) renderSidebar();
-        if (d.online && state.screenSubs.has(d.id) && state.ws && state.ws.readyState === WebSocket.OPEN) {
-          // Device came back online: re-subscribe so the stream resumes.
+        if (d.online && (state.screenSubs.has(d.id) || state.liveAll) && state.ws && state.ws.readyState === WebSocket.OPEN) {
+          // Device came back online (or "实时画面" is on): subscribe so the stream resumes.
+          if (!state.screenSubs.has(d.id)) state.screenSubs.add(d.id);
           state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: [d.id] }));
+          syncLiveCheckbox();
         }
         if (!d.online) {
           state.screens.delete(d.id);
@@ -729,8 +760,7 @@
       $("#view-" + v).classList.toggle("hidden", v !== view);
     });
     if (view !== "monitor" && state.screenSubs.size) stopScreenStreaming();
-    const sb = $("#sidebar");
-    if (sb) sb.classList.toggle("hidden", view !== "monitor");
+    syncSidebarVisibility();
     if (view === "monitor") { renderMonitor(); renderSidebar(); resubscribeScreens(); }
     if (view === "schedules") { loadSchedules(); renderSchedules(); }
     if (view === "blocklist") { renderBlocklist(); }
@@ -751,7 +781,7 @@
           el("div", { class: "toolbar" },
             el("button", { class: "btn ghost sm", onclick: () => sendMessageModal(), title: "向全部学生机发送消息" }, icon("send", 14), "全体消息"),
             el("button", { class: "btn ghost sm", onclick: () => { state.checked = new Set(state.deviceOrder); updateMonitor(); }, title: "全选所有学生机" }, "全选"),
-            el("button", { class: "btn ghost sm", onclick: () => { refreshState(); toast("已刷新", "设备状态已重新同步", "success", 1600); } }, icon("refresh", 14), "刷新")
+            el("button", { class: "btn ghost sm", onclick: () => refreshState() }, icon("refresh", 14), "刷新")
           )
         ),
         el("div", { class: "stats", id: "stat-row" }),
@@ -778,11 +808,13 @@
       $("#chk-live-all").addEventListener("change", (e) => {
         if (e.target.checked) subscribeAllScreens(); else stopScreenStreaming();
         renderDeviceGrid();
+        syncLiveCheckbox();
       });
     }
     renderStatRow();
     renderDeviceGrid();
     updateBulkbar();
+    syncLiveCheckbox();
   }
   function renderStatRow() {
     const row = $("#stat-row");
@@ -823,18 +855,40 @@
     }
     return out;
   }
-  function liveAllChecked() {
-    return Boolean($("#chk-live-all")?.checked);
+  function syncLiveCheckbox() {
+    const chk = $("#chk-live-all");
+    if (!chk) return;
+    chk.checked = state.screenSubs.size > 0;
+  }
+  function containedLoader(extraClass = "") {
+    const node = el("span", { class: `contained-loader ${extraClass}`.trim(), role: "status", "aria-label": "加载中" },
+      el("md-circular-progress", { indeterminate: true })
+    );
+    return node;
+  }
+  function skeletonCard() {
+    return el("md-outlined-card", { class: "device-card skeleton-card", "aria-hidden": "true" },
+      el("div", { class: "thumb" }, el("div", { class: "skeleton thumb-skeleton" })),
+      el("div", { class: "card-body" },
+        el("div", { class: "skeleton skeleton-line w60" }),
+        el("div", { class: "skeleton skeleton-line w40" }),
+        el("div", { class: "skeleton skeleton-line w80" })
+      )
+    );
   }
   function renderDeviceGrid() {
     const grid = $("#device-grid");
     const empty = $("#monitor-empty");
     if (!grid) return;
-    const list = filteredDevices();
     grid.innerHTML = "";
+    empty.innerHTML = "";
     grid.classList.toggle("selecting", state.checked.size > 0);
+    if (state.loading) {
+      for (let i = 0; i < 6; i++) grid.append(skeletonCard());
+      return;
+    }
+    const list = filteredDevices();
     if (!state.deviceOrder.length) {
-      empty.innerHTML = "";
       empty.append(el("md-outlined-card", { class: "empty" },
         el("div", { class: "ico" }, icon("monitor", 28)),
         el("h3", { class: "m3e-type-headline-small-emphasized" }, "还没有学生机接入"),
@@ -843,14 +897,12 @@
       return;
     }
     if (!list.length) {
-      empty.innerHTML = "";
       empty.append(el("md-outlined-card", { class: "empty" },
         el("h3", { class: "m3e-type-headline-small-emphasized" }, "没有匹配的设备"),
         el("p", {}, "尝试清空搜索关键词或切换筛选条件。")
       ));
       return;
     }
-    empty.innerHTML = "";
     for (const d of list) grid.append(deviceCard(d));
   }
   function deviceCard(d) {
@@ -912,14 +964,18 @@
     thumb.innerHTML = "";
     const scr = state.screens.get(d.id);
     if (scr && d.online) {
+      thumb.dataset.mode = "image";
       const img = el("img", { alt: `${d.name} 的实时画面`, dataset: { thumbId: d.id } });
       img.src = `data:image/jpeg;base64,${scr.jpeg}`;
       thumb.append(img);
+    } else if (d.online && state.screenSubs.has(d.id)) {
+      thumb.dataset.mode = "waiting";
+      thumb.append(el("div", { class: "skeleton thumb-skeleton" }), el("span", { class: "thumb-caption" }, "等待画面…"));
     } else {
-      const subscribed = state.screenSubs.has(d.id);
+      thumb.dataset.mode = d.online ? "idle" : "offline";
       thumb.append(el("div", { class: "placeholder" },
         icon("monitor", 32),
-        el("span", {}, d.online ? (subscribed ? "等待画面…" : "选中该设备或开启「实时画面」后显示") : "设备离线")
+        el("span", {}, d.online ? "选中该设备或开启「实时画面」后显示" : "设备离线")
       ));
     }
     if (d.lock && d.lock.locked) {
@@ -940,14 +996,14 @@
     card.classList.toggle("selected", state.selectedId === d.id);
     const thumb = card.querySelector(".thumb");
     if (thumb) {
-      const existing = thumb.querySelector("img");
-      const placeholderText = thumb.querySelector(".placeholder span");
-      if (d.online && !existing && state.screens.has(d.id)) {
-        thumb.innerHTML = ""; paintThumbContent(thumb, d);
-      } else if (!d.online && existing) {
-        thumb.innerHTML = ""; paintThumbContent(thumb, d);
-      } else if (placeholderText) {
-        placeholderText.textContent = d.online ? (state.screenSubs.has(d.id) ? "等待画面…" : "选中该设备或开启「实时画面」后显示") : "设备离线";
+      const expectedMode = (d.online && state.screens.has(d.id))
+        ? "image"
+        : !d.online ? "offline" : state.screenSubs.has(d.id) ? "waiting" : "idle";
+      if (thumb.dataset.mode !== expectedMode) {
+        paintThumbContent(thumb, d);
+      } else if (expectedMode !== "image") {
+        const caption = thumb.querySelector(".placeholder span, .thumb-caption");
+        if (caption) caption.textContent = expectedMode === "waiting" ? "等待画面…" : d.online ? "选中该设备或开启「实时画面」后显示" : "设备离线";
       }
       // chips need refresh when lock changed
       const chip = thumb.querySelector(".chip");
@@ -1004,22 +1060,28 @@
     renderStatRow();
   }
   function selectDevice(id) {
-    if (state.selectedId === id) { renderSidebar(); return; }
+    const wasSelected = state.selectedId === id;
+    state.sidebarCollapsed = false;
+    syncSidebarVisibility();
+    if (wasSelected) { renderSidebar(); return; }
     const prev = state.selectedId;
     state.selectedId = id;
     $$(".device-card").forEach((c) => c.classList.toggle("selected", c.dataset.id === id));
     // Keep only the selected device streaming unless "实时画面" (all) is on.
-    if (!liveAllChecked() && state.ws && state.ws.readyState === WebSocket.OPEN) {
+    if (!state.liveAll) {
+      const wsOpen = state.ws && state.ws.readyState === WebSocket.OPEN;
       if (prev && prev !== id && state.screenSubs.has(prev)) {
         state.screenSubs.delete(prev);
-        state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: [prev] }));
+        state.screens.delete(prev);
+        if (wsOpen) state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: [prev] }));
       }
       const d = state.devices.get(id);
       if (d && d.online && !state.screenSubs.has(id)) {
         state.screenSubs.add(id);
-        state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: [id] }));
+        if (wsOpen) state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: [id] }));
       }
     }
+    syncLiveCheckbox();
     renderDeviceGrid();
     renderSidebar();
   }
@@ -1027,23 +1089,30 @@
     const ids = state.deviceOrder.filter((id) => state.devices.get(id)?.online);
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: ids }));
-      toast("实时画面已开启", `正在请求 ${ids.length} 台在线学生机的画面（仅在此管理页面打开时采集）。`, "success", 2600);
-      state.screenSubs = new Set(state.deviceOrder.filter((id) => state.devices.get(id)?.online));
+      state.screenSubs = new Set(ids);
+      state.liveAll = ids.length > 0;
+      if (ids.length) {
+        toast("实时画面已开启", `正在请求 ${ids.length} 台在线学生机的画面（仅在此管理页面打开时采集）。`, "success", 2600);
+      } else {
+        toast("没有在线学生机", "有学生机上线后可再次开启实时画面。", "info", 2600);
+      }
+      syncLiveCheckbox();
       renderDeviceGrid();
     } else {
-      const chk = $("#chk-live-all");
-      if (chk) chk.checked = false;
+      state.liveAll = false;
+      state.screenSubs.clear();
+      syncLiveCheckbox();
       toast("连接未就绪", "正在重新连接服务器，连接后会自动恢复画面。", "warning", 2600);
     }
   }
   function stopScreenStreaming() {
     const ids = state.screenSubs.size ? Array.from(state.screenSubs) : [];
     state.screenSubs.clear();
+    state.liveAll = false;
     if (state.ws && state.ws.readyState === WebSocket.OPEN && ids.length) {
       state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: ids }));
     }
-    const chk = $("#chk-live-all");
-    if (chk) chk.checked = false;
+    syncLiveCheckbox();
     state.screens.clear();
   }
   document.addEventListener("visibilitychange", () => {
@@ -1089,25 +1158,51 @@
       onConfirm: () => sendCommand(action, ids),
     });
   }
+  function syncSidebarVisibility() {
+    const sb = $("#sidebar");
+    if (!sb) return;
+    sb.classList.toggle("hidden", state.view !== "monitor" || state.sidebarCollapsed);
+  }
+  function collapseSidebar() {
+    const prev = state.selectedId;
+    state.sidebarCollapsed = true;
+    state.selectedId = null;
+    if (prev && state.screenSubs.has(prev) && !state.liveAll) {
+      state.screenSubs.delete(prev);
+      state.screens.delete(prev);
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: [prev] }));
+      }
+    }
+    syncLiveCheckbox();
+    $$(".device-card").forEach((c) => c.classList.remove("selected"));
+    renderDeviceGrid();
+    renderSidebar();
+  }
   function renderSidebar() {
     const sb = $("#sidebar");
     if (!sb) return;
+    syncSidebarVisibility();
+    if (state.sidebarCollapsed || state.view !== "monitor") return;
+    sb.innerHTML = "";
+    const topbar = el("div", { class: "sb-topbar" },
+      el("button", { class: "sb-close", type: "button", title: "收起右侧栏", "aria-label": "收起右侧栏", onclick: collapseSidebar }, icon("x", 16))
+    );
+    const body = el("div", { class: "sb-body" });
+    sb.append(topbar, body);
     const d = state.selectedId ? state.devices.get(state.selectedId) : null;
     if (!d) {
-      sb.innerHTML = "";
-      sb.append(el("div", { class: "sb-empty" }, icon("monitor", 38),
+      body.append(el("div", { class: "sb-empty" }, icon("monitor", 38),
         el("p", {}, "从左侧选择一台学生机\n查看实时画面、锁定状态与设备属性")));
       return;
     }
-    sb.innerHTML = "";
     const lock = d.lock || {};
     const head = el("div", { class: "sb-head" },
       el("span", { class: `online-dot ${d.online ? "on" : "off"}`, style: "margin-left:4px" }),
-      el("h3", { title: d.name }, d.name),
-      el("button", { class: "sb-close", title: "关闭详情", onclick: () => { state.selectedId = null; renderSidebar(); $$(".device-card").forEach((c) => c.classList.remove("selected")); } }, icon("x", 16))
+      el("h3", { title: d.name }, d.name)
     );
-    sb.append(head);
-    sb.append(el("div", { class: "badge-row" },
+    body.append(head);
+    body.append(el("div", { class: "badge-row" },
       el("span", { class: `chip ${d.online ? "unlocked" : "offline"}` }, d.online ? "在线" : "离线"),
       el("span", { class: `chip ${lock.locked ? (lock.source === "manual" ? "manual" : "locked") : "unlocked"}` },
         lock.locked ? (lock.source === "manual" ? "手动锁定" : "计划锁定") : "未锁定"),
@@ -1115,9 +1210,9 @@
       d.expectOfflineUntil && !d.online ? el("span", { class: "chip offline" }, `等待${d.expectOfflineReason === "restart" ? "重启" : "关机"}`) : null
     ));
     const preview = el("div", { class: "sb-preview", id: "sb-preview" });
-    sb.append(preview);
+    body.append(preview);
     paintSidebarPreview();
-    sb.append(el("div", { class: "sb-actions" },
+    body.append(el("div", { class: "sb-actions" },
       el("button", { class: "btn sm warn", onclick: () => sendCommand("lock", [d.id]) }, icon("lock", 14), "锁定屏幕"),
       el("button", { class: "btn sm ok", onclick: () => unlockWithMenu(d.id) }, icon("unlock", 14), "解锁屏幕"),
       el("button", { class: "btn sm ghost", onclick: () => sendMessageModal([d.id]) }, icon("send", 14), "发送消息"),
@@ -1136,7 +1231,7 @@
       !lock.locked && lock.nextChangeAt && lock.nextLocked ? el("div", { class: "m3e-type-body-small muted" }, `下次锁定：${fmtFull(lock.nextChangeAt)}（${fmtCountdown(lock.nextChangeAt)}）`) : null,
       !lock.locked && !lock.nextChangeAt ? el("div", { class: "m3e-type-body-small muted" }, "没有启用的锁定计划") : null
     );
-    sb.append(lockSection);
+    body.append(lockSection);
     const rows = [
       ["设备 ID", d.id, true],
       ["IP 地址", d.ip || "—", true],
@@ -1158,8 +1253,8 @@
     for (const [k, v, mono] of rows) {
       table.append(el("tr", {}, el("td", {}, k), el("td", { class: mono ? "mono" : "" }, String(v))));
     }
-    sb.append(el("div", { class: "info-section" }, el("h4", {}, "设备属性"), el("div", { class: "section-card" }, table)));
-    sb.append(el("div", { class: "info-section" }, el("h4", {}, "其他操作"),
+    body.append(el("div", { class: "info-section" }, el("h4", {}, "设备属性"), el("div", { class: "section-card" }, table)));
+    body.append(el("div", { class: "info-section" }, el("h4", {}, "其他操作"),
       el("div", { class: "sb-foot" },
         el("button", { class: "btn sm ghost", onclick: () => renameDevice(d.id) }, "重命名设备"),
         el("button", { class: "btn sm ghost", onclick: () => powerCommand("shutdown", [d.id]) }, icon("power-off", 14), "远程关机"),
@@ -1181,9 +1276,12 @@
       img.src = `data:image/jpeg;base64,${scr.jpeg}`;
       box.append(img);
       box.append(el("span", { class: "live-tag" }, el("i"), `实时 · ${fmtAgoShort(scr.ts)}`));
+    } else if (d.online && state.screenSubs.has(d.id)) {
+      box.append(el("div", { class: "empty-prev preview-loading" }, containedLoader(),
+        el("span", {}, "正在获取实时画面…")));
     } else {
       box.append(el("div", { class: "empty-prev" }, icon("monitor", 30),
-        el("span", {}, d.online ? (state.screenSubs.has(d.id) ? "等待画面…" : "开启「实时画面」后在此显示") : "设备离线")));
+        el("span", {}, d.online ? "开启「实时画面」后在此显示" : "设备离线")));
     }
   }
   setInterval(() => {
@@ -2122,12 +2220,96 @@
     setTimeout(() => oldPw.focus(), 30);
   }
 
+  function resizeAvatarFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) { reject(new Error("未选择图片")); return; }
+      if (!/^image\//.test(file.type || "")) { reject(new Error("请选择 PNG / JPEG / WebP 图片")); return; }
+      if (file.size > 8 * 1024 * 1024) { reject(new Error("图片不能超过 8 MB")); return; }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("读取图片失败"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("无法解析图片"));
+        img.onload = () => {
+          try {
+            const size = 192;
+            const scale = Math.max(size / img.width, size / img.height);
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = size; canvas.height = size;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, Math.round((size - w) / 2), Math.round((size - h) / 2), w, h);
+            let url = canvas.toDataURL("image/webp", 0.82);
+            if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", 0.82);
+            resolve(url);
+          } catch (e) { reject(new Error("处理图片失败")); }
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  function openUserCenterModal() {
+    const current = state.admin || {};
+    let pendingAvatar = current.avatar || "";
+    const preview = el("span", { class: "avatar avatar-preview", id: "uc-avatar-preview" });
+    fillAvatar(preview, current.username, pendingAvatar);
+    const updatePreview = (name) => fillAvatar(preview, name, pendingAvatar);
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/png,image/jpeg,image/webp";
+    fileInput.hidden = true;
+    const usernameInput = el("input", { class: "input", type: "text", maxlength: "32", value: current.username || "", placeholder: "请输入用户名" });
+    usernameInput.addEventListener("input", () => updatePreview(usernameInput.value));
+    const pick = el("button", { class: "btn sm tonal", type: "button", onclick: () => fileInput.click() }, "更换头像");
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = "";
+      if (!file) return;
+      try {
+        pendingAvatar = await resizeAvatarFile(file);
+        updatePreview(usernameInput.value);
+      } catch (e) { toast("头像处理失败", e.message, "danger"); }
+    });
+    const remove = el("button", { class: "btn sm ghost", type: "button", onclick: () => { pendingAvatar = ""; updatePreview(usernameInput.value); } }, "移除头像");
+    const save = el("button", { class: "btn primary", type: "button" }, "保存");
+    save.addEventListener("click", async () => {
+      const username = String(usernameInput.value || "").trim();
+      if (!username) { toast("用户名不能为空", "", "warning"); return; }
+      save.disabled = true;
+      try {
+        const res = await api("/api/auth/profile", { method: "PUT", body: { username, avatar: pendingAvatar } });
+        state.admin = Object.assign({}, state.admin, res.admin || { username, avatar: pendingAvatar });
+        renderAdminIdentity();
+        closeModal();
+        toast("用户中心已更新", "用户名与头像已保存。", "success", 2200);
+      } catch (e) { toast("保存失败", e.message, "danger"); save.disabled = false; }
+    });
+    openModal({
+      title: "用户中心", width: "narrow",
+      body: el("div", {},
+        el("div", { class: "uc-profile-row" },
+          preview,
+          el("div", { class: "uc-profile-actions" },
+            el("div", { class: "uc-profile-hint" }, "头像仅显示在管理面板右上角，图片会自动压缩到 192×192。"),
+            el("div", { class: "uc-profile-buttons" }, pick, remove, fileInput)
+          )
+        ),
+        el("label", { class: "field" }, el("span", {}, "用户名"), usernameInput)
+      ),
+      footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), save],
+    });
+    setTimeout(() => usernameInput.focus(), 30);
+  }
+
   // ------------------------------------------------------------ refresh state
   async function refreshState() {
     try {
       const data = await api("/api/state");
       applyState(data);
       renderAll();
+      toast("已刷新", "设备状态已重新同步", "success", 1600);
     } catch (e) { toast("刷新失败", e.message, "danger"); }
   }
 
@@ -2166,6 +2348,7 @@
       $("#btn-profile").setAttribute("aria-expanded", String(menu.open));
     });
     $("#profile-menu").addEventListener("closed", () => $("#btn-profile").setAttribute("aria-expanded", "false"));
+    $("#menu-user-center").addEventListener("click", () => { closeProfileMenu(); openUserCenterModal(); });
     $("#menu-change-password").addEventListener("click", () => { closeProfileMenu(); openPasswordModal(); });
     $("#menu-logout").addEventListener("click", () => { closeProfileMenu(); doLogout(); });
     window.addEventListener("beforeunload", () => {

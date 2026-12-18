@@ -21,7 +21,8 @@ Electron 学生端运行在学生机上，两者通过 WebSocket 实时通信。
 
 | 模块 | 说明 |
 | --- | --- |
-| 设备监控 | 顶部 commandbar + 左侧缩略图网格，右侧显示选中学生机的详细属性；仅当管理员打开监控页面时才向学生机请求画面（**不是 VNC**，画面在浏览器里渲染） |
+| 设备监控 | 顶部 commandbar + 左侧缩略图网格，右侧显示选中学生机的详细属性；仅当管理员打开监控页面时才向学生机请求画面（**不是 VNC**，画面在浏览器里渲染）。右侧栏可用右上角叉号收起，选中设备后恢复 |
+| 用户中心 | 管理员可修改登录用户名与头像（头像在浏览器内裁剪压缩为 192×192），入口在右上角用户菜单 |
 | 锁定计划 | 可创建多个计划（星期 + 时间段，支持跨午夜），可绑定到指定学生机；计划在服务端计算并推送，客户端缓存并在离线时按时执行 |
 | 远程控制 | 锁定 / 解锁（可设临时解锁时长）、远程关机、远程重启、禁用设备、删除设备记录 |
 | 学生密码解锁 | 管理员设置 4~64 位纯数字解锁密码；学生在锁屏界面通过 LineageOS 风格 PIN 键盘/密码输入后临时解锁，并自动通知管理员 |
@@ -29,7 +30,7 @@ Electron 学生端运行在学生机上，两者通过 WebSocket 实时通信。
 | 网站警报 | 管理员维护域名规则；学生机静默检测浏览器历史、DNS 缓存与窗口标题，命中后上报，**不拦截访问、不提示学生** |
 | 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常等事件记录；高危事件实时弹窗提醒 |
 | 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控 |
-| 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 通知卡、无栏目标题/分组标题）、无通知时大时钟居中；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（形变 PIN 点、Material You 键盘、紧急呼叫位替换为请求解锁）。全屏但不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；学生可自定义壁纸（含 Monet 莫奈取色）、组件、主题、强调色、毛玻璃强度、时钟等 |
+| 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 通知卡、无栏目标题/分组标题）、无通知时大时钟居中；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（形变 PIN 点、Material You 键盘、紧急呼叫位替换为请求解锁）。全屏但不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；学生可自定义壁纸、组件、明暗主题、毛玻璃强度、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
 | 系统通知展示 | 通过读取 Windows 通知数据库（`wpndatabase.db`）捕获 Toast 并展示在锁屏界面上，避免错过重要通知 |
 
 ## 目录结构
@@ -53,7 +54,7 @@ ilock/
 │  ├─ start.bat                一键启动（创建 venv 并启动）
 │  └─ run.py
 ├─ client/                     Electron 学生端
-│  ├─ src/main/                主进程：连接、锁屏窗口、截屏、Toast、Web 监测、系统操作
+│  ├─ src/main/                主进程：连接、锁屏窗口、截屏、Toast、Web 监测、系统操作、Windows 网络状态
 │  ├─ src/preload/             contextBridge 暴露的受限 API
 │  ├─ src/renderer/            锁屏、设置、老师消息弹窗
 │  ├─ src/shared/              壁纸预设、计划回退逻辑、黑名单匹配、Toast 解析
@@ -78,9 +79,9 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m ilock_server
 ```
 
-首次启动会：
+首次启动会（默认管理员密码 `123456`，学生端默认解锁密码也是 `123456`，请登录后尽快修改）：
 
-- 在控制台打印**初始管理员账号与随机密码**；若密码为随机生成，也会写入 `server/data/initial_admin.txt`；
+- 在控制台打印**初始管理员账号**和默认密码 `123456`（同时写入 `server/data/initial_admin.txt`）；
 - 创建 SQLite 数据库 `server/data/ilock.db`；
 - 启动后访问 `http://127.0.0.1:8000/`（局域网地址也会打印在控制台），`start.bat` 会自动打开管理面板。
 
@@ -136,7 +137,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 ### 4. 使用
 
 1. 登录管理面板（默认账号在控制台 / `initial_admin.txt`）。
-2. 在「系统设置」里先修改管理员密码、设置**学生解锁密码**（4~64 位纯数字）和数据时区。
+2. 在「系统设置」里先修改管理员密码（默认 `123456`）、检查**学生解锁密码**（默认 `123456`，必须为 4~64 位纯数字）和数据时区；在右上角「用户中心」可修改管理员用户名与头像。
 3. 在「锁定计划」里新建计划，例如「周一至周五 17:00 - 18:20」。
 4. 在「网站警报」里粘贴域名列表（每行一个，可直接贴网址，自动规范化）。
 5. 在「设备监控」中点击学生机卡片：右侧出现实时画面与设备属性；顶部工具栏可以全选、
@@ -149,13 +150,13 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 
 ## 配置与数据
 
-- 所有数据都在 `server/data/`：`ilock.db` 与（随机初始密码时的）`initial_admin.txt`。迁移服务器时复制整个 `server` 目录即可连同数据一起带走。
+- 所有数据都在 `server/data/`：`ilock.db` 与 `initial_admin.txt`。迁移服务器时复制整个 `server` 目录即可连同数据一起带走。
 - 主要设置（在「系统设置」中修改）：
   - 时区（锁屏计划按此时区计算，默认 `Asia/Shanghai`）
   - 学生密码解锁时长（分钟，默认 15）
   - 解锁密码只允许 4~64 位 ASCII 数字（服务端 `PUT /api/unlock-password` 严格校验，旧的非数字密码无法再通过校验）
   - 离线判定时间（秒，默认 25）
-  - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度、质量
+  - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度（默认 480，最高 640）与 JPEG 质量（默认 42，最高 50）；学生端还会强制把每帧缩放到高度不超过 500px 再发送
   - 锁屏寄语、学校名称、服务器对外地址
 - 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`client.log`、`wallpapers/`）。
 
@@ -171,9 +172,9 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - 锁屏按 LineageOS 22.2（Android 15）的 `SplitShadeKeyguardBlueprint` / `KeyguardStatusView` 实现：50% 竖向 guideline 左时钟右通知；大时钟在左半屏水平/垂直居中，日期靠左上（`ClockSection` 的 wrap_content + 上下约束行为）；没有通知时大时钟按 `KeyguardClockInteractor` 的 `clockShouldBeCentered` 规则居中到全屏。通知卡是 28dp 圆角 Material You 表面，无边框、无栏目标题、无分组标题；窄屏（及竖屏）堆叠为单列并可滚动。
 - 解锁界面复刻 Android 15 bouncer：6 个 30dp 空心 PIN 位，输入数字时从 AOSP 的 6 个 `pin_dot_shape_*_avd` 形状（保留了 5 个有效路径）按 67ms 停留 + 283ms 路径 morph 融入实心点；删除按 `pin_dot_delete_avd` 的 150ms 缩放 + 200ms 淡出。键盘按 `NumPadAnimator` 从整圆（圆角半径 1/2）按压缩成圆角方块（半径 1/4），颜色从 surfaceContainerHigh 过渡到 primaryFixed/onPrimaryFixed，松开 417ms 回弹。密码总长最多 64 位，超过 6 位时 PIN 点横向滚动。
 - PIN 位下方是隐藏的原生密码输入框与物理键盘输入；管理员设置的 4~64 位纯数字密码可输入，按 Enter 提交，服务端与输入框都会过滤非数字字符。原来的 `keyguard_eca` 紧急呼叫按钮位置改成「请求解锁」（tertiaryFixed 圆角胶囊）；服务端事件类型为 `unlock_request`，通知中心可直接「允许解锁」。按 Enter 打开 bouncer，Esc 或左上角返回关闭。
-- 莫奈取色：强调色模式选择「莫奈取色」时，内置渐变壁纸在 `presets.js` 中带有 `seed`，自定义图片由主进程给出种子色，再由官方 `@material/material-color-utilities` 的 `SchemeTonalSpot` 生成明暗两套 Material You 色板（`tools/m3e/monet.js` 与 `monet-node.cjs`）。自定义图片在主进程通过 `nativeImage` 缩放到 128px 后用 `QuantizerCelebi + Score` 提取种子，不依赖网络。被选中的色板会注入锁屏 Bouncer、通知表面、时间/状态强调色，以及设置内的实时预览。更换壁纸时自动切回莫奈并刷新整套配色。
-- 学生端设置的实时预览同步展示新的双行时钟、分栏/居中规则、通知卡与课堂小组件；时钟秒数、12/24 小时制、小组件开关仍完全受设置控制。毛玻璃强度现在同时调节通知/小组件表面的不透明度与背景模糊。设置中的强调色行包含「莫奈取色」色轮（第一项），换壁纸后自动启用并跟随壁纸重算。
-- **图标**：管理面板、锁屏、学生端设置与老师消息弹窗的图标统一改为离线打包的 **Material Symbols Rounded**（可变图标字体，`tools/m3e/compose-m3e.css` 的 `.mi` / `.mi-*`）。锁屏状态栏的 WiFi 图标单独采用 LineageOS 22.2 / AOSP `ic_statusbar_wifi.xml` 的扇形矢量：Material Symbols 的 `wifi` 是弧线加圆点，不是 AOSP 的扇形。界面中不再保留手绘的 Feather 风格 SVG（PIN 点形变与 AOSP WiFi 除外）。图标子集当前包含 34 个字形，全部在 `tools/m3e/fonts/material-symbols-rounded.woff2` 中离线提供。
+- 莫奈取色：学生端始终使用与壁纸联动的莫奈取色（不再提供固定强调色选项）。内置渐变壁纸在 `presets.js` 中带有 `seed`，自定义图片由主进程给出种子色，再由官方 `@material/material-color-utilities` 的 `SchemeTonalSpot` 生成明暗两套 Material You 色板（`tools/m3e/monet.js` 与 `monet-node.cjs`）。自定义图片在主进程通过 `nativeImage` 缩放到 128px 后用 `QuantizerCelebi + Score` 提取种子，不依赖网络。被选中的色板会注入锁屏 Bouncer、通知表面、时间/状态强调色，以及设置内的实时预览。更换壁纸时自动刷新整套配色。
+- 学生端设置的实时预览同步展示新的双行时钟、分栏/居中规则、通知卡与课堂小组件；时钟秒数、12/24 小时制、小组件开关仍完全受设置控制。毛玻璃强度现在同时调节通知/小组件表面的不透明度与背景模糊。学生不能选择固定主色：主题色固定使用默认的莫奈取色（随壁纸自动重算），只保留明暗主题选择。
+- **图标**：管理面板、锁屏、学生端设置与老师消息弹窗的图标统一改为离线打包的 **Material Symbols Rounded**（可变图标字体，`tools/m3e/compose-m3e.css` 的 `.mi` / `.mi-*`）。锁屏状态栏使用 LineageOS 22.2 的真实状态栏图标：WiFi 采用 `core/res/res/drawable/ic_wifi_signal_1..4.xml` 的四级扇形矢量，以太网采用 `stat_sys_ethernet_fully.xml`；信号来自 Windows 连接配置（1~5 格映射到四级），无 Internet 时隐藏图标，不再显示绿点，也不显示左上角运营商/学校文字。界面中不再保留手绘的 Feather 风格 SVG。图标子集当前包含 34 个字形，全部在 `tools/m3e/fonts/material-symbols-rounded.woff2` 中离线提供。
 - **字体**：整套界面改用 Android / Pixel 字体栈，全部离线内嵌：Roboto（正文，Apache-2.0）、Noto Sans SC（中文，101 个 `unicode-range` 分片，SIL OFL）、Roboto Mono（IP/时间等等宽值，SIL OFL）、Google Sans Flex（品牌标题与展示字，可变轴 `opsz` / `wght` / `ROND`，SIL OFL）。中文不再回落到 Windows 的 Microsoft YaHei 等本机字体（仅在缺少对应分片时作为最后兜底）。
 - **锁屏大时钟**：使用 Pixel 的 Google Sans Flex，`font-variation-settings: "ROND" 100`（最大圆角）、字重 500，并让 `opsz` 随字号自动变化；学生端设置预览使用同一字体设置。
 - **应用图标**：重新设计为 Google 自家产品风格——Google Blue 渐变圆角方形、白色 Material 实心锁与四色 Google 锁孔；母版在 `tools/icons/icon.svg`，生成脚本为 `tools/make_icon.py`（需要 `pillow` 与 `resvg-py`），会同时更新 `tools/icons/`、学生端渲染进程与服务器静态目录，并供 `pack.js` 嵌入可执行文件。
@@ -241,13 +242,12 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 ### 学生端设置
 
 - **外观**：8 个内置壁纸 + 自定义图片（本地文件会被复制到数据目录，离线可用）、主题
-  （跟随壁纸/深色/浅色）、6 种强调色、毛玻璃强度、壁纸虚化与压暗。
+  （跟随壁纸/深色/浅色）、固定莫奈取色、毛玻璃强度、壁纸虚化与压暗。
 - **锁屏组件**：大时钟、日期、锁屏寄语、锁定原因、锁定计划卡片、老师消息卡片、
   系统通知卡片均可开关；24 小时制、显示秒数、自定义短句。
 - **锁屏行为**：置顶显示、尽量保持焦点、查看解锁说明、快捷关机/重启。
-- **服务器连接**：显示并修改服务器地址、立即重连、开机自启开关。
-- **应用**：读取开始菜单应用列表，可在解锁状态下直接启动（与 `Win+R` 效果相同）。
 - **运行状态**：连接与设备信息、最近老师消息与系统通知。
+- 设置窗口不再提供「连接」与「应用」页；服务器地址由安装脚本 / `bootstrap.json` 下发。
 
 ## 测试
 

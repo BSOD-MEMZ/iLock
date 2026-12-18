@@ -9,13 +9,24 @@
   const A = window.ILockAppearance;
   const monet = window.ILockMonet;
 
+  // Exact LineageOS 22.2 core/res/res/drawable/ic_wifi_signal_<level>.xml paths.
+  // The status bar uses the AOSP filled-sector Wi-Fi fan with a level-specific
+  // inner sector; the Ethernet icon is stat_sys_ethernet_fully (validated).
+  const WIFI_ICON_PATHS = {
+    1: '<path d="M12,2.01c-4.75,0-9.03,2.08-12,5.39L12,22L24,7.4C21.03,4.09,16.75,2.01,12,2.01z M12,18.86L2.7,7.54 C5.27,5.28,8.58,4.01,12,4.01s6.73,1.27,9.3,3.53L12,18.86z"/><path d="M16.42,16.63L12,22l-4.42-5.37c0.15-0.74,0.48-1.43,0.95-1.99C9.35,13.64,10.6,13,12,13s2.65,0.64,3.47,1.64 C15.94,15.2,16.27,15.89,16.42,16.63z"/>',
+    2: '<path d="M12,2C7.25,2,2.97,4.08,0,7.39L12,22L24,7.39C21.03,4.08,16.75,2,12,2z M12,18.85L2.7,7.53C5.27,5.27,8.58,4,12,4 s6.73,1.27,9.3,3.53L12,18.85z"/><path d="M18.61,13.95L12,22l-6.61-8.05c0.33-0.61,0.74-1.17,1.22-1.66c1.36-1.42,3.27-2.3,5.39-2.3s4.03,0.88,5.39,2.3 C17.87,12.78,18.28,13.34,18.61,13.95z"/>',
+    3: '<path d="M12,2C7.25,2,2.97,4.08,0,7.39L12,22L24,7.39C21.03,4.08,16.75,2,12,2z M12,18.85L2.7,7.53C5.27,5.27,8.58,4,12,4 s6.73,1.27,9.3,3.53L12,18.85z"/><path d="M20.7,11.41L12,22L3.3,11.41c0.38-0.52,0.8-0.99,1.26-1.43C6.49,8.13,9.1,6.99,12,6.99s5.51,1.13,7.44,2.99 C19.9,10.41,20.33,10.89,20.7,11.41z"/>',
+    4: '<path d="M24,7.39L12,22L0,7.39C2.97,4.08,7.25,2,12,2S21.03,4.08,24,7.39z"/>',
+  };
+
   const el = {
     root: $("#lock-root"),
     wallpaper: $("#wallpaper"),
     wallpaperDim: $("#wallpaper-dim"),
-    schoolName: $("#school-name"),
-    connPill: $("#conn-pill"),
-    connText: $("#conn-text"),
+    statusNetwork: $("#status-network"),
+    netWifi: $("#net-wifi"),
+    netEthernet: $("#net-ethernet"),
+    netText: $("#net-text"),
     clockTime: $("#clock-time"),
     clockDate: $("#clock-date"),
     lockNotice: $("#lock-notice"),
@@ -34,6 +45,8 @@
     unlockBackdrop: $("#unlock-backdrop"),
     unlockInput: $("#unlock-input"),
     unlockSubmit: $("#unlock-submit"),
+    unlockSubmitIcon: $("#unlock-submit-icon"),
+    unlockSubmitLoader: $("#unlock-submit-loader"),
     unlockDelete: $("#unlock-delete"),
     unlockCancel: $("#unlock-cancel"),
     unlockMsg: $("#unlock-msg"),
@@ -214,7 +227,6 @@
       el.unlockMsg.classList.remove("ok");
     }
     document.body.classList.toggle("locked-mode", Boolean(state.lock.locked));
-    if (state.lock.schoolName) el.schoolName.textContent = state.lock.schoolName;
     if (state.lock.licenseNotice) { el.lockNotice.textContent = state.lock.licenseNotice; el.widgetNotice.classList.remove("hidden"); }
     else el.widgetNotice.classList.add("hidden");
     renderLockInfo();
@@ -633,16 +645,21 @@
     handleUnlockValueChange();
     focusUnlockInput();
   }
+  function setUnlockVerifying(on) {
+    el.unlockSubmit.disabled = Boolean(on);
+    if (el.unlockSubmitIcon) el.unlockSubmitIcon.classList.toggle("hidden", Boolean(on));
+    if (el.unlockSubmitLoader) el.unlockSubmitLoader.classList.toggle("hidden", !on);
+  }
   async function submitUnlock() {
     if (!state.unlockFormOpen) return;
     const pw = String(el.unlockInput.value || "");
     if (!pw) { showUnlockMsg("请输入密码", false); shakeBouncer(); focusUnlockInput(); return; }
-    el.unlockSubmit.disabled = true;
+    setUnlockVerifying(true);
     setUnlockMsg("正在验证…", "info");
     let res;
     try { res = await api.lock.attemptUnlock(pw); }
     catch (e) { res = { ok: false, error: "请求失败" }; }
-    el.unlockSubmit.disabled = false;
+    setUnlockVerifying(false);
     if (res && res.ok) {
       setUnlockMsg("解锁成功", "ok");
       closeUnlockForm();
@@ -940,9 +957,6 @@
     state.connState = cs.state || "disconnected";
     state.serverUrl = cs.serverUrl || state.serverUrl;
     state.connError = cs.error || null;
-    el.connPill.classList.toggle("on", state.connected);
-    el.connText.textContent = state.connected ? "已连接" : cs.error ? "连接异常" : "连接中…";
-    el.connPill.title = el.connText.textContent;
     el.btnOpenSettings.title = "打开设置";
     if (!state.lock.locked) lockLayoutIdle();
   });
@@ -994,6 +1008,38 @@
   });
   window.addEventListener("mouseleave", () => { if (!state.lock.locked) setIgnore(true); });
 
+  // ------------------------------------------------------------ network status
+  function renderNetworkStatus(net) {
+    const box = el.statusNetwork;
+    if (!box) return;
+    const kind = net && net.kind;
+    const show = Boolean(net && net.internet && (kind === "wifi" || kind === "ethernet"));
+    box.classList.toggle("hidden", !show);
+    if (!show) { box.removeAttribute("title"); return; }
+    if (kind === "wifi") {
+      const level = Math.max(1, Math.min(4, Number(net.signal) || 1));
+      if (el.netWifi) {
+        el.netWifi.innerHTML = WIFI_ICON_PATHS[level] || WIFI_ICON_PATHS[4];
+        el.netWifi.classList.remove("hidden");
+      }
+      if (el.netEthernet) el.netEthernet.classList.add("hidden");
+      const label = `Wi-Fi 信号 ${level}/4`;
+      box.title = label;
+      if (el.netText) el.netText.textContent = label;
+    } else {
+      if (el.netWifi) el.netWifi.classList.add("hidden");
+      if (el.netEthernet) el.netEthernet.classList.remove("hidden");
+      box.title = "以太网已连接";
+      if (el.netText) el.netText.textContent = "以太网已连接";
+    }
+  }
+  async function refreshNetworkStatus() {
+    try {
+      if (!api.network || typeof api.network.status !== "function") return;
+      renderNetworkStatus(await api.network.status());
+    } catch (e) {}
+  }
+
   // ------------------------------------------------------------ init
   async function init() {
     try {
@@ -1006,13 +1052,12 @@
       state.unlock.durationMinutes = (unlockStatus && unlockStatus.durationMinutes) || 15;
       state.messages = messages || [];
       state.toasts = toasts || [];
-      if (info && info.connected) { el.connPill.classList.add("on"); el.connText.textContent = "已连接"; }
-      else { el.connText.textContent = state.serverUrl ? "连接中…" : "未配置服务器"; }
-      el.connPill.title = el.connText.textContent;
       applyPrefs(prefs);
       renderMessages();
       renderToasts();
       applyLockState(lock);
+      refreshNetworkStatus();
+      setInterval(refreshNetworkStatus, 10000);
       // Periodic refresh of relative times on the lock screen.
       state.tickTimer = setInterval(() => {
         updateClock();

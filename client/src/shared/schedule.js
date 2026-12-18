@@ -196,7 +196,7 @@ function computeLocalState(params) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { parseDays, parseHHMM, zonedParts, activeSchedules, nextBoundary, computeLocalState };
+  module.exports = { parseDays, parseHHMM, zonedParts, activeSchedules, nextBoundary, nextLockStart, computeLocalState };
 }
 if (typeof window !== "undefined") {
   window.ILockSchedule = { parseDays, parseHHMM, zonedParts, activeSchedules, nextBoundary, nextLockStart, computeLocalState };

@@ -86,7 +86,7 @@
     wallpaperBlur: 0,
     wallpaperDim: 0.28,
     theme: "auto", // auto | dark | light
-    accent: "monet",
+    accent: "monet", // fixed: the wallpaper's Monet palette is always used
     glass: 0.42,
     alwaysOnTop: false,
     keepFocus: true,
@@ -123,7 +123,9 @@
     out.wallpaperDim = num(src.wallpaperDim, 0, 0.85, out.wallpaperDim);
     out.glass = num(src.glass, 0.08, 0.9, out.glass);
     if (["auto", "dark", "light"].includes(src.theme)) out.theme = src.theme;
-    if (ACCENT_OPTIONS.some((a) => a.id === src.accent)) out.accent = src.accent;
+    // Students cannot pick a fixed primary colour: the theme always derives
+    // its palette from the wallpaper through Monet.
+    out.accent = "monet";
     out.alwaysOnTop = Boolean(src.alwaysOnTop);
     out.keepFocus = src.keepFocus !== false;
     out.showSeconds = Boolean(src.showSeconds);

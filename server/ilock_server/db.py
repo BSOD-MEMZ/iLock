@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS admins(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
+    avatar TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -106,6 +107,10 @@ class Database:
             self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.execute("PRAGMA foreign_keys=ON")
             self.conn.executescript(SCHEMA)
+            # Older databases predate the admin avatar column; add it in place.
+            columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(admins)").fetchall()}
+            if "avatar" not in columns:
+                self.conn.execute("ALTER TABLE admins ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
             self.conn.commit()
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:

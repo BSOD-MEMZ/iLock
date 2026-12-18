@@ -25,15 +25,11 @@ licence texts under `fonts/`; the app never requests a web font at runtime.
 `compose-m3e.css` is a small CSS port of tokens from Jetpack Compose Material3
 (`androidx-main`):
 
-* **ColorScheme** — the official **SchemeExpressive** light and dark roles from
-  `@material/material-color-utilities` (`Variant.EXPRESSIVE`, seed `#6750a4`),
-  not the low-chroma MD3 baseline. It supplies the vivid teal primary, pink
-  secondary, purple tertiary and matching container/surface tones. The admin
-  panel can also select light/dark explicitly via
-  `:root[data-theme="light"|"dark"]`; both full palettes and their elevation
-  values are repeated there with higher specificity than the
-  `prefers-color-scheme` fallback, so the choice works independently of the
-  operating system.
+* **ColorScheme** — the baseline light and dark color roles. The admin panel can
+  also select light/dark explicitly via `:root[data-theme="light"|"dark"]`; both
+  full palettes and their elevation values are repeated there with higher
+  specificity than the `prefers-color-scheme` fallback, so the choice works
+  independently of the operating system.
 * **Shapes** — `ShapeTokens.kt`: 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48 dp corners
   and full pills, exposed as `--md-sys-shape-corner-*`.
 * **Typography** — all 15 baseline styles plus the 15 Material 3 Expressive
@@ -60,12 +56,6 @@ The Material Web components read the same color and shape variables, so their
 buttons, fields, chips, switches, sliders, dialogs, menus and cards sit on the
 same Compose token set. Application CSS is therefore reduced to layout and
 LineageOS SystemUI geometry.
-
-Component library boundary: there is no official Material 3 Expressive Web
-Components package. The runtime uses `@material/web` 2.5.0 for component
-behavior/markup and feeds it the M3E token layer (including the
-`SchemeExpressive` palette above). This is intentionally a mix of Material Web
-components and M3E visual tokens, not a native M3E component library.
 
 The admin panel's 24-hour dial time picker is in `server/web/m3e-time-picker.js`.
 It is not generated here; it consumes this token layer plus the vendored

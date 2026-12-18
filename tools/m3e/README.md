@@ -1,10 +1,11 @@
-# Material Web + Compose Material 3 Expressive for the Web
+# Material Web + @m3e/web + Compose Material 3 Expressive for the Web
 
 iLock keeps these vendored, offline runtime assets in sync from this directory:
 
 | Asset | Source | Consumers |
 | --- | --- | --- |
-| `vendor/material-web.js` | `@material/web` 2.5.0 | admin panel, student settings, lock screen, message popup |
+| `vendor/m3e-web.js` | `@m3e/web` 2.14.1 (MIT), subset bundled by `m3e-entry.mjs` | admin panel |
+| `vendor/material-web.js` | `@material/web` 2.5.0 | student settings, lock screen, message popup |
 | `vendor/compose-m3e.css` | `compose-m3e.css` in this directory | admin panel, student settings, lock screen, message popup |
 | `vendor/monet.js` | `monet-entry.js` + `@material/material-color-utilities` 0.3.0 | settings preview, lock screen dynamic color |
 | `src/main/vendor/monet-node.cjs` | `monet-node-entry.js` + `@material/material-color-utilities` 0.3.0 | Electron main wallpaper seed extraction |
@@ -25,15 +26,12 @@ licence texts under `fonts/`; the app never requests a web font at runtime.
 `compose-m3e.css` is a small CSS port of tokens from Jetpack Compose Material3
 (`androidx-main`):
 
-* **ColorScheme** — the official **SchemeExpressive** light and dark roles from
-  `@material/material-color-utilities` (`Variant.EXPRESSIVE`, seed `#6750a4`),
-  not the low-chroma MD3 baseline. It supplies the vivid teal primary, pink
-  secondary, purple tertiary and matching container/surface tones. The admin
-  panel can also select light/dark explicitly via
-  `:root[data-theme="light"|"dark"]`; both full palettes and their elevation
-  values are repeated there with higher specificity than the
-  `prefers-color-scheme` fallback, so the choice works independently of the
-  operating system.
+* **ColorScheme** — the `@m3e/web` runtime derives its own roles from
+  `m3e-theme` (`color`, `variant`, `scheme`, `contrast`, `motion`); the static
+  `html` / `:where(html[data-theme])` blocks in `compose-m3e.css` are a
+  fallback for the student client and for the brief moment before the element
+  upgrades. Their selectors are deliberately lower specificity than the
+  `html {...}` rules `m3e-theme` injects, so the live theme wins.
 * **Shapes** — `ShapeTokens.kt`: 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48 dp corners
   and full pills, exposed as `--md-sys-shape-corner-*`.
 * **Typography** — all 15 baseline styles plus the 15 Material 3 Expressive
@@ -56,21 +54,18 @@ package's `QuantizerCelebi` + `Score` to extract a seed from an Electron
 `client/src/shared/presets.js`; custom images are quantized by the main process
 and cached by file path + mtime/size.
 
-The Material Web components read the same color and shape variables, so their
-buttons, fields, chips, switches, sliders, dialogs, menus and cards sit on the
-same Compose token set. Application CSS is therefore reduced to layout and
-LineageOS SystemUI geometry.
+The admin panel now uses the **`@m3e/web` 2.14.1** component suite for theme,
+navigation rail, buttons, icon buttons, cards, form fields, text inputs,
+selects, checkboxes, radios, switches, filter chips, search bar, dialogs, menus
+and the 24-hour dial timepicker (`m3e-timepicker` + `m3e-timepicker-toggle`).
+The student settings window, lock screen and message popup still use
+`@material/web` 2.5.0. Both suites consume the same `compose-m3e.css` token
+layer (including the `SchemeExpressive` palette above).
 
-Component library boundary: there is no official Material 3 Expressive Web
-Components package. The runtime uses `@material/web` 2.5.0 for component
-behavior/markup and feeds it the M3E token layer (including the
-`SchemeExpressive` palette above). This is intentionally a mix of Material Web
-components and M3E visual tokens, not a native M3E component library.
-
-The admin panel's 24-hour dial time picker is in `server/web/m3e-time-picker.js`.
-It is not generated here; it consumes this token layer plus the vendored
-Material Web `md-dialog` / `md-text-button` components and replaces every native
-`<input type="time">` in the panel.
+`m3e-entry.mjs` imports only the `@m3e/web` subpackages used by the admin
+panel, so the hardened bundle stays tree-shaken and offline. `m3e-theme` is
+mounted at the top of `server/web/index.html`; its `scheme` attribute is driven
+by the admin theme toggle (`auto` / `light` / `dark`).
 
 ## Build
 
@@ -80,9 +75,10 @@ npm install
 npm run build
 ```
 
-`build.mjs` bundles Material Web, copies `compose-m3e.css` into both the server
-and client vendor folders, and copies the font files, licence texts and
-`noto-sans-sc.css` beside them. Nothing is fetched at runtime.
+`build.mjs` bundles both `@m3e/web` (admin panel) and `@material/web` (student
+client), copies `compose-m3e.css` into both the server and client vendor
+folders, and copies the font files, licence texts and `noto-sans-sc.css` beside
+them. Nothing is fetched at runtime.
 
 ## Icons
 

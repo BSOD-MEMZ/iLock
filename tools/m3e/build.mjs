@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..', '..');
 const entry = resolve(here, 'entry.mjs');
+const m3eEntry = resolve(here, 'm3e-entry.mjs');
 const outputs = [
   resolve(root, 'server', 'web', 'vendor', 'material-web.js'),
   resolve(root, 'client', 'src', 'renderer', 'vendor', 'material-web.js'),
@@ -27,6 +28,22 @@ for (const outfile of outputs) {
   });
   console.log(`${outfile}: ${(statSync(outfile).size / 1024).toFixed(1)} KB`);
 }
+
+// @m3e/web: the admin panel uses the Material 3 Expressive component suite.
+const m3eOutfile = resolve(root, 'server', 'web', 'vendor', 'm3e-web.js');
+await build({
+  entryPoints: [m3eEntry],
+  outfile: m3eOutfile,
+  bundle: true,
+  format: 'iife',
+  target: ['chrome111'],
+  minify: true,
+  legalComments: 'none',
+  banner: {
+    js: '/* @m3e/web 2.14.1 (MIT) · locally bundled for offline iLock use */',
+  },
+});
+console.log(`${m3eOutfile}: ${(statSync(m3eOutfile).size / 1024).toFixed(1)} KB`);
 
 // The Compose M3 Expressive token layer is shared by the admin panel, the
 // student settings window and the lock screen. It is plain CSS, vendored the

@@ -151,8 +151,8 @@ async function admin(browser) {
       await page.waitForTimeout(400);
       await page.screenshot({ path: resolve(shots, 'admin-schedule-modal.png') });
       console.log('wrote admin-schedule-modal');
-      await page.locator('m3e-time-picker').first().locator('md-outlined-text-field').click();
-      await page.waitForTimeout(500);
+      await page.locator('#schedule-start-input').locator('xpath=ancestor::m3e-form-field').locator('m3e-icon-button[slot="suffix"]').click();
+      await page.waitForTimeout(700);
       await page.screenshot({ path: resolve(shots, 'admin-time-picker.png') });
       console.log('wrote admin-time-picker');
       await page.keyboard.press('Escape');

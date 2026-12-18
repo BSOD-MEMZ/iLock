@@ -154,9 +154,12 @@ try {{
 
 $server = '{safe_url}'
 $enrollKey = '{safe_key}'
-$exeName = 'iLockClient.exe'
+# The native agent is the resident autostart entry; iLockClient.exe is the
+# on-demand Electron UI that the agent starts for lock/settings/messages.
+$exeName = 'iLockAgent.exe'
+$uiExeName = 'iLockClient.exe'
 
-$running = Get-Process -Name 'iLockClient' -ErrorAction SilentlyContinue
+$running = Get-Process -Name 'iLockAgent','iLockClient' -ErrorAction SilentlyContinue
 if ($running) {{ $running | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }}
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -179,6 +182,7 @@ try {{
     if (-not (Test-Path $zipPath) -or (Get-Item $zipPath).Length -lt 1024) {{ throw '下载学生端安装包失败：服务器未提供安装包' }}
     Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
     if (-not (Test-Path (Join-Path $extractDir $exeName))) {{ throw '安装包内容不完整（缺少 $exeName）' }}
+    if (-not (Test-Path (Join-Path $extractDir $uiExeName))) {{ throw '安装包内容不完整（缺少 $uiExeName）' }}
 
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
     $existing = Get-ChildItem -LiteralPath $installDir -Force -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -ne 'bootstrap.json' }}
@@ -189,25 +193,34 @@ try {{
     [System.IO.File]::WriteAllText((Join-Path $installDir 'bootstrap.json'), $bootstrap, (New-Object System.Text.UTF8Encoding($false)))
 
     $exePath = Join-Path $installDir $exeName
+    $uiExePath = Join-Path $installDir $uiExeName
     $led = Join-Path $env:WINDIR 'System32\\icacls.exe'
-    if (Test-Path $led) {{ & $led $exePath /grant '*S-1-1-0:(RX)' *> $null }}
+    if (Test-Path $led) {{
+        & $led $exePath /grant '*S-1-1-0:(RX)' *> $null
+        & $led $uiExePath /grant '*S-1-1-0:(RX)' *> $null
+    }}
 
+    # Remove the old Electron autostart value (it must not launch the UI at
+    # login) from both hives so upgrades from the old client are clean.
+    foreach ($rk in @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run')) {{
+        Remove-ItemProperty -Path $rk -Name 'iLockClient' -ErrorAction SilentlyContinue
+    }}
     New-Item -Path $runKey -Force | Out-Null
-    Set-ItemProperty -Path $runKey -Name 'iLockClient' -Value ('"' + $exePath + '" --autostart')
+    Set-ItemProperty -Path $runKey -Name 'iLockAgent' -Value ('"' + $exePath + '"')
 
     $programs = [Environment]::GetFolderPath('Programs')
     try {{
         $shell = New-Object -ComObject WScript.Shell
         $lnk = $shell.CreateShortcut((Join-Path $programs 'iLock 学生端.lnk'))
         $lnk.TargetPath = $exePath
-        $lnk.Arguments = '--autostart'
+        $lnk.Arguments = '--settings'
         $lnk.WorkingDirectory = $installDir
         $lnk.IconLocation = $exePath
         $lnk.Description = 'iLock 教室学生端'
         $lnk.Save()
     }} catch {{ }}
 
-    Start-Process -FilePath $exePath -ArgumentList '--autostart' -WorkingDirectory $installDir
+    Start-Process -FilePath $exePath -WorkingDirectory $installDir
 }} finally {{
     Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue

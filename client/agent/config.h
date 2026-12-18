@@ -1,0 +1,44 @@
+#pragma once
+#include <filesystem>
+#include <string>
+#include <nlohmann/json.hpp>
+
+// Paths and JSON persistence helpers. All data lives in
+// %APPDATA%\iLockClient except bootstrap.json (next to the executable).
+
+struct BootstrapConfig {
+  std::string serverUrl;
+  std::string enrollmentKey;
+  std::string deviceName;
+};
+
+namespace Config {
+
+struct Paths {
+  std::filesystem::path exeDir;
+  std::filesystem::path dataDir;
+  std::filesystem::path bootstrapFile;
+  std::filesystem::path stateFile;
+  std::filesystem::path prefsFile;
+  std::filesystem::path deviceFile;
+  std::filesystem::path logFile;
+  std::filesystem::path uiExe;
+};
+
+Paths ResolvePaths();
+BootstrapConfig ReadBootstrap(const std::filesystem::path& exeDir);
+
+std::string NormalizeServerUrl(const std::string& value);
+
+bool ReadFileUtf8(const std::filesystem::path& path, std::string& out, bool stripBom);
+bool WriteFileAtomic(const std::filesystem::path& path, const std::string& data);
+bool ReadJsonFile(const std::filesystem::path& path, nlohmann::json& out);
+bool WriteJsonFile(const std::filesystem::path& path, const nlohmann::json& value, int indent = 2);
+
+// Reads device.json (creating it with a fresh UUID when missing/invalid).
+std::string GetOrCreateMachineId(const std::filesystem::path& dataDir);
+
+std::wstring ExePath();
+std::filesystem::path BinDir();
+
+}  // namespace Config

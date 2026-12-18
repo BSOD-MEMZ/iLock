@@ -501,6 +501,8 @@ def test_install_scripts(server):
     env = httpx.get(f"{server.base}/api/enrollment", headers=headers).json()
     ps = httpx.get(f"{server.base}/install.ps1")
     assert ps.status_code == 200 and "Invoke-WebRequest" in ps.text
+    assert "iLockAgent.exe" in ps.text and "iLockClient.exe" in ps.text
+    assert "Set-ItemProperty -Path $runKey -Name 'iLockAgent'" in ps.text
     assert env["psCommand"].startswith("irm ") and env["cmdCommand"].startswith("powershell")
     cmd = httpx.get(f"{server.base}/install.cmd")
     assert cmd.status_code == 200 and "@echo off" in cmd.text

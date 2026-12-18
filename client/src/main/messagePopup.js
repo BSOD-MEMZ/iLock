@@ -21,6 +21,11 @@ class MessagePopup {
     if (!this.win) this._openNext();
   }
 
+  /** True while a popup is on screen or its follow-up queue is not empty. */
+  isBusy() {
+    return Boolean(this.win || this.queue.length);
+  }
+
   _openNext() {
     const msg = this.queue.shift();
     if (!msg) return;
@@ -61,6 +66,9 @@ class MessagePopup {
         this.win = null;
         this.current = null;
         if (this.queue.length) setTimeout(() => this._openNext(), 350);
+        if (typeof this.onClosed === "function") {
+          try { this.onClosed(); } catch (e) {}
+        }
       }
     });
     const ttl = msg.level === "urgent" ? 20000 : msg.level === "important" ? 16000 : 10000;

@@ -1,0 +1,134 @@
+# iLock native agent
+
+`iLockAgent.exe` is the always-resident C++17 student client. It owns the server
+WebSocket, offline schedule evaluation, the tray menu and the lock screen UI
+process (`iLockClient.exe`). Electron is started only while a lock screen,
+settings window or teacher-message popup is needed. The agent has no visible
+window. The UI contract is in [PROTOCOL.md](PROTOCOL.md).
+
+## Build
+
+Requirements: Windows 10 or newer and a MinGW-compatible C++17 toolchain with
+`g++`/`clang++` and `windres` on `PATH` (the repository uses LLVM-MinGW). No
+package manager is involved.
+
+```powershell
+cd client/agent
+powershell -ExecutionPolicy Bypass -File build.ps1          # -> bin\iLockAgent.exe
+powershell -ExecutionPolicy Bypass -File build.ps1 -Tests   # also runs schedule unit tests
+```
+
+The script also honours `$env:CXX` and `$env:WINDRES`. The executable is linked
+with `-mwindows`, static libgcc/libstdc++/winpthread and only imports system
+DLLs (WinHTTP, GDI+, Shell32, User32, GDI32, OLE32, ADVAPI32 and the Windows UCRT
+API sets). The tray/window icon comes from `../src/renderer/icon.ico`, compiled
+through `resources.rc`. `build.ps1 -Clean` removes objects and binaries first.
+
+## Run
+
+Put `iLockAgent.exe` next to `iLockClient.exe` and `bootstrap.json` (the client
+package root) and start it. A single instance runs per login session; a second
+launch signals the first to open settings via `WM_COPYDATA` and exits.
+
+Data lives in `%APPDATA%\iLockClient`:
+
+- `state.json` — device credentials, enrollment key, device name, schedule
+  cache, `localUnlock`, legacy `unlockedUntil` and any unknown fields.
+- `prefs.json` — opaque preference object; the agent only reads `alwaysOnTop`
+  and `keepFocus` for the tray.
+- `device.json` — persistent `machineId`.
+- `client.log` — append-only log.
+
+`bootstrap.json` is read (UTF-8 BOM tolerated) from the executable directory.
+Development overrides, matching the old Electron client: `ILOCK_SERVER_URL`,
+`ILOCK_ENROLLMENT_KEY`, and `ILOCK_UI_EXE` (UI executable instead of
+`<agent dir>\iLockClient.exe`).
+
+## Design
+
+- `main.cpp` — mutex/single-instance signalling, DPI awareness, message loop.
+- `agent_app.*` — hidden window, tray, lock state, schedule timers, state
+  reporting, Wi-Fi-less server protocol handling and lifecycle.
+- `agent_app_ui.cpp` — UI snapshots, UI process/pipe lifecycle, RPC dispatch and
+  unlock request tracking. All mutable state is confined to the window thread;
+  worker threads post messages to it.
+- `connection.*` — WinHTTP WebSocket client. One receiver thread uses blocking
+  `WinHttpWebSocketReceive`; a sender thread serializes `WinHttpWebSocketSend`;
+  a monitor thread sends the 15 s heartbeat, aborts a silent link after 45 s
+  without any message, and cancels a blocked receive on stop/reconnect by
+  starting a close handshake under the session's send lock. Reconnect uses
+  `min(15000ms, 800ms * 1.6^attempt)`. Hello fields, enrollment key clearing and
+  the `welcome`/`config`/`lock` handling mirror the former Electron client's logic.
+  Fatal server errors (`auth_invalid` without a key, `enroll_denied`, `disabled`,
+  `blocked`, other protocol errors) stop the retry loop and surface the error;
+  `auth_invalid` with an available installation key clears stale credentials and
+  re-enrolls.
+- `schedule.*` — port of `client/src/shared/schedule.js` (weekday sets,
+  cross-midnight windows, minute resolution, overrides, `nextChangeAt`). IANA
+  names map to Windows time zones via the registry (`TZI` blob and classic
+  layout); unmapped zones fall back to the machine timezone.
+- `ui_ipc.*` — byte-mode named pipe `\\.\pipe\iLockAgentUI` with
+  `PIPE_REJECT_REMOTE_CLIENTS`. A single overlapped-I/O thread handles accept,
+  reads, line parsing and the outbound queue.
+- `ui_process.*` — spawns the configured UI executable and tracks its handle.
+  An externally started `iLockClient.exe` is adopted only after its image path
+  matches the configured UI path.
+- `capture.*` — primary-display GDI capture and GDI+ JPEG encoding on a demand
+  thread (`screen:start`/`screen:stop`), clamped to width 160–640, height 500,
+  quality 20–50, interval 400–10000 ms.
+- `config.*`, `util.*`, `system_helpers.*`, `log.*`, `tray.*` — files/paths,
+  time/encoding helpers, host info, power commands, logging and tray menu.
+
+Electron is spawned when opening a lock/settings/message window and reused while
+it is running. Snapshots are sent on every UI handshake in the protocol order;
+window opens are queued until then. When the lock closes with no settings or
+message window, the agent asks the UI to quit and force-terminates its owned
+process if it does not exit. A UI disconnect while locked causes a respawn.
+
+Unlock attempts/requests are forwarded with generated request IDs and 8 s
+timeouts. Successful password unlocks are applied locally immediately.
+`unlock:accident` stores a local unlock (until the next scheduled lock start),
+syncs it with `unlock:accident`, and clears it when the server confirms the
+device is locked again. Teacher messages are kept in memory (50 maximum), pushed
+to the UI, and shown via a popup only while unlocked.
+
+Background toast capture and browser/web monitoring are intentionally not part
+of this pass. The `toasts` snapshot/RPCs and the stored `webMonitor` config are
+left in place so those services can be added as periodic workers. Screen capture
+only uses the primary display.
+
+## Tests
+
+Close any running `iLockAgent.exe` first: the single-instance mutex/window is
+per login session. Tests use a throw-away `APPDATA`, loopback servers and
+never invoke the real shutdown/restart commands.
+
+```text
+build.ps1 -Tests          # C++ schedule tests (bin\schedule_tests.exe)
+node tests/mock_ui.js     # UI-pipe snapshots, prefs, windows, second instance, exit
+node tests/integration_test.js  # mock WebSocket server + mock UI: lock/unlock,
+                                # messages, unlock RPCs, screen, heartbeat,
+                                # reconnect, fatal error, clean shutdown
+node tests/enrollment_test.js   # auth_invalid -> re-enroll with enrollmentKey
+```
+
+`tests/wm_close_agent.ps1` posts `WM_CLOSE` to the hidden tray window so the Node
+tests can exercise the same clean-shutdown path as the tray's "退出 iLock" item.
+The tests fall back to killing the process if shutdown fails. The integration
+test reports a warning but continues if the current session has no capturable
+desktop. These tests connect to the pipe directly; they do not launch the real
+Electron client. Point `ILOCK_UI_EXE` at the packaged `iLockClient.exe` to
+exercise the spawn/terminate path end to end.
+
+## Protocol interpretation notes
+
+- `prefs.set` merges the supplied object into the current preferences so unknown
+  keys are never lost; the UI normally sends the whole object.
+- `messages.dismiss-all` clears the history, matching the old Electron
+  implementation. `messages.dismiss` sets `dismissed: true`.
+- Unlock RPC failures are returned with `ok:false`/`error` at the RPC envelope
+  level *and* with `result:{ok:false,error}`; successful results follow the
+  table in PROTOCOL.md. This accommodates both reasonable UI interpretations of
+  the documented RPC shape.
+- The agent only terminates UI processes it spawned or adopted after checking
+  the executable path; a UI it did not start is only asked to quit.

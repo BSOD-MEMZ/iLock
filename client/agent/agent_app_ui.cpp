@@ -1,0 +1,567 @@
+#include "agent_app.h"
+
+#include "agent_messages.h"
+#include "json_util.h"
+#include "log.h"
+#include "util.h"
+
+#include <algorithm>
+
+namespace {
+constexpr UINT kExitGraceMs = 3000;
+constexpr UINT kForceKillMs = 1000;
+constexpr UINT kDisconnectGraceMs = 300;
+constexpr UINT kSpawnRetryMs = 10000;
+constexpr UINT kUnlockTimeoutMs = 8000;
+constexpr uint64_t kUiConnectTimeoutMs = 45000;
+}  // namespace
+
+void AgentApp::PushInfo() {
+  if (!uiReady_) return;
+  SendUiEvent("info", BuildInfoJson());
+}
+
+void AgentApp::PushConn() {
+  if (!uiReady_) return;
+  SendUiEvent("conn", BuildConnJson());
+}
+
+void AgentApp::PushConfig() {
+  if (!uiReady_) return;
+  SendUiEvent("config", BuildConfigJson());
+}
+
+void AgentApp::PushPrefs() {
+  if (!uiReady_) return;
+  SendUiEvent("prefs", prefs_);
+}
+
+void AgentApp::PushMessages() {
+  if (!uiReady_) return;
+  SendUiEvent("messages", messages_);
+}
+
+void AgentApp::PushToasts() {
+  if (!uiReady_) return;
+  SendUiEvent("toasts", toasts_);
+}
+
+bool AgentApp::SendUi(const nlohmann::json& msg) {
+  if (!uiReady_ || !pipe_) return false;
+  try {
+    return pipe_->SendJson(ju::Dump(msg));
+  } catch (...) {
+    return false;
+  }
+}
+
+void AgentApp::SendUiEvent(const char* type, const nlohmann::json& data) {
+  if (!uiReady_) return;
+  nlohmann::json message = nlohmann::json::object();
+  message["type"] = type;
+  message["data"] = data;
+  SendUi(message);
+}
+
+void AgentApp::SendSnapshotsToUi() {
+  // Protocol-mandated order. The UI must not open windows before receiving
+  // info, lock and prefs.
+  SendUiEvent("info", BuildInfoJson());
+  SendUiEvent("conn", BuildConnJson());
+  SendUiEvent("lock", BuildLockJson());
+  SendUiEvent("config", BuildConfigJson());
+  SendUiEvent("prefs", prefs_);
+  SendUiEvent("messages", messages_);
+  SendUiEvent("toasts", toasts_);
+}
+
+void AgentApp::FlushPendingUiCommands() {
+  if (!uiReady_) return;
+  if (lockState_.locked) {
+    if (SendUi(nlohmann::json{{"type", "open"}, {"target", "lock"}})) pendingLockOpen_ = false;
+  } else {
+    pendingLockOpen_ = false;
+  }
+  if (pendingSettingsOpen_) {
+    if (SendUi(nlohmann::json{{"type", "open"}, {"target", "settings"}})) pendingSettingsOpen_ = false;
+  }
+  while (!pendingMessages_.empty()) {
+    const nlohmann::json popup = pendingMessages_.front();
+    if (!SendUi(nlohmann::json{{"type", "open"}, {"target", "message"}, {"message", popup}})) break;
+    pendingMessages_.pop_front();
+  }
+}
+
+void AgentApp::EnsureUi() {
+  if (quitting_ || !uiProcess_) return;
+  if (uiPipeConnected_ || uiReady_) return;
+  uiProcess_->CloseIfExited();
+  if (uiProcess_->HasProcess()) return;
+  const uint64_t now = NowTickMs();
+  if (lastUiSpawnAttemptTick_ != 0 && now - lastUiSpawnAttemptTick_ < kSpawnRetryMs) return;
+  lastUiSpawnAttemptTick_ = now;
+  // A disconnect grace timer from a previous (now dead) UI must not terminate
+  // the replacement process a moment after we start it.
+  KillTimer(hwnd_, TIMER_UI_DISCONNECT_GRACE);
+  if (uiProcess_->Spawn()) {
+    spawnedUiPid_ = uiProcess_->Pid();
+    spawnedUiAt_ = now;
+    spawnedUiConnected_ = false;
+    Log::Info("ui: spawned " + WideToUtf8(paths_.uiExe.wstring()) + " pid=" +
+              std::to_string(spawnedUiPid_));
+  } else {
+    Log::Info("ui: spawn failed; will retry");
+  }
+}
+
+void AgentApp::EvaluateUiNeeds() {
+  if (quitting_) return;
+  if (lockState_.locked || pendingLockOpen_ || pendingSettingsOpen_ || !pendingMessages_.empty()) {
+    EnsureUi();
+  }
+}
+
+void AgentApp::RequestOpenLock() {
+  CancelUiExitTimers();
+  if (!lockState_.locked) {
+    pendingLockOpen_ = false;
+    return;
+  }
+  if (uiReady_ && SendUi(nlohmann::json{{"type", "open"}, {"target", "lock"}})) {
+    pendingLockOpen_ = false;
+  } else {
+    pendingLockOpen_ = true;
+  }
+  EnsureUi();
+}
+
+void AgentApp::OpenSettings() {
+  if (quitting_) return;
+  CancelUiExitTimers();
+  if (uiReady_ && SendUi(nlohmann::json{{"type", "open"}, {"target", "settings"}})) {
+    pendingSettingsOpen_ = false;
+  } else {
+    pendingSettingsOpen_ = true;
+  }
+  EnsureUi();
+}
+
+void AgentApp::OpenMessagePopup(const nlohmann::json& message) {
+  if (quitting_ || lockState_.locked) return;
+  CancelUiExitTimers();
+  const nlohmann::json command = nlohmann::json{{"type", "open"}, {"target", "message"}, {"message", message}};
+  if (uiReady_ && SendUi(command)) {
+    // Sent immediately.
+  } else {
+    pendingMessages_.push_back(message);
+  }
+  EnsureUi();
+}
+
+void AgentApp::CancelUiExitTimers() {
+  if (hwnd_ == nullptr) return;
+  KillTimer(hwnd_, TIMER_UI_EXIT_GRACE);
+  KillTimer(hwnd_, TIMER_UI_FORCE_KILL);
+}
+
+bool AgentApp::ShouldUiExitNow() const {
+  if (quitting_) return false;
+  if (lockState_.locked) return false;
+  if (pendingLockOpen_ || pendingSettingsOpen_ || !pendingMessages_.empty()) return false;
+  if (!uiPipeConnected_ && !uiReady_) return false;
+  if (!windowsKnown_) return false;
+  if (windowsSettings_ || windowsMessage_) return false;
+  return true;
+}
+
+void AgentApp::ArmUiExitGrace() {
+  if (quitting_ || hwnd_ == nullptr) return;
+  if (!ShouldUiExitNow()) return;
+  SetTimer(hwnd_, TIMER_UI_EXIT_GRACE, kExitGraceMs, nullptr);
+}
+
+void AgentApp::OnUiExitGrace() {
+  KillTimer(hwnd_, TIMER_UI_EXIT_GRACE);
+  if (quitting_ || !ShouldUiExitNow()) return;
+  Log::Info("ui: lock closed and no settings/message windows; asking UI to exit");
+  if (uiReady_) SendUi(nlohmann::json{{"type", "quit"}});
+  SetTimer(hwnd_, TIMER_UI_FORCE_KILL, kForceKillMs, nullptr);
+}
+
+void AgentApp::OnUiForceKill() {
+  KillTimer(hwnd_, TIMER_UI_FORCE_KILL);
+  if (quitting_ || !ShouldUiExitNow()) return;
+  if (!uiProcess_ || !uiProcess_->HasProcess()) return;
+  const DWORD pid = uiProcess_->Pid();
+  if (uiProcess_->IsAlive()) {
+    Log::Info("ui: process did not exit after quit; terminating pid=" + std::to_string(pid));
+    uiProcess_->Terminate();
+  } else {
+    uiProcess_->Release();
+  }
+  if (spawnedUiPid_ == pid) {
+    spawnedUiPid_ = 0;
+    spawnedUiConnected_ = false;
+  }
+}
+
+void AgentApp::OnUiDisconnectGrace() {
+  KillTimer(hwnd_, TIMER_UI_DISCONNECT_GRACE);
+  if (quitting_ || uiPipeConnected_) return;
+  if (uiProcess_ && uiProcess_->HasProcess()) {
+    const DWORD pid = uiProcess_->Pid();
+    if (uiProcess_->IsAlive()) {
+      Log::Info("ui: pipe disconnected while process still alive; terminating pid=" + std::to_string(pid));
+      uiProcess_->Terminate();
+    } else {
+      uiProcess_->Release();
+    }
+    if (spawnedUiPid_ == pid) {
+      spawnedUiPid_ = 0;
+      spawnedUiConnected_ = false;
+    }
+  }
+  if (uiPipeConnected_) return;
+  if (lockState_.locked) pendingLockOpen_ = true;
+  EvaluateUiNeeds();
+}
+
+void AgentApp::OnUiWatch() {
+  if (quitting_ || !uiProcess_) return;
+  if (uiProcess_->HasProcess()) {
+    if (!uiProcess_->IsAlive()) {
+      const DWORD pid = uiProcess_->Pid();
+      uiProcess_->Release();
+      Log::Info("ui: process exited pid=" + std::to_string(pid));
+      if (spawnedUiPid_ == pid) {
+        spawnedUiPid_ = 0;
+        spawnedUiConnected_ = false;
+      }
+      if (!uiPipeConnected_) EvaluateUiNeeds();
+      return;
+    }
+    const DWORD pid = uiProcess_->Pid();
+    if (spawnedUiPid_ != 0 && spawnedUiPid_ == pid && !spawnedUiConnected_ && !uiPipeConnected_ &&
+        NowTickMs() - spawnedUiAt_ > kUiConnectTimeoutMs) {
+      Log::Info("ui: launch did not connect within 45s; terminating pid=" + std::to_string(pid));
+      uiProcess_->Terminate();
+      spawnedUiPid_ = 0;
+      spawnedUiConnected_ = false;
+      EvaluateUiNeeds();
+    }
+  }
+}
+
+void AgentApp::OnUiPipeConnected(DWORD clientPid) {
+  if (quitting_) return;
+  uiPipeConnected_ = true;
+  uiReady_ = false;
+  windowsKnown_ = false;
+  windowsLock_ = windowsSettings_ = windowsMessage_ = false;
+  CancelUiExitTimers();
+  KillTimer(hwnd_, TIMER_UI_DISCONNECT_GRACE);
+  if (spawnedUiPid_ != 0) spawnedUiConnected_ = true;
+  if (uiProcess_ && !uiProcess_->HasProcess() && clientPid != 0) {
+    if (uiProcess_->AdoptPid(clientPid)) {
+      Log::Info("ui: adopted externally started UI pid=" + std::to_string(clientPid));
+    }
+  }
+  Log::Info("ui: pipe connected pid=" + std::to_string(clientPid));
+}
+
+void AgentApp::OnUiPipeDisconnected() {
+  if (quitting_) return;
+  uiPipeConnected_ = false;
+  uiReady_ = false;
+  windowsKnown_ = false;
+  windowsLock_ = windowsSettings_ = windowsMessage_ = false;
+  CancelUiExitTimers();
+  ClearPendingUnlock();
+  ClearPendingUnlockRequest();
+  SetTimer(hwnd_, TIMER_UI_DISCONNECT_GRACE, kDisconnectGraceMs, nullptr);
+  Log::Info("ui: pipe disconnected");
+}
+
+void AgentApp::HandleUiMessage(const std::string& line) {
+  nlohmann::json msg;
+  try {
+    msg = nlohmann::json::parse(line);
+  } catch (...) {
+    return;
+  }
+  if (!msg.is_object()) return;
+  const std::string type = ju::String(msg, "type", "");
+  if (type == "ui-hello") {
+    HandleUiHello(msg);
+    return;
+  }
+  if (!uiReady_) return;
+  if (type == "windows") {
+    HandleUiWindows(msg);
+  } else if (type == "rpc") {
+    HandleUiRpc(msg);
+  }
+}
+
+void AgentApp::HandleUiHello(const nlohmann::json& msg) {
+  if (quitting_) return;
+  const std::string version = ju::String(msg, "version", "");
+  if (!version.empty()) uiVersion_ = version;
+  const bool firstHello = !uiReady_;
+  if (firstHello) {
+    uiReady_ = true;
+    ++uiGeneration_;
+    Log::Info("ui: hello version=" + uiVersion_);
+  } else {
+    Log::Info("ui: duplicate ui-hello; resending snapshots");
+  }
+  windowsKnown_ = false;
+  windowsLock_ = windowsSettings_ = windowsMessage_ = false;
+  CancelUiExitTimers();
+  SendSnapshotsToUi();
+  FlushPendingUiCommands();
+}
+
+void AgentApp::HandleUiWindows(const nlohmann::json& msg) {
+  windowsKnown_ = true;
+  windowsLock_ = ju::Bool(msg, "lock", false);
+  windowsSettings_ = ju::Bool(msg, "settings", false);
+  windowsMessage_ = ju::Bool(msg, "message", false);
+  if (lockState_.locked || windowsSettings_ || windowsMessage_) {
+    CancelUiExitTimers();
+  } else {
+    ArmUiExitGrace();
+  }
+}
+
+void AgentApp::ClearPendingUnlock() {
+  KillTimer(hwnd_, TIMER_UNLOCK_TIMEOUT);
+  pendingUnlock_ = PendingUnlock{};
+}
+
+void AgentApp::ClearPendingUnlockRequest() {
+  KillTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT);
+  pendingUnlockRequest_ = PendingUnlock{};
+}
+
+void AgentApp::HandleUnlockResult(const nlohmann::json& msg) {
+  const std::string requestId = ju::String(msg, "requestId", "");
+  if (!pendingUnlock_.active || requestId.empty() || requestId != pendingUnlock_.requestId) return;
+  KillTimer(hwnd_, TIMER_UNLOCK_TIMEOUT);
+  const PendingUnlock pending = pendingUnlock_;
+  pendingUnlock_ = PendingUnlock{};
+  if (ju::Bool(msg, "ok", false)) {
+    std::string unlockUntil;
+    if (msg.contains("unlockUntil") && msg["unlockUntil"].is_string()) {
+      unlockUntil = msg["unlockUntil"].get<std::string>();
+    }
+    LockState next = hasServerState_ ? serverState_ : LockState{};
+    next.locked = false;
+    next.source = "manual";
+    next.overrideState = "unlock";
+    next.overrideUntil = unlockUntil;
+    serverState_ = std::move(next);
+    hasServerState_ = true;
+    UpdateLockState();
+    if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+      nlohmann::json result = nlohmann::json::object();
+      result["ok"] = true;
+      result["unlockUntil"] = unlockUntil.empty() ? nlohmann::json(nullptr) : nlohmann::json(unlockUntil);
+      SendRpcOk(pending.rpcId, result);
+    }
+  } else {
+    const std::string error = ju::String(msg, "error", "");
+    if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+      SendUnlockRpcFailure(pending.rpcId, error.empty() ? "解锁失败" : error);
+    }
+  }
+}
+
+void AgentApp::HandleUnlockRequestResult(const nlohmann::json& msg) {
+  const std::string requestId = ju::String(msg, "requestId", "");
+  if (!pendingUnlockRequest_.active || requestId.empty() || requestId != pendingUnlockRequest_.requestId) return;
+  KillTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT);
+  const PendingUnlock pending = pendingUnlockRequest_;
+  pendingUnlockRequest_ = PendingUnlock{};
+  if (ju::Bool(msg, "ok", false)) {
+    std::string message;
+    if (msg.contains("message") && msg["message"].is_string()) message = msg["message"].get<std::string>();
+    if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+      nlohmann::json result = nlohmann::json::object();
+      result["ok"] = true;
+      result["message"] = message.empty() ? nlohmann::json(nullptr) : nlohmann::json(message);
+      SendRpcOk(pending.rpcId, result);
+    }
+  } else {
+    const std::string error = ju::String(msg, "error", "");
+    if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+      SendUnlockRpcFailure(pending.rpcId, error.empty() ? "解锁申请失败" : error);
+    }
+  }
+}
+
+void AgentApp::SendRpcOk(const nlohmann::json& id, const nlohmann::json& result) {
+  nlohmann::json reply = nlohmann::json::object();
+  reply["type"] = "rpc-result";
+  reply["id"] = id;
+  reply["ok"] = true;
+  reply["result"] = result;
+  SendUi(reply);
+}
+
+void AgentApp::SendRpcError(const nlohmann::json& id, const std::string& error) {
+  nlohmann::json reply = nlohmann::json::object();
+  reply["type"] = "rpc-result";
+  reply["id"] = id;
+  reply["ok"] = false;
+  reply["error"] = error;
+  SendUi(reply);
+}
+
+void AgentApp::SendUnlockRpcFailure(const nlohmann::json& id, const std::string& error) {
+  nlohmann::json reply = nlohmann::json::object();
+  reply["type"] = "rpc-result";
+  reply["id"] = id;
+  reply["ok"] = false;
+  reply["error"] = error;
+  // Also include the method-level result shape from PROTOCOL.md so both RPC
+  // styles (envelope ok or result.ok) surface the same error.
+  reply["result"] = nlohmann::json{{"ok", false}, {"error", error}};
+  SendUi(reply);
+}
+
+void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
+  if (!msg.contains("id") || !msg["id"].is_number()) return;
+  const nlohmann::json id = msg["id"];
+  const std::string method = ju::String(msg, "method", "");
+  const nlohmann::json params =
+      (msg.contains("params") && msg["params"].is_object()) ? msg["params"] : nlohmann::json::object();
+
+  if (method == "unlock.attempt") {
+    if (!IsConnectedNow()) {
+      SendUnlockRpcFailure(id, "无法连接服务器，请稍后再试");
+      return;
+    }
+    if (pendingUnlock_.active) {
+      SendUnlockRpcFailure(id, "正在验证中，请稍候");
+      return;
+    }
+    std::string password;
+    if (params.contains("password")) password = ju::ScalarToString(params["password"]);
+    const std::string requestId = NewUuid();
+    pendingUnlock_.active = true;
+    pendingUnlock_.requestId = requestId;
+    pendingUnlock_.rpcId = id;
+    pendingUnlock_.uiGeneration = uiGeneration_;
+    SetTimer(hwnd_, TIMER_UNLOCK_TIMEOUT, kUnlockTimeoutMs, nullptr);
+    nlohmann::json request = nlohmann::json::object();
+    request["type"] = "unlock:attempt";
+    request["requestId"] = requestId;
+    request["password"] = password;
+    if (!connection_ || !connection_->send(request)) {
+      KillTimer(hwnd_, TIMER_UNLOCK_TIMEOUT);
+      pendingUnlock_ = PendingUnlock{};
+      SendUnlockRpcFailure(id, "发送失败");
+    }
+    return;
+  }
+  if (method == "unlock.request") {
+    if (!IsConnectedNow()) {
+      SendUnlockRpcFailure(id, "无法连接服务器，请联系老师");
+      return;
+    }
+    if (pendingUnlockRequest_.active) {
+      SendRpcOk(id, nlohmann::json{{"ok", true}, {"message", "已向老师发送申请，请稍候"}});
+      return;
+    }
+    const std::string requestId = NewUuid();
+    pendingUnlockRequest_.active = true;
+    pendingUnlockRequest_.requestId = requestId;
+    pendingUnlockRequest_.rpcId = id;
+    pendingUnlockRequest_.uiGeneration = uiGeneration_;
+    SetTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT, kUnlockTimeoutMs, nullptr);
+    nlohmann::json request = nlohmann::json::object();
+    request["type"] = "unlock:request";
+    request["requestId"] = requestId;
+    if (!connection_ || !connection_->send(request)) {
+      KillTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT);
+      pendingUnlockRequest_ = PendingUnlock{};
+      SendUnlockRpcFailure(id, "发送失败，请稍后再试");
+    }
+    return;
+  }
+  if (method == "unlock.accident") {
+    PerformAccidentUnlock();
+    SendRpcOk(id, nlohmann::json{{"ok", true}});
+    return;
+  }
+  if (method == "unlock.status") {
+    nlohmann::json result = nlohmann::json::object();
+    result["enabled"] = serverConfig_.unlockEnabled;
+    result["durationMinutes"] = serverConfig_.unlockDurationMinutes;
+    result["connected"] = IsConnectedNow();
+    result["pinLength"] = serverConfig_.unlockPinLength;
+    SendRpcOk(id, result);
+    return;
+  }
+  if (method == "prefs.get") {
+    SendRpcOk(id, prefs_);
+    return;
+  }
+  if (method == "prefs.set") {
+    if (!params.contains("prefs") || !params["prefs"].is_object()) {
+      SendRpcError(id, "prefs 无效");
+      return;
+    }
+    if (!prefs_.is_object()) prefs_ = nlohmann::json::object();
+    for (auto it = params["prefs"].begin(); it != params["prefs"].end(); ++it) {
+      prefs_[it.key()] = it.value();
+    }
+    SavePrefs();
+    PushPrefs();
+    SendRpcOk(id, prefs_);
+    return;
+  }
+  if (method == "messages.list") {
+    SendRpcOk(id, messages_);
+    return;
+  }
+  if (method == "messages.dismiss") {
+    if (params.contains("id") && messages_.is_array()) {
+      const nlohmann::json wanted = params["id"];
+      for (auto& item : messages_) {
+        if (item.is_object() && item.contains("id") && item["id"] == wanted) item["dismissed"] = true;
+      }
+      PushMessages();
+    }
+    SendRpcOk(id, nlohmann::json{{"ok", true}});
+    return;
+  }
+  if (method == "messages.dismiss-all") {
+    messages_ = nlohmann::json::array();
+    PushMessages();
+    SendRpcOk(id, nlohmann::json{{"ok", true}});
+    return;
+  }
+  if (method == "toasts.list") {
+    SendRpcOk(id, toasts_);
+    return;
+  }
+  if (method == "toasts.clear") {
+    toasts_ = nlohmann::json::array();
+    PushToasts();
+    SendRpcOk(id, nlohmann::json{{"ok", true}});
+    return;
+  }
+  if (method == "connection.reconnect") {
+    if (!serverUrl_.empty()) ReconnectConnection();
+    SendRpcOk(id, nlohmann::json{{"ok", true}});
+    return;
+  }
+  if (method == "system.shutdown" || method == "system.restart") {
+    const bool restart = method == "system.restart";
+    StartPowerTask(restart, true, false, id, uiGeneration_, restart ? "restart" : "shutdown");
+    return;
+  }
+  SendRpcError(id, "未知方法：" + method);
+}

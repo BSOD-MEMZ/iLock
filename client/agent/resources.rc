@@ -1,0 +1,5 @@
+#include "resource.h"
+
+// Embedded tray/window icon. Compiled together with resources.rc by windres
+// (the path is resolved from client/agent, where build.ps1 runs).
+IDI_APP ICON "../src/renderer/icon.ico"

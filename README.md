@@ -1,20 +1,30 @@
 # iLock · 教室一体机管理系统
 
-一套用于**课堂纪律管理**的教室电脑集中控制系统：Python 服务端提供 Web 管理面板，
-Electron 学生端运行在学生机上，两者通过 WebSocket 实时通信。
+一套用于**课堂纪律管理**的教室电脑集中控制系统：Python 服务端提供 Web 管理面板；
+学生机常驻一个轻量的原生 C++ 托盘代理，Electron 只在锁屏、设置或老师消息弹窗时按需启动。
+服务端只与原生代理通过 WebSocket 通信，Electron 进程不连接服务器。
 
 > 定位：在课间 / 自习等时段自动锁定学生机屏幕，让老师可以集中查看每台学生机的实时画面、
 > 发送通知、远程开关机，并在学生访问受限网站时静默告警（不拦截、不让学生察觉）。
+> 注：网站警报的服务端规则与旧版实现仍保留，但当前 C++ 最小客户端首版尚未迁移学生端的后台采集。
 
 ```
 ┌──────────────────────────┐      HTTP / WebSocket      ┌───────────────────────────┐
-│  Python 服务端           │  ◄──────────────────────►   │  Electron 学生端          │
-│  FastAPI + uvicorn       │                             │  iLockClient.exe          │
-│  · /api/* 管理接口       │   ws://server/ws/admin      │  · 锁屏 / 解锁             │
-│  · /ws/client 学生端     │   ws://server/ws/client     │  · 实时画面（按需采集）     │
-│  · 管理面板静态页面       │                             │  · 浏览器历史 / DNS 监测    │
-│  SQLite (data/ilock.db)  │                             │  · Windows Toast 捕获      │
-└──────────────────────────┘                             └───────────────────────────┘
+│  Python 服务端           │  ◄──────────────────────►   │  iLockAgent.exe (C++17)   │
+│  FastAPI + uvicorn       │   ws://server/ws/admin      │  常驻托盘代理              │
+│  · /api/* 管理接口       │   ws://server/ws/client     │  · 连接、离线排程、锁屏状态 │
+│  · 管理面板静态页面       │                             │  · 托盘、设置同步、画面采集 │
+│  SQLite (data/ilock.db)  │                             │  · 按需启停 Electron       │
+└──────────────────────────┘                             └────────────┬──────────────┘
+                                                                      │ 命名管道
+                                                                      ▼
+                                                         ┌───────────────────────────┐
+                                                         │  iLockClient.exe (Electron)│
+                                                         │  仅在锁屏/设置/消息时运行   │
+                                                         │  · 锁屏、bouncer、解锁      │
+                                                         │  · 设置、老师消息弹窗       │
+                                                         │  · 不连接服务器             │
+                                                         └───────────────────────────┘
 ```
 
 ## 功能一览
@@ -27,11 +37,12 @@ Electron 学生端运行在学生机上，两者通过 WebSocket 实时通信。
 | 远程控制 | 锁定 / 解锁（可设临时解锁时长）、远程关机、远程重启、禁用设备、删除设备记录 |
 | 学生密码解锁 | 管理员设置 4~64 位纯数字解锁密码；学生在锁屏界面通过 LineageOS 风格 PIN 键盘/密码输入后临时解锁，并自动通知管理员 |
 | 请求解锁 | 锁屏 PIN 界面底部的「紧急呼叫」位替换为「请求解锁」；按下后服务端生成高优先级 `unlock_request` 事件并通知管理员，管理员可在通知中心一键「允许解锁」 |
-| 网站警报 | 管理员维护域名规则；学生机静默检测浏览器历史、DNS 缓存与窗口标题，命中后上报，**不拦截访问、不提示学生** |
+| 网站警报 | 服务端维护域名规则并在旧版学生端静默检测浏览器历史、DNS 缓存与窗口标题；命中后上报，**不拦截访问、不提示学生**。当前 C++ 最小客户端首版尚未接入该后台检测，见「已知限制」 |
 | 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常等事件记录；高危事件实时弹窗提醒 |
 | 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控 |
+| 原生学生端 | `iLockAgent.exe` 是唯一常驻进程：原生 C++17，无 GUI，负责托盘、WebSocket、离线计划与锁屏状态、设置同步、屏幕采集，以及按需启动/销毁 Electron UI；`iLockClient.exe` 仅在需要窗口时运行 |
 | 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 tablet split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 不透明通知卡、无 blur、无栏目标题/分组标题）、无通知时大时钟居中；通知支持滑动删除与展开/收起；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（无自造标题/图标/返回箭头、AOSP 形变 PIN 点与退格动画、Material You 键盘、紧急呼叫位替换为请求解锁）；锁屏 → bouncer 带过渡动画。全屏但不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；学生可自定义壁纸、组件、明暗主题、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
-| 系统通知展示 | 通过读取 Windows 通知数据库（`wpndatabase.db`）捕获 Toast 并展示在锁屏界面上，避免错过重要通知 |
+| 系统通知展示 | 旧版通过读取 Windows 通知数据库（`wpndatabase.db`）捕获 Toast 并展示在锁屏界面上；当前 C++ 最小客户端首版尚未接入，见「已知限制」 |
 
 ## 目录结构
 
@@ -53,13 +64,15 @@ ilock/
 │  ├─ requirements.txt
 │  ├─ start.bat                一键启动（创建 venv 并启动）
 │  └─ run.py
-├─ client/                     Electron 学生端
-│  ├─ src/main/                主进程：连接、锁屏窗口、截屏、Toast、Web 监测、系统操作、Windows 网络状态
+├─ client/                     Windows 学生端（原生代理 + 按需 Electron UI）
+│  ├─ agent/                   C++17 常驻托盘代理：WinHTTP WebSocket、离线计划、托盘、
+│  │                           屏幕采集、UI 进程管理；构建 `agent/bin/iLockAgent.exe`
+│  ├─ src/main/                按需 Electron UI 进程：窗口生命周期、命名管道客户端、系统操作/网络状态
 │  ├─ src/preload/             contextBridge 暴露的受限 API
 │  ├─ src/renderer/            锁屏、设置、老师消息弹窗
 │  ├─ src/shared/              壁纸预设、计划回退逻辑、黑名单匹配、Toast 解析
 │  ├─ tests/                   node --test 单元测试
-│  ├─ scripts/pack.js          离线打包脚本（生成 dist/ 并发布 zip 到服务端）
+│  ├─ scripts/pack.js          构建原生代理 + 离线打包（生成 dist/ 并发布 zip 到服务端）
 │  └─ package.json
 └─ tools/                      应用图标母版与生成脚本（tools/icons）、Material Web / Compose M3E 离线构建（tools/m3e）、UI 截图验证脚本（tools/ui，开发用）
 ```
@@ -104,12 +117,14 @@ py -3 -m venv .venv
 cd client
 npm install                    # 需要 Node 20+，依赖 electron 与 @electron/asar
 node node_modules/electron/install.js   # 若 electron.exe 尚未下载
-npm run pack                   # 生成 dist/iLockClient-win32-x64/ 与 zip，并复制到 server/static/downloads/
+npm run pack                   # 先生成 agent/bin/iLockAgent.exe，再生成 dist/ 与 zip 并复制到 server/static/downloads/
 ```
 
-> `pack.js` 使用本地已下载的 Electron 运行时（`node_modules/electron/dist`）离线组装，
-> 不需要再次联网下载 Electron。压缩包内的 `iLockClient.exe` 位于根目录。
-> 打包时会将 `src/renderer/icon.ico` 写入 `iLockClient.exe` 的资源，因此资源管理器、
+> 打包需要 PATH 中有 MinGW 兼容的 `g++`/`clang++` 与 `windres`（LLVM-MinGW 可用）；
+> `pack.js` 每次都会重新编译原生代理。它使用本地已下载的 Electron 运行时
+> （`node_modules/electron/dist`）离线组装，不需要再次联网下载 Electron。
+> 压缩包根目录同时包含常驻的 `iLockAgent.exe` 与按需启动的 `iLockClient.exe`。
+> 打包时会将 `src/renderer/icon.ico` 写入两个 exe 的资源，因此资源管理器、
 > 任务栏与开始菜单快捷方式显示的都是 iLock 应用图标。
 
 把 `server/static/downloads/iLockClient-win32-x64.zip` 留在服务端即可（也可以直接在
@@ -129,8 +144,8 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 2. 以**管理员身份**运行时复制到 `C:\Program Files\iLockClient`（写入 HKLM 开机启动，所有用户可用）；
    没有管理员权限时安装到 `%LOCALAPPDATA%\Programs\iLockClient`（写入 HKCU 开机启动，仅当前用户）；
 3. 写入 `bootstrap.json`（服务器地址 + 安装密钥）——无需学生输入任何信息；
-4. 写入开机自启动（HKCU/HKLM 的 Run 项），创建开始菜单快捷方式；
-5. 静默启动 `iLockClient.exe --autostart`，客户端连接服务器后自动登记并出现在管理面板。
+4. 写入开机自启动（HKCU/HKLM 的 Run 项，指向 `iLockAgent.exe`），创建开始菜单快捷方式（指向 `iLockAgent.exe --settings`，再次点击会通知常驻代理打开设置）；
+5. 静默启动 `iLockAgent.exe` 常驻托盘；代理连接服务器后自动登记并出现在管理面板。Electron 不再随登录启动。
 
 安装密钥可在管理面板中「重置」，旧脚本会立即失效（已安装的客户端不受影响，会继续用设备密钥连接）。
 
@@ -139,7 +154,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 1. 登录管理面板（默认账号在控制台 / `initial_admin.txt`）。
 2. 在「系统设置」里先修改管理员密码（默认 `123456`）、检查**学生解锁密码**（默认 `123456`，必须为 4~64 位纯数字）和数据时区；在右上角「用户中心」可修改管理员用户名与头像。
 3. 在「锁定计划」里新建计划，例如「周一至周五 17:00 - 18:20」。
-4. 在「网站警报」里粘贴域名列表（每行一个，可直接贴网址，自动规范化）。
+4. 在「网站警报」里粘贴域名列表（每行一个，可直接贴网址，自动规范化）。注意：首版 C++ 最小客户端尚未接入该后台检测，见「已知限制」。
 5. 在「设备监控」中点击学生机卡片：右侧出现实时画面与设备属性；顶部工具栏可以全选、
    批量锁定/解锁/关机/重启、发送消息。
 6. 通知中心（铃铛 / 「通知中心」标签）集中展示掉线、解锁、网站警报等事件。
@@ -158,9 +173,18 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
   - 离线判定时间（秒，默认 25）
   - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度（默认 480，最高 640）与 JPEG 质量（默认 42，最高 50）；学生端还会强制把每帧缩放到高度不超过 500px 再发送
   - 锁屏寄语、学校名称、服务器对外地址
-- 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`client.log`、`wallpapers/`）。
+- 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。
 
 ## 设计说明
+
+### 最小客户端架构
+
+- **唯一常驻进程**：`iLockAgent.exe`（`client/agent/`，C++17、无可见窗口、静态链接运行库）负责托盘、WebSocket 连接与重连、离线计划计算、锁屏状态、预置配置/偏好同步、屏幕采集、解锁请求、远程关机/重启和界面进程生命周期。它只依赖 Windows 系统 DLL，不再依赖 Electron 或 Node。
+- **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。
+- **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
+- **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录。安装脚本同时校验并停止/替换两个进程，同时清理旧版 `iLockClient` 的登录启动项。
+- **包与 UI 通信**：`iLockClient.exe` 始终通过固定管道连接；初次连接发送 `ui-hello`，代理按 `info → conn → lock → config → prefs → messages → toasts` 顺序发送快照，再发送排队的 `open lock / settings / message` 命令。UI 的 `prefs.set` 会写回代理，托盘开关与设置窗口共享同一份状态。
+- **首版暂未迁移**：旧版常驻 Electron 里的「读取 Windows 通知数据库展示系统 Toast」和「浏览器历史 / DNS 缓存 / 前台窗口网站警报」没有搬进 C++ 代理；这两项后台能力当前不可用，网页警报服务端规则与接口仍保留。详见「已知限制」。
 
 ### 界面设计
 
@@ -197,35 +221,25 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 
 - 管理面板只在**监控页可见且管理员订阅**时才向学生端发送 `screen:start`；
   取消订阅、关闭页面或隐藏标签页都会发送 `screen:stop`。
-- 学生端用 `desktopCapturer` 抓取主屏缩略图（JPEG），通过 WebSocket 传给服务端，
-  服务端只转发给正在订阅该设备的浏览器连接。
+- 原生代理用 GDI 抓取主屏缩略图并用 GDI+ 编码为 JPEG，通过 WebSocket 传给服务端；
+  服务端只转发给正在订阅该设备的浏览器连接。当前首版只采集主显示器。
 - 这样设计是把 WebSocket 通道当传输层，画面渲染和管理都在管理员浏览器里完成，
   学生端不提供任何可被学生直接利用的远程控制通道。
 
-### 网站警报（只看不拦）
+### 旧版后台监测（首版未迁移）
 
-- 学生端每 10 秒扫描：Chromium 系浏览器（Edge / Chrome / Brave / 360 / QQ 浏览器等）的
-  `History` 数据库、Firefox 的 `places.sqlite`、Windows DNS 缓存以及当前前台窗口标题/进程名。
-- 命中规则后通过 WebSocket 上报 `web:report`；服务端做 10 分钟同设备同域名的去重。
-- **不会**修改 hosts/防火墙/DNS，不拦截任何访问，也不在学生端显示任何与监测有关的界面。
-- 规则匹配（服务端与学生端实现一致）：
-  - `bilibili.com` 匹配自身及所有子域名（`www.bilibili.com`、`live.bilibili.com`）
-  - 不匹配 `notbilibili.com` 或 `bilibili.com.evil.cn`
-  - 输入时会自动去掉协议、路径、`www.` 与 `*.`；不含点号的条目会被忽略
-- 局限性：无痕模式不会留下历史记录（但访问行为通常仍会出现在 DNS 缓存或窗口标题中，
-  浏览器私密窗口的标题也会被读到）；不同浏览器的数据库格式可能随版本变化，监测失败时静默跳过。
+旧版常驻 Electron 还包含两项后台服务，当前 C++ 最小客户端尚未迁移：
 
-### 系统通知捕获
+- **网站警报**：每 10 秒扫描 Chromium 系浏览器（Edge / Chrome / Brave / 360 / QQ 浏览器等）的
+  `History` 数据库、Firefox 的 `places.sqlite`、Windows DNS 缓存以及当前前台窗口标题/进程名；
+  命中规则后通过 WebSocket 上报 `web:report`。它不会修改 hosts/防火墙/DNS，不拦截访问，
+  也不在学生端显示任何监测界面。服务端规则与上报去重逻辑仍可用，缺的是学生端采集。
+- **系统通知捕获**：只读打开 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`，
+  读取 `Notification` 表中 `Type='toast'` 的记录，解析 Toast XML 与来源应用，展示在锁屏
+  「系统通知」卡片/右上角小提示中。
 
-- 学生端通过 Node 内置的 `node:sqlite` 只读打开当前用户的通知数据库：
-  `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`，读取 `Notification` 表中
-  `Type='toast'` 的记录，解析其中的 Toast XML（`<text>` 元素）与来源应用。
-- 只读取启动后新到达的通知；按通知 Tag 去重；保留 30 分钟，最多 30 条。
-- 在锁屏界面「系统通知」卡片中展示；收到新通知时在锁屏右上角弹出 6.5 秒的小提示，
-  点击可关闭。
-- 若数据库被系统短暂锁定，会跳过本轮、下轮重试；不可用时静默降级。
-- 说明：这是读取 Windows 通知记录，不是系统级的 `UserNotificationListener`（后者只对打包的
-  UWP/MSIX 应用开放），因此**不需要**额外安装 winsdk 也能工作。
+代理已保留 `toasts` 快照/RPC 和 `webMonitor` 配置的数据结构，后续可作为周期任务接入；
+首版目前这两项功能不可用，也没有把 Node 的 `node:sqlite` 打包进原生代理。
 
 ### 锁屏界面与防作弊边界
 
@@ -256,9 +270,20 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 cd server
 .\.venv\Scripts\python.exe -m pytest
 
-# 学生端
+# 学生端渲染/共享逻辑
 cd client
 npm test
+
+# C++ 原生代理（需要 LLVM-MinGW 或 MinGW 的 g++/windres 在 PATH）
+cd agent
+powershell -ExecutionPolicy Bypass -File build.ps1 -Tests
+node tests/mock_ui.js
+node tests/integration_test.js
+node tests/enrollment_test.js
+
+# 打包学生端（会重新编译 agent，并把两个 exe 一起放进 dist 与 server/static/downloads）
+cd ..
+npm run pack
 
 # 界面截图验证（需要 Edge + 一个运行中的服务端）
 cd tools/ui
@@ -282,7 +307,10 @@ python tools/make_icon.py
 
 ## 已知限制
 
-- 学生端只支持 Windows 10/11 x64；Toast 捕获与 DNS 缓存查询依赖 Windows。
+- 学生端只支持 Windows 10/11 x64。
+- 当前 C++ 最小客户端首版**尚未迁移**网页警报（浏览器历史 / DNS 缓存 / 前台窗口标题）和系统 Toast 捕获，因此锁屏上的「系统通知」卡片不会出现，网站警报也不会产生新的学生端上报。服务端相应接口与旧版功能说明仍保留。
+- 首版屏幕采集只覆盖主显示器；面向锁定/安全桌面或多显示器的采集尚未验证。
+- 打包后的 `iLockAgent.exe` 与 `iLockClient.exe` 必须放在同一目录；代理按相对路径启动 UI，安装脚本负责这个布局。
 - 服务端默认使用 HTTP（没有内置 TLS）；跨不可信网络请加反向代理。
 - 远程关机/重启依赖 `shutdown.exe`，需要运行学生端的 Windows 用户有权限；执行后学生机断线，
   服务端会以 180 秒（关机）/150 秒（重启）的宽限期将其视为预期离线，不产生掉线告警。

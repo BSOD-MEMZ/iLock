@@ -26,6 +26,19 @@ function copyDir(src, dest) {
   }
 }
 
+function buildAgent() {
+  // The C++ tray agent is the resident part of the student client. Build it
+  // for every package so the bundled binary can never drift from its sources.
+  const script = path.join(ROOT, "agent", "build.ps1");
+  if (!fs.existsSync(script)) throw new Error("native agent build script missing: " + script);
+  execFileSync("powershell.exe", [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+  ], { cwd: path.join(ROOT, "agent"), stdio: "inherit" });
+  const exe = path.join(ROOT, "agent", "bin", "iLockAgent.exe");
+  if (!fs.existsSync(exe)) throw new Error("native agent was not produced: " + exe);
+  return exe;
+}
+
 async function embedExeIcon(exePath, icoPath) {
   // Electron's stock executable still carries the Electron icon. Replace its
   // icon group with the iLock ico so Explorer, the taskbar and Start-menu
@@ -50,6 +63,7 @@ async function main() {
   if (!fs.existsSync(path.join(ELECTRON_DIST, "electron.exe"))) {
     throw new Error("electron runtime missing; run `node node_modules/electron/install.js` in client/ first");
   }
+  const agentExe = buildAgent();
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
   copyDir(ELECTRON_DIST, APP_DIR);
@@ -62,6 +76,10 @@ async function main() {
   );
   const resources = path.join(APP_DIR, "resources");
   fs.rmSync(path.join(resources, "default_app.asar"), { force: true });
+  // The agent looks for iLockClient.exe next to itself; both binaries share the
+  // install root, matching the installer and bootstrap.json layout.
+  fs.copyFileSync(agentExe, path.join(APP_DIR, "iLockAgent.exe"));
+  console.log("agent:", path.join(APP_DIR, "iLockAgent.exe"), fs.statSync(agentExe).size);
   // Trim Chromium's locale packs down to the languages the app and its users
   // need. Missing locales fall back to en-US; dropping the other 50+ packs
   // removes ~45 MB of files and ~12 MB from the download zip.

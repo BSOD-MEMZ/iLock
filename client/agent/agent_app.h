@@ -1,0 +1,267 @@
+#pragma once
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <deque>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <nlohmann/json.hpp>
+
+#include "capture.h"
+#include "config.h"
+#include "connection.h"
+#include "system_helpers.h"
+#include "tray.h"
+#include "ui_ipc.h"
+#include "ui_process.h"
+
+// Central coordinator. All mutable application state is touched only from the
+// window's message-loop thread; worker threads communicate through PostMessage.
+class AgentApp {
+ public:
+  AgentApp();
+  ~AgentApp();
+  AgentApp(const AgentApp&) = delete;
+  AgentApp& operator=(const AgentApp&) = delete;
+
+  bool Initialize(HINSTANCE instance, bool requestSettings);
+
+ private:
+  struct ServerConfig {
+    nlohmann::json schedules = nlohmann::json::array();
+    std::string timezone = "Asia/Shanghai";
+    std::string lockNotice;
+    std::string schoolName = "iLock 课堂";
+    bool unlockEnabled = false;
+    int unlockDurationMinutes = 15;
+    int unlockPinLength = 6;
+    nlohmann::json webMonitor = nullptr;
+  };
+
+  struct LockState {
+    bool locked = false;
+    std::string source = "none";
+    nlohmann::json scheduleId = nullptr;
+    nlohmann::json scheduleName = nullptr;
+    nlohmann::json scheduleEnd = nullptr;
+    std::string overrideState;
+    std::string overrideUntil;
+    nlohmann::json nextChangeAt = nullptr;
+    nlohmann::json nextLocked = nullptr;
+  };
+
+  struct LocalUnlock {
+    bool present = false;
+    std::string overrideUntil;
+    std::string setAt;
+    bool synced = false;
+  };
+
+  struct PendingUnlock {
+    bool active = false;
+    std::string requestId;
+    nlohmann::json rpcId;
+    uint64_t uiGeneration = 0;
+  };
+
+  struct ConnStateMessage {
+    Connection::State state = Connection::State::Disconnected;
+    std::string error;
+  };
+
+  struct PowerTask {
+    bool restart = false;
+    bool fromRpc = false;
+    bool fromServer = false;
+    nlohmann::json rpcId;
+    uint64_t uiGeneration = 0;
+    std::string action;
+  };
+
+  struct PowerResultMessage {
+    PowerTask task;
+    bool ok = false;
+    std::string error;
+  };
+
+  static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+  LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
+
+  // initialization
+  bool CreateMainWindow(HINSTANCE instance);
+  void ResolveLaunchConfig(const BootstrapConfig& boot);
+  void LoadScheduleCache();
+  void LoadLocalUnlock();
+  void SetupTray();
+
+  // state / files
+  std::string StateString(const char* key) const;
+  void SaveState();
+  void SavePrefs();
+  void UpdateHelloStore();
+  nlohmann::json BuildHelloJson();
+  nlohmann::json BuildInfoJson();
+  nlohmann::json BuildConnJson();
+  nlohmann::json BuildLockJson();
+  nlohmann::json BuildConfigJson();
+  void UpdateTrayStatus();
+  std::wstring TrayTitle() const;
+  bool TrayAlwaysOnTop() const;
+  bool TrayKeepFocus() const;
+  void OnTrayToggleAlwaysOnTop(bool value);
+  void OnTrayToggleKeepFocus(bool value);
+
+  // connection
+  void ApplyConnectionState(Connection::State state, const std::string& error, bool forceEvent);
+  void ReconnectConnection();
+  bool IsConnectedNow() const;
+  std::string ConnStateName() const;
+  void HandleWelcome(const nlohmann::json& msg);
+  void HandleServerMessage(const nlohmann::json& msg);
+  void HandleServerError(const std::string& code, const std::string& message);
+  void HandleIncomingMessage(const nlohmann::json& msg);
+  void HandleRemoteCommand(const nlohmann::json& msg);
+  void ApplyServerConfig(const nlohmann::json& cfg, bool updateLock);
+  void ApplyServerLockState(const nlohmann::json& state, bool updateLock);
+
+  // lock state
+  LockState ComputeLockState(int64_t now);
+  nlohmann::json PublicLockJson(const LockState& state) const;
+  void UpdateLockState();
+  void ScheduleNextLockTimer();
+  void ReportStateIfChanged();
+  void OnReportTimer();
+  void OnReportRetryTimer();
+  void OnBecameLocked();
+  void OnBecameUnlocked();
+  bool LocalUnlockActive(int64_t now) const;
+  void PerformAccidentUnlock();
+  void FlushAccidentUnlock();
+  void OnAccidentTimeout();
+  void OnAccidentRetryTimer();
+  void OnAccidentResult(const nlohmann::json& msg);
+  void ClearLocalUnlock();
+  void PersistLocalUnlock();
+
+  // UI process + pipe
+  void EnsureUi();
+  void EvaluateUiNeeds();
+  void RequestOpenLock();
+  void OpenSettings();
+  void OpenMessagePopup(const nlohmann::json& message);
+  void OnUiPipeConnected(DWORD clientPid);
+  void OnUiPipeDisconnected();
+  void HandleUiMessage(const std::string& line);
+  void HandleUiHello(const nlohmann::json& msg);
+  void HandleUiWindows(const nlohmann::json& msg);
+  void OnUiWatch();
+  void ArmUiExitGrace();
+  void CancelUiExitTimers();
+  void OnUiExitGrace();
+  void OnUiForceKill();
+  void OnUiDisconnectGrace();
+  bool ShouldUiExitNow() const;
+
+  // UI outbound
+  bool SendUi(const nlohmann::json& msg);
+  void SendUiEvent(const char* type, const nlohmann::json& data);
+  void SendSnapshotsToUi();
+  void FlushPendingUiCommands();
+  void PushInfo();
+  void PushConn();
+  void PushConfig();
+  void PushPrefs();
+  void PushMessages();
+  void PushToasts();
+
+  // RPC
+  void HandleUiRpc(const nlohmann::json& msg);
+  void SendRpcOk(const nlohmann::json& id, const nlohmann::json& result);
+  void SendRpcError(const nlohmann::json& id, const std::string& error);
+  void SendUnlockRpcFailure(const nlohmann::json& id, const std::string& error);
+  void ClearPendingUnlock();
+  void ClearPendingUnlockRequest();
+  void HandleUnlockResult(const nlohmann::json& msg);
+  void HandleUnlockRequestResult(const nlohmann::json& msg);
+
+  // messages / power
+  void StartPowerTask(bool restart, bool fromRpc, bool fromServer, const nlohmann::json& rpcId,
+                      uint64_t uiGeneration, const std::string& action);
+  void OnPowerResultMessage(PowerResultMessage* message);
+
+  // timers / lifecycle
+  void OnTimer(UINT_PTR timerId);
+  void RequestQuit();
+  void Shutdown(bool sendUiQuit);
+
+  // --------------------------------------------------------------- fields --
+  HINSTANCE instance_ = nullptr;
+  HWND hwnd_ = nullptr;
+  Config::Paths paths_;
+  nlohmann::json state_ = nlohmann::json::object();
+  nlohmann::json prefs_ = nlohmann::json::object();
+  HostInfo host_;
+  std::string machineId_;
+  std::string windowsVersion_;
+  std::string serverUrl_;
+  std::string enrollmentKey_;
+  ServerConfig serverConfig_;
+
+  LockState lockState_;
+  LockState serverState_;
+  bool hasServerState_ = false;
+  bool lockInitialized_ = false;
+  nlohmann::json lastPublicLock_ = nullptr;
+  bool lastPublicLockValid_ = false;
+
+  LocalUnlock localUnlock_;
+  bool accidentSyncing_ = false;
+  std::string accidentRequestId_;
+  bool accidentRetryTimerActive_ = false;
+
+  bool reportTimerActive_ = false;
+  bool reportRetryTimerActive_ = false;
+  bool lastReportedKnown_ = false;
+  bool lastReportedLocked_ = false;
+  std::string lastReportedReason_;
+
+  Connection::State connState_ = Connection::State::Disconnected;
+  std::string connError_;
+  std::shared_ptr<HelloStore> hello_;
+  std::unique_ptr<Connection> connection_;
+  std::unique_ptr<ScreenStreamer> streamer_;
+  std::unique_ptr<UiPipe> pipe_;
+  std::unique_ptr<UiProcess> uiProcess_;
+  std::unique_ptr<TrayIcon> tray_;
+
+  bool uiPipeConnected_ = false;
+  bool uiReady_ = false;
+  uint64_t uiGeneration_ = 0;
+  std::string uiVersion_;
+  bool windowsKnown_ = false;
+  bool windowsLock_ = false;
+  bool windowsSettings_ = false;
+  bool windowsMessage_ = false;
+  bool pendingLockOpen_ = false;
+  bool pendingSettingsOpen_ = false;
+  std::deque<nlohmann::json> pendingMessages_;
+  DWORD spawnedUiPid_ = 0;
+  uint64_t spawnedUiAt_ = 0;
+  bool spawnedUiConnected_ = false;
+  uint64_t lastUiSpawnAttemptTick_ = 0;
+
+  PendingUnlock pendingUnlock_;
+  PendingUnlock pendingUnlockRequest_;
+
+  nlohmann::json messages_ = nlohmann::json::array();
+  nlohmann::json toasts_ = nlohmann::json::array();
+
+  UINT taskbarCreatedMessage_ = 0;
+  bool quitting_ = false;
+  bool shutdownDone_ = false;
+};

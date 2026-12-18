@@ -4,10 +4,12 @@
   "version": "0.1.0",
   "private": true,
   "description": "iLock 教室学生端",
-  "main": "src/main/index.js",
+  "main": "src/main/ui.js",
   "author": "iLock",
   "scripts": {
     "start": "electron .",
+    "agent:build": "powershell -NoProfile -ExecutionPolicy Bypass -File agent/build.ps1",
+    "agent:test": "powershell -NoProfile -ExecutionPolicy Bypass -File agent/build.ps1 -Tests",
     "test": "node --test tests/shared.test.js",
     "pack": "node scripts/pack.js"
   },

@@ -17,6 +17,7 @@ const api = {
   page: PAGE,
   app: {
     info: () => ipcRenderer.invoke("app:info"),
+    onUpdated: (handler) => subscribe("info:updated", handler),
   },
   network: {
     status: () => ipcRenderer.invoke("network:status"),
@@ -63,7 +64,7 @@ const api = {
   },
   connection: {
     reconnect: () => ipcRenderer.invoke("connection:reconnect"),
-    setServer: (url) => ipcRenderer.invoke("connection:set-server", url),
+    setServer: (url, enrollmentKey) => ipcRenderer.invoke("connection:set-server", String(url || ""), String(enrollmentKey || "")),
     onState: (handler) => subscribe("conn:state", handler),
   },
   config: {

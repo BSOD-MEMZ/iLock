@@ -149,9 +149,15 @@ function handleAgentLine(line) {
   switch (msg.type) {
     case "info":
       state.info = msg.data && typeof msg.data === "object" ? msg.data : {};
+      broadcast("info:updated", state.info);
       break;
     case "conn":
       state.conn = msg.data && typeof msg.data === "object" ? msg.data : state.conn;
+      if (state.info && typeof state.info === "object") {
+        state.info.connected = Boolean(state.conn.connected);
+        if (state.conn.serverUrl) state.info.serverUrl = state.conn.serverUrl;
+      }
+      broadcast("conn:state", state.conn);
       break;
     case "lock": {
       const next = msg.data && typeof msg.data === "object" ? msg.data : {};
@@ -693,6 +699,8 @@ function registerIpc() {
     isDev: IS_DEV,
     locked: Boolean(state.lock.locked),
     prefs: state.prefs,
+    connState: state.conn.state || "",
+    connError: state.conn.error || null,
   }));
   ipcMain.handle("network:status", () => getNetworkStatus());
   ipcMain.handle("lock:state", () => state.lock);
@@ -816,13 +824,24 @@ function registerIpc() {
     return state.prefs;
   });
   ipcMain.handle("connection:reconnect", async () => {
-    try { await agentResult("connection.reconnect", {}); return true; }
-    catch (e) { return false; }
+    try { await agentResult("connection.reconnect", {}); return { ok: true }; }
+    catch (e) { return { ok: false, error: e.message || "重连失败" }; }
   });
-  ipcMain.handle("connection:set-server", () => ({
-    ok: false,
-    error: "服务器地址由安装命令配置，请在服务端重新生成安装包",
-  }));
+  ipcMain.handle("connection:set-server", async (event, url, enrollmentKey) => {
+    try {
+      const result = await agentResult("connection.set-server", {
+        serverUrl: String(url || ""),
+        enrollmentKey: String(enrollmentKey || ""),
+      });
+      if (result && result.serverUrl) {
+        state.info.serverUrl = result.serverUrl;
+        state.conn.serverUrl = result.serverUrl;
+      }
+      return result && typeof result === "object" ? result : { ok: true };
+    } catch (e) {
+      return { ok: false, error: e.message || "保存服务器地址失败" };
+    }
+  });
   ipcMain.handle("wallpaper:pick-local", async () => {
     const res = await dialog.showOpenDialog(settingsWindowAlive() ? settingsWindow : lockWindowAlive() ? lockWindow : undefined, {
       title: "选择壁纸图片",

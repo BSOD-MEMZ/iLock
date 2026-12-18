@@ -52,7 +52,10 @@ function bridgeInit(data) {
   const lock = data.locked ? data.lockState : { locked: false, source: 'none', schoolName: data.lockState.schoolName, licenseNotice: data.lockState.licenseNotice };
   let messageListener = null;
   const api = {
-    app: { info: async () => ({ connected: true, serverUrl: 'http://192.168.1.10:8000', deviceId: 'demo', deviceName: 'STUDENT-PC' }) },
+    app: {
+      info: async () => ({ connected: true, serverUrl: 'http://192.168.1.10:8000', deviceId: 'demo', deviceName: 'STUDENT-PC', connState: 'connected', connError: null }),
+      onUpdated: () => {},
+    },
     prefs: {
       get: async () => JSON.parse(JSON.stringify(data.prefs)),
       set: async (p) => { data.prefs = JSON.parse(JSON.stringify(p)); return JSON.parse(JSON.stringify(p)); },
@@ -72,7 +75,11 @@ function bridgeInit(data) {
     },
     toasts: { list: async () => (data.empty ? [] : JSON.parse(JSON.stringify(data.toasts))), onUpdated: () => {} },
     config: { onUpdated: () => {} },
-    connection: { onState: () => {}, reconnect: async () => {} },
+    connection: {
+      onState: () => {},
+      reconnect: async () => ({ ok: true }),
+      setServer: async (url, key) => ({ ok: true, serverUrl: String(url || ''), credentialsReset: false, bootstrapUpdated: null }),
+    },
     window: { setCursorEvents: () => {}, closeSettings: () => {}, onPowerAction: () => {} },
     settings: { request: () => {} },
     network: { status: async () => ({ kind: data.networkKind || 'wifi', internet: true, signal: data.networkSignal || 3 }) },

@@ -554,8 +554,23 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
     return;
   }
   if (method == "connection.reconnect") {
-    if (!serverUrl_.empty()) ReconnectConnection();
+    if (serverUrl_.empty()) {
+      SendRpcError(id, "请先配置服务器地址");
+      return;
+    }
+    ReconnectConnection();
     SendRpcOk(id, nlohmann::json{{"ok", true}});
+    return;
+  }
+  if (method == "connection.set-server") {
+    std::string error;
+    nlohmann::json result;
+    if (!ConfigureServer(ju::String(params, "serverUrl", ""), ju::String(params, "enrollmentKey", ""),
+                         result, error)) {
+      SendRpcError(id, error.empty() ? "保存服务器地址失败" : error);
+      return;
+    }
+    SendRpcOk(id, result);
     return;
   }
   if (method == "system.shutdown" || method == "system.restart") {

@@ -110,6 +110,7 @@ node tests/integration_test.js  # mock WebSocket server + mock UI: lock/unlock,
                                 # messages, unlock RPCs, screen, heartbeat,
                                 # reconnect, fatal error, clean shutdown
 node tests/enrollment_test.js   # auth_invalid -> re-enroll with enrollmentKey
+node tests/server_config_test.js # connection.set-server: preserve creds, reject bad URL, switch server
 ```
 
 `tests/wm_close_agent.ps1` posts `WM_CLOSE` to the hidden tray window so the Node
@@ -132,3 +133,9 @@ exercise the spawn/terminate path end to end.
   the documented RPC shape.
 - The agent only terminates UI processes it spawned or adopted after checking
   the executable path; a UI it did not start is only asked to quit.
+- `connection.set-server` is the one runtime reconfiguration path. It writes
+  `state.json`, best-effort updates an existing `bootstrap.json`, and rebuilds
+  the WinHTTP connection. Supplying an enrollment key forces re-enrollment;
+  changing from one configured server to another clears old credentials and the
+  old key. Setting the first server URL while device credentials already exist
+  keeps them, which lets a directly started build recover its old identity.

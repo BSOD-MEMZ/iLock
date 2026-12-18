@@ -147,6 +147,33 @@ void AgentApp::LoadLocalUnlock() {
   localUnlock_.synced = ju::Bool(saved, "synced", false);
 }
 
+void AgentApp::CreateConnection() {
+  connection_ = std::make_unique<Connection>(
+      serverUrl_, hello_,
+      [this](Connection::State state, const std::string& error) {
+        auto* message = new ConnStateMessage();
+        message->state = state;
+        message->error = error;
+        if (!PostMessageW(hwnd_, WM_APP_CONN_STATE, 0, reinterpret_cast<LPARAM>(message))) delete message;
+      },
+      [this](const std::string& payload) {
+        auto* message = new std::string(payload);
+        if (!PostMessageW(hwnd_, WM_APP_SERVER_MESSAGE, 0, reinterpret_cast<LPARAM>(message))) delete message;
+      });
+}
+
+void AgentApp::DrainConnectionMessages() {
+  // A server switch drops the old Connection object. Messages its callback
+  // already posted must not leak into the new server session.
+  MSG msg;
+  while (PeekMessageW(&msg, hwnd_, WM_APP_CONN_STATE, WM_APP_CONN_STATE, PM_REMOVE)) {
+    delete reinterpret_cast<ConnStateMessage*>(msg.lParam);
+  }
+  while (PeekMessageW(&msg, hwnd_, WM_APP_SERVER_MESSAGE, WM_APP_SERVER_MESSAGE, PM_REMOVE)) {
+    delete reinterpret_cast<std::string*>(msg.lParam);
+  }
+}
+
 bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   instance_ = instance;
   paths_ = Config::ResolvePaths();
@@ -205,18 +232,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
 
   hello_ = std::make_shared<HelloStore>();
   UpdateHelloStore();
-  connection_ = std::make_unique<Connection>(
-      serverUrl_, hello_,
-      [this](Connection::State state, const std::string& error) {
-        auto* message = new ConnStateMessage();
-        message->state = state;
-        message->error = error;
-        if (!PostMessageW(hwnd_, WM_APP_CONN_STATE, 0, reinterpret_cast<LPARAM>(message))) delete message;
-      },
-      [this](const std::string& payload) {
-        auto* message = new std::string(payload);
-        if (!PostMessageW(hwnd_, WM_APP_SERVER_MESSAGE, 0, reinterpret_cast<LPARAM>(message))) delete message;
-      });
+  CreateConnection();
 
   pipe_ = std::make_unique<UiPipe>(hwnd_, WM_APP_UI_CONNECTED, WM_APP_UI_DISCONNECTED, WM_APP_UI_MESSAGE);
   pipe_->Start();
@@ -455,6 +471,98 @@ void AgentApp::ReconnectConnection() {
   if (serverUrl_.empty() || !connection_) return;
   ApplyConnectionState(Connection::State::Connecting, connError_, true);
   connection_->reconnectNow();
+}
+
+bool AgentApp::ConfigureServer(const std::string& rawServerUrl, const std::string& rawEnrollmentKey,
+                               nlohmann::json& result, std::string& error) {
+  const std::string url = Config::NormalizeServerUrl(rawServerUrl);
+  const std::string key = TrimAscii(rawEnrollmentKey);
+  if (url.empty()) {
+    error = "请输入服务器地址";
+    return false;
+  }
+  if (!StartsWithNoCase(url, "http://") && !StartsWithNoCase(url, "https://")) {
+    error = "服务器地址必须以 http:// 或 https:// 开头";
+    return false;
+  }
+  if (url.find_first_of(" \t\r\n") != std::string::npos) {
+    error = "服务器地址不能包含空白字符";
+    return false;
+  }
+  if (url.size() > 2048) {
+    error = "服务器地址过长";
+    return false;
+  }
+
+  const bool urlChanged = url != serverUrl_;
+  const bool hadConfiguredUrl = !serverUrl_.empty();
+  const bool keyProvided = !key.empty();
+  // When the server changes, credentials issued by the previous server cannot
+  // be reused. An explicitly supplied installation key is also a request to
+  // re-enroll, even if the URL itself did not change. Going from "no server" to
+  // a server deliberately keeps existing credentials: they may be valid
+  // leftovers from a bootstrap/CLI configuration, which is the common
+  // direct-start case this field exists for.
+  const bool clearCredentials = keyProvided || (urlChanged && hadConfiguredUrl);
+  const bool clearStoredKey = urlChanged && hadConfiguredUrl && !keyProvided;
+
+  serverUrl_ = url;
+  state_["serverUrl"] = url;
+  if (keyProvided) {
+    enrollmentKey_ = key;
+    state_["enrollmentKey"] = key;
+  } else if (clearStoredKey) {
+    enrollmentKey_.clear();
+    state_["enrollmentKey"] = "";
+  }
+  if (clearCredentials) {
+    state_["deviceId"] = "";
+    state_["deviceSecret"] = "";
+  }
+  SaveState();
+  UpdateHelloStore();
+
+  // If the installer put a bootstrap.json next to the agent, keep it in sync so
+  // a manual configuration survives restarts. A standard user may not be able
+  // to write into Program Files; the state file above is still authoritative
+  // for this process, and the result tells the UI when the bootstrap write
+  // failed.
+  bool bootstrapPresent = false;
+  bool bootstrapUpdated = false;
+  {
+    nlohmann::json boot;
+    if (Config::ReadJsonFile(paths_.bootstrapFile, boot) && boot.is_object()) {
+      bootstrapPresent = true;
+      boot["serverUrl"] = serverUrl_;
+      if (keyProvided) boot["enrollmentKey"] = enrollmentKey_;
+      else if (clearStoredKey) boot.erase("enrollmentKey");
+      bootstrapUpdated = Config::WriteJsonFile(paths_.bootstrapFile, boot, 2);
+      if (!bootstrapUpdated) Log::Info("server config: bootstrap.json could not be updated");
+    }
+  }
+
+  KillTimer(hwnd_, TIMER_AUTH_RECONNECT);
+  ClearPendingUnlock();
+  ClearPendingUnlockRequest();
+  if (streamer_) streamer_->Stop();
+  if (connection_) {
+    connection_->shutdown();
+    connection_.reset();
+  }
+  DrainConnectionMessages();
+  hasServerState_ = false;
+  lastReportedKnown_ = false;
+  CreateConnection();
+  ApplyConnectionState(Connection::State::Connecting, "", true);
+  connection_->start();
+
+  Log::Info("server config set to " + serverUrl_ + (clearCredentials ? " (credentials reset)" : ""));
+  result = nlohmann::json::object();
+  result["ok"] = true;
+  result["serverUrl"] = serverUrl_;
+  result["credentialsReset"] = clearCredentials;
+  result["bootstrapUpdated"] = bootstrapPresent ? nlohmann::json(bootstrapUpdated) : nlohmann::json(nullptr);
+  return true;
 }
 
 void AgentApp::HandleWelcome(const nlohmann::json& msg) {

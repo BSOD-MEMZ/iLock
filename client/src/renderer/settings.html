@@ -16,7 +16,7 @@
         <img class="st-mark" src="icon.svg" alt="" width="40" height="40">
         <div class="st-title">
           <strong>iLock 设置</strong>
-          <span id="st-device-label">本机外观与行为设置</span>
+          <span id="st-device-label">本机外观、连接与行为设置</span>
         </div>
       </div>
       <div class="st-status">
@@ -39,6 +39,10 @@
         <button class="st-tab" data-panel="behavior">
           <span class="st-tab-icon"><span class="mi mi-verified_user" style="font-size:23px" aria-hidden="true"></span></span>
           <span class="st-tab-label">行为</span>
+        </button>
+        <button class="st-tab" data-panel="connection">
+          <span class="st-tab-icon"><span class="mi mi-wifi" style="font-size:23px" aria-hidden="true"></span></span>
+          <span class="st-tab-label">连接</span>
         </button>
         <button class="st-tab" data-panel="status">
           <span class="st-tab-icon"><span class="mi mi-monitoring" style="font-size:23px" aria-hidden="true"></span></span>
@@ -182,6 +186,33 @@
               <md-outlined-button class="st-btn ghost sm" id="btn-quick-restart">重启计算机</md-outlined-button>
             </div>
             <p class="st-hint">这些操作会立即执行；如果锁屏中有提示，请确认后再操作。</p>
+          </md-elevated-card>
+        </section>
+
+        <!-- 服务器连接 -->
+        <section class="st-panel hidden" data-panel="connection">
+          <md-elevated-card class="st-section">
+            <h3>服务器地址</h3>
+            <div class="conn-form">
+              <div class="st-field">
+                <span>iLock 服务端地址（例如 http://192.168.1.10:8000）</span>
+                <md-outlined-text-field id="conn-url" type="url" aria-label="服务器地址" placeholder="http://192.168.1.10:8000"></md-outlined-text-field>
+              </div>
+              <div class="st-field">
+                <span>安装密钥（仅在重新登记本机时需要，可留空）</span>
+                <md-outlined-text-field id="conn-enroll-key" type="password" aria-label="安装密钥" placeholder="留空则沿用本机已有登记"></md-outlined-text-field>
+              </div>
+            </div>
+            <div class="row">
+              <md-filled-button class="st-btn primary sm" id="conn-save">保存并重连</md-filled-button>
+              <md-outlined-button class="st-btn ghost sm" id="conn-reconnect">立即重连</md-outlined-button>
+            </div>
+            <p class="st-hint" id="conn-result" role="status"></p>
+            <p class="st-hint">正常安装由服务端生成的安装脚本写入服务器地址；直接启动客户端或更换服务器时，可在这里填写。更换服务器或提示凭证无效时，请填写管理面板「安装学生端」中生成的安装密钥。</p>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>连接信息</h3>
+            <div class="kv-grid" id="conn-info"></div>
           </md-elevated-card>
         </section>
 

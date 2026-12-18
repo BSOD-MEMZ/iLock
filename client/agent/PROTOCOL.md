@@ -88,7 +88,8 @@ when its last reported window state had no settings/message windows.
 | `messages.dismiss-all` | `{}` | `{ok:true}` |
 | `toasts.list` | `{}` | array |
 | `toasts.clear` | `{}` | `{ok:true}` |
-| `connection.reconnect` | `{}` | `{ok:true}` |
+| `connection.reconnect` | `{}` | `{ok:true}` (error if no server URL) |
+| `connection.set-server` | `{serverUrl, enrollmentKey?}` | `{ok, serverUrl, credentialsReset, bootstrapUpdated}` — updates proxy config and reconnects immediately |
 | `system.shutdown` | `{}` | `{ok, error?}` |
 | `system.restart` | `{}` | `{ok, error?}` |
 

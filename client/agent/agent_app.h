@@ -117,8 +117,12 @@ class AgentApp {
   void OnTrayToggleKeepFocus(bool value);
 
   // connection
+  void CreateConnection();
+  void DrainConnectionMessages();
   void ApplyConnectionState(Connection::State state, const std::string& error, bool forceEvent);
   void ReconnectConnection();
+  bool ConfigureServer(const std::string& serverUrl, const std::string& enrollmentKey,
+                       nlohmann::json& result, std::string& error);
   bool IsConnectedNow() const;
   std::string ConnStateName() const;
   void HandleWelcome(const nlohmann::json& msg);

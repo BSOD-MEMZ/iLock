@@ -183,7 +183,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。
 - **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
 - **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录。安装脚本同时校验并停止/替换两个进程，同时清理旧版 `iLockClient` 的登录启动项。
-- **包与 UI 通信**：`iLockClient.exe` 始终通过固定管道连接；初次连接发送 `ui-hello`，代理按 `info → conn → lock → config → prefs → messages → toasts` 顺序发送快照，再发送排队的 `open lock / settings / message` 命令。UI 的 `prefs.set` 会写回代理，托盘开关与设置窗口共享同一份状态。
+- **包与 UI 通信**：`iLockClient.exe` 始终通过固定管道连接；初次连接发送 `ui-hello`，代理按 `info → conn → lock → config → prefs → messages → toasts` 顺序发送快照，再发送排队的 `open lock / settings / message` 命令。UI 的 `prefs.set` 会写回代理，托盘开关与设置窗口共享同一份状态；设置窗口的「连接」页通过 `connection.set-server` 更新代理的服务器地址并立即重连。
 - **首版暂未迁移**：旧版常驻 Electron 里的「读取 Windows 通知数据库展示系统 Toast」和「浏览器历史 / DNS 缓存 / 前台窗口网站警报」没有搬进 C++ 代理；这两项后台能力当前不可用，网页警报服务端规则与接口仍保留。详见「已知限制」。
 
 ### 界面设计
@@ -261,7 +261,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
   系统通知卡片均可开关；24 小时制、显示秒数、自定义短句。
 - **锁屏行为**：置顶显示、尽量保持焦点、查看解锁说明、快捷关机/重启。
 - **运行状态**：连接与设备信息、最近老师消息与系统通知。
-- 设置窗口不再提供「连接」与「应用」页；服务器地址由安装脚本 / `bootstrap.json` 下发。
+- **连接**：可手动填写服务器地址（例如直接启动打包目录、临时切换服务端），并可填写可选的安装密钥。没有配置服务器地址时，设置窗口会自动打开这一页；代理通过 `connection.set-server` 立即切换连接并把新地址写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）。正常安装仍由安装脚本下发服务器地址。设置窗口不再提供「应用」页。
 
 ## 测试
 
@@ -280,6 +280,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Tests
 node tests/mock_ui.js
 node tests/integration_test.js
 node tests/enrollment_test.js
+node tests/server_config_test.js
 
 # 打包学生端（会重新编译 agent，并把两个 exe 一起放进 dist 与 server/static/downloads）
 cd ..

@@ -85,7 +85,7 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-html {
+:root {
   color-scheme: light dark;
 
   /* ---------------------------------------------------------- SchemeExpressive.light */
@@ -273,7 +273,7 @@ html {
 }
 
 @media (prefers-color-scheme: dark) {
-  html {
+  :root {
     /* ---------------------------------------------------------- SchemeExpressive.dark */
     --md-sys-color-primary: #79d7c0;
     --md-sys-color-on-primary: #00382e;
@@ -330,7 +330,7 @@ html {
 /* Explicit appearance selection. `data-theme` is set on <html> by the admin
  * panel; it must outrank the OS preference above so the user can pick either
  * scheme independently. Remove the attribute to follow the system again. */
-:where(html[data-theme="light"]) {
+:root[data-theme="light"] {
   color-scheme: light;
   --md-sys-color-primary: #006b5a;
   --md-sys-color-on-primary: #ffffff;
@@ -383,7 +383,7 @@ html {
   --md-sys-elevation-level5: 0 8px 12px 6px rgba(0, 0, 0, .15), 0 4px 4px rgba(0, 0, 0, .3);
 }
 
-:where(html[data-theme="dark"]) {
+:root[data-theme="dark"] {
   color-scheme: dark;
   --md-sys-color-primary: #79d7c0;
   --md-sys-color-on-primary: #00382e;

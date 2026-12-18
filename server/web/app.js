@@ -69,8 +69,6 @@
     try { localStorage.setItem(THEME_KEY, value); } catch (e) {}
     if (value === "auto") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = value;
-    const themeEl = document.getElementById("m3e-theme");
-    if (themeEl) themeEl.scheme = value;
     updateThemeButton();
   }
 
@@ -106,8 +104,8 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-  // @m3e/web adapters keep the existing rendering code compact while every
-  // interactive control is a real @m3e/web component.
+  // Material Web adapters keep the existing rendering code compact while every
+  // interactive control is a real @material/web component.
   function stripClassToken(cls, token) {
     return String(cls || "").split(/\s+/).filter((x) => x && x !== token).join(" ");
   }
@@ -132,22 +130,6 @@
       }
     }
   }
-  function proxyControl(wrapper, control) {
-    wrapper._control = control;
-    for (const prop of ["value", "disabled", "readOnly"]) {
-      try {
-        Object.defineProperty(wrapper, prop, {
-          configurable: true,
-          get() { return control[prop]; },
-          set(v) { control[prop] = v; },
-        });
-      } catch (e) {}
-    }
-    wrapper.focus = (...args) => (typeof control.focus === "function" ? control.focus(...args) : undefined);
-    wrapper.blur = (...args) => (typeof control.blur === "function" ? control.blur(...args) : undefined);
-    wrapper.select = (...args) => (typeof control.select === "function" ? control.select(...args) : undefined);
-    return wrapper;
-  }
   const isIconElement = (node) => Boolean(node && node.nodeType === 1 && (String(node.tagName).toLowerCase() === "svg" || node.classList.contains("mi")));
   function createActionButton(origTag, attrs, children) {
     const rawClass = String(attrs.class || "");
@@ -161,24 +143,17 @@
     });
     const knownIconButton = classSet.has("modal-close") || classSet.has("sb-close") || classSet.has("bl-tag-x");
     const iconOnly = knownIconButton || (classSet.has("btn") && hasIcon && !hasText);
-    let tag = "m3e-button";
-    let variant = "text";
-    if (iconOnly) {
-      tag = "m3e-icon-button";
-    } else if (classSet.has("btn")) {
-      if (classSet.has("primary") || classSet.has("danger")) variant = "filled";
-      else if (classSet.has("ghost")) variant = "outlined";
-      else variant = "tonal";
-    }
+    let tag;
+    if (iconOnly) tag = "md-icon-button";
+    else if (classSet.has("btn")) {
+      if (classSet.has("primary") || classSet.has("danger")) tag = "md-filled-button";
+      else if (classSet.has("ghost")) tag = "md-outlined-button";
+      else tag = "md-filled-tonal-button";
+    } else tag = "md-text-button";
     const node = document.createElement(tag);
     applyAttrs(node, attrs);
-    if (tag === "m3e-button") {
-      if (!attrs.variant) node.setAttribute("variant", variant);
-      if (!attrs.size) node.setAttribute("size", classSet.has("xs") ? "extra-small" : "small");
-    } else if (!attrs.size) {
-      node.setAttribute("size", classSet.has("xs") ? "extra-small" : "small");
-    }
-    if (classSet.has("btn") && hasIcon && !hasText) node.classList.add("m3-icon-only");
+    if (tag === "md-text-button" && !classSet.has("btn")) node.classList.add("m3-inline-button");
+    if (iconOnly) node.classList.add("m3-icon-only");
     for (const c of children) {
       if (c === null || c === undefined || c === false) continue;
       if (!iconOnly && isIconElement(c)) c.setAttribute("slot", "icon");
@@ -194,55 +169,28 @@
     if (attrs.checked !== undefined) node.checked = Boolean(attrs.checked);
     return node;
   }
-  function createFormField(control, attrs, { labelText = "", controlId = "" } = {}) {
-    const wrapper = document.createElement("m3e-form-field");
-    wrapper.setAttribute("variant", "outlined");
-    const mapped = Object.assign({}, attrs);
-    const wrapperClass = stripClassToken(mapped.class, "input");
-    applyAttrs(wrapper, {
-      class: wrapperClass,
-      id: mapped.id,
-      style: mapped.style,
-      dataset: mapped.dataset,
-      "aria-label": mapped["aria-label"],
-    });
-    const id = controlId || mapped.id || "";
-    if (id) control.id = `${id}-input`;
-    if (labelText) {
-      const label = document.createElement("label");
-      label.setAttribute("slot", "label");
-      if (control.id) label.setAttribute("for", control.id);
-      label.textContent = labelText;
-      wrapper.append(label);
-    }
-    const controlAttrs = {};
-    for (const key of [
-      "type", "value", "placeholder", "name", "required", "autocomplete", "min", "max",
-      "minlength", "maxlength", "pattern", "inputmode", "readonly", "disabled", "step",
-      "rows", "spellcheck", "title", "aria-label",
-    ]) {
-      if (mapped[key] !== undefined) controlAttrs[key] = mapped[key];
-    }
-    applyAttrs(control, controlAttrs);
-    wrapper.append(control);
-    proxyControl(wrapper, control);
-    return wrapper;
-  }
   function createInputNode(attrs) {
     const type = attrs.type || "text";
-    if (type === "checkbox") return createChoiceInput("m3e-checkbox", attrs);
-    if (type === "radio") return createChoiceInput("m3e-radio", attrs);
-    if (type === "time") return createTimeField(attrs);
-    const control = document.createElement("input");
+    if (type === "checkbox") return createChoiceInput("md-checkbox", attrs);
+    if (type === "radio") return createChoiceInput("md-radio", attrs);
+    if (type === "time") {
+      const picker = document.createElement("m3e-time-picker");
+      const pickerAttrs = Object.assign({}, attrs);
+      delete pickerAttrs.type;
+      applyAttrs(picker, pickerAttrs);
+      return picker;
+    }
+    const node = document.createElement("md-outlined-text-field");
     const mapped = Object.assign({}, attrs);
+    mapped.class = stripClassToken(mapped.class, "input");
     if (["date", "datetime-local", "month", "week", "file", "color", "range"].includes(type)) mapped.type = "text";
     else mapped.type = type;
     const maxLength = mapped.maxlength ?? mapped.maxLength;
     delete mapped.maxlength;
     delete mapped.maxLength;
-    const wrapper = createFormField(control, mapped);
-    if (maxLength !== undefined && maxLength !== null) enforceMaxLength(wrapper, Number(maxLength));
-    return wrapper;
+    applyAttrs(node, mapped);
+    if (maxLength !== undefined && maxLength !== null) enforceMaxLength(node, Number(maxLength));
+    return node;
   }
   function enforceMaxLength(node, limit) {
     if (!Number.isFinite(limit) || limit < 0) return;
@@ -251,143 +199,50 @@
     });
   }
   function createTextareaNode(attrs) {
-    const control = document.createElement("textarea");
+    const node = document.createElement("md-outlined-text-field");
     const mapped = Object.assign({}, attrs);
+    mapped.class = stripClassToken(mapped.class, "input");
+    mapped.type = "textarea";
     if (mapped.rows === undefined) mapped.rows = /\bbl-textarea\b/.test(String(attrs.class || "")) ? 10 : 4;
     const maxLength = mapped.maxlength ?? mapped.maxLength;
     delete mapped.maxlength;
     delete mapped.maxLength;
-    const wrapper = createFormField(control, mapped);
-    if (maxLength !== undefined && maxLength !== null) enforceMaxLength(wrapper, Number(maxLength));
-    return wrapper;
+    applyAttrs(node, mapped);
+    if (maxLength !== undefined && maxLength !== null) enforceMaxLength(node, Number(maxLength));
+    return node;
   }
   function createSelectNode(attrs) {
-    const wrapper = document.createElement("m3e-form-field");
-    wrapper.setAttribute("variant", "outlined");
+    const node = document.createElement("md-outlined-select");
     const mapped = Object.assign({}, attrs);
-    applyAttrs(wrapper, {
-      class: stripClassToken(mapped.class, "input"),
-      id: mapped.id,
-      style: mapped.style,
-      dataset: mapped.dataset,
-      "aria-label": mapped["aria-label"],
-    });
-    const select = document.createElement("m3e-select");
-    for (const key of ["name", "disabled", "required", "value"]) {
-      if (mapped[key] !== undefined) {
-        try { select[key] = mapped[key]; } catch (e) {}
-        try { select.setAttribute(key, String(mapped[key])); } catch (e) {}
-      }
-    }
-    if (mapped["aria-label"]) select.setAttribute("aria-label", mapped["aria-label"]);
-    wrapper.append(select);
-    proxyControl(wrapper, select);
-    wrapper.append = (...nodes) => {
-      for (const item of nodes) select.append(item);
-      return wrapper;
-    };
-    return wrapper;
+    mapped.class = stripClassToken(mapped.class, "input");
+    applyAttrs(node, mapped);
+    return node;
   }
   function createOptionNode(attrs, children) {
-    const node = document.createElement("m3e-option");
+    const node = document.createElement("md-select-option");
     const text = children
       .map((c) => (c === null || c === undefined ? "" : (typeof c === "string" || typeof c === "number" ? String(c) : (c.textContent || ""))))
       .join("");
     const mapped = Object.assign({}, attrs);
     applyAttrs(node, mapped);
-    node.textContent = mapped.headline || text;
+    const headline = document.createElement("span");
+    headline.slot = "headline";
+    headline.textContent = mapped.headline || text;
+    node.append(headline);
     if (attrs.selected !== undefined) node.selected = Boolean(attrs.selected);
     return node;
   }
   function m3Chip(label, selected, attrs = {}) {
-    const node = document.createElement("m3e-filter-chip");
-    node.textContent = String(label ?? "");
+    const node = document.createElement("md-filter-chip");
+    node.setAttribute("label", label);
+    node.label = label;
     node.selected = Boolean(selected);
     applyAttrs(node, attrs);
     return node;
   }
   function selectedChip(container) {
     if (!container) return null;
-    return Array.from(container.querySelectorAll("m3e-filter-chip")).find((c) => c.selected) || null;
-  }
-  function enhanceFormFields(root = document) {
-    for (const field of root.querySelectorAll("m3e-form-field")) {
-      if (field._control) continue;
-      const control = field.querySelector("input, textarea, m3e-select");
-      if (control) proxyControl(field, control);
-    }
-  }
-  function parseTimeValue(value) {
-    const m = /^(\d{1,2}):(\d{1,2})$/.exec(String(value || "").trim());
-    if (!m) return { hour: 0, minute: 0 };
-    return {
-      hour: Math.max(0, Math.min(23, Number(m[1]) || 0)),
-      minute: Math.max(0, Math.min(59, Number(m[2]) || 0)),
-    };
-  }
-  function formatHourMinute(date) {
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  }
-  function createTimeField(attrs = {}) {
-    const label = attrs.label || attrs["aria-label"] || "时间";
-    const initial = parseTimeValue(attrs.value);
-    const initialText = `${String(initial.hour).padStart(2, "0")}:${String(initial.minute).padStart(2, "0")}`;
-    const baseId = attrs.id || `time-${Math.random().toString(36).slice(2, 9)}`;
-    const wrapper = document.createElement("div");
-    wrapper.className = "m3e-time-field";
-    if (attrs.id) wrapper.id = attrs.id;
-    if (attrs.class) wrapper.classList.add(...String(attrs.class).split(/\s+/).filter(Boolean));
-
-    const field = document.createElement("m3e-form-field");
-    field.setAttribute("variant", "outlined");
-    field.classList.add("m3e-time-form-field");
-    const labelEl = document.createElement("label");
-    labelEl.setAttribute("slot", "label");
-    labelEl.setAttribute("for", `${baseId}-input`);
-    labelEl.textContent = label;
-    const input = document.createElement("input");
-    input.id = `${baseId}-input`;
-    input.value = initialText;
-    input.autocomplete = "off";
-    input.setAttribute("inputmode", "numeric");
-    input.readOnly = true;
-    const suffix = document.createElement("m3e-icon-button");
-    suffix.setAttribute("slot", "suffix");
-    suffix.setAttribute("aria-label", `选择${label}`);
-    suffix.append(icon("schedule", 20));
-    const toggle = document.createElement("m3e-timepicker-toggle");
-    toggle.setAttribute("for", `${baseId}-picker`);
-    suffix.append(toggle);
-    field.append(labelEl, input, suffix);
-
-    const picker = document.createElement("m3e-timepicker");
-    picker.id = `${baseId}-picker`;
-    picker.setAttribute("variant", "modal");
-    picker.setAttribute("mode", "dial");
-    picker.setAttribute("format", "24");
-    picker.setAttribute("confirm-label", "确定");
-    picker.setAttribute("dismiss-label", "取消");
-    picker.setAttribute("dial-label", label);
-    picker.setAttribute("hour-label", "时");
-    picker.setAttribute("minute-label", "分");
-    picker.setAttribute("period-toggle-label", "上午/下午");
-    const syncPickerDate = () => {
-      const value = parseTimeValue(input.value);
-      const date = new Date();
-      date.setHours(value.hour, value.minute, 0, 0);
-      picker.date = date;
-    };
-    syncPickerDate();
-    suffix.addEventListener("click", syncPickerDate, true);
-    picker.addEventListener("change", () => {
-      if (picker.date) input.value = formatHourMinute(picker.date);
-      wrapper.dispatchEvent(new CustomEvent("change", { bubbles: true, detail: { value: input.value } }));
-    });
-
-    wrapper.append(field, picker);
-    proxyControl(wrapper, input);
-    return wrapper;
+    return Array.from(container.querySelectorAll("md-filter-chip")).find((c) => c.selected) || null;
   }
 
   const el = (tag, attrs, ...children) => {
@@ -400,9 +255,6 @@
     if (tag === "textarea") return createTextareaNode(attrs || {});
     if (tag === "select") return createSelectNode(attrs || {});
     if (tag === "option") return createOptionNode(attrs || {}, flat);
-    // `.field` blocks now hold custom m3e form fields, whose internal <label>
-    // must not be nested inside another <label>.
-    if (tag === "label" && /\bfield\b/.test(String((attrs && attrs.class) || ""))) tag = "div";
     const node = document.createElement(tag);
     applyAttrs(node, attrs);
     for (const c of flat) {
@@ -446,25 +298,12 @@
     return node;
   };
   function m3SearchField(attrs) {
-    const bar = document.createElement("m3e-search-bar");
-    bar.setAttribute("clearable", "");
-    bar.setAttribute("clear-label", "清空搜索");
-    const mapped = Object.assign({}, attrs || {});
-    const placeholder = mapped.placeholder || "";
-    delete mapped.placeholder;
-    applyAttrs(bar, mapped);
+    const field = document.createElement("md-outlined-text-field");
+    applyAttrs(field, attrs || {});
     const searchIcon = icon("search", 20);
-    searchIcon.setAttribute("slot", "leading");
-    const input = document.createElement("input");
-    input.slot = "input";
-    input.type = "text";
-    input.autocomplete = "off";
-    input.placeholder = placeholder;
-    if (mapped.id) input.id = `${mapped.id}-input`;
-    if (mapped["aria-label"]) input.setAttribute("aria-label", mapped["aria-label"]);
-    bar.append(searchIcon, input);
-    proxyControl(bar, input);
-    return bar;
+    searchIcon.setAttribute("slot", "leading-icon");
+    field.append(searchIcon);
+    return field;
   }
 
   function fmtTime(iso) {
@@ -582,18 +421,25 @@
   let modalCloseFn = null;
   function openModal({ title, body, footer, width = "", onClose, dismissable = true }) {
     if (modalCloseFn) closeModal();
-    const dialog = document.createElement("m3e-dialog");
+    const dialog = document.createElement("md-dialog");
     dialog.className = `modal ${width}`.trim();
-    dialog.setAttribute("close-label", "关闭");
-    if (dismissable) dialog.setAttribute("dismissible", "");
-    else dialog.setAttribute("disable-close", "");
+    const head = document.createElement("div");
+    head.className = "dialog-headline";
+    head.setAttribute("slot", "headline");
     const titleEl = document.createElement("span");
     titleEl.className = "dialog-title";
-    titleEl.setAttribute("slot", "header");
     titleEl.textContent = title;
-    dialog.append(titleEl);
+    head.append(titleEl);
+    if (dismissable) {
+      head.append(el("button", {
+        class: "modal-close", type: "button", "aria-label": "关闭",
+        onclick: () => closeModal(),
+      }, icon("x", 20)));
+    }
+    dialog.append(head);
     if (body) {
       if (body.classList) body.classList.add("modal-body");
+      if (body.setAttribute) body.setAttribute("slot", "content");
       dialog.append(body);
     }
     if (footer) {
@@ -613,13 +459,13 @@
       if (onClose) onClose();
     };
     dialog.addEventListener("closed", finish);
+    dialog.addEventListener("cancel", (e) => { if (!dismissable) e.preventDefault(); });
     document.querySelector("#modal-root").append(dialog);
     modalCloseFn = () => {
       if (!dialog.isConnected) return;
-      if (dialog.open) dialog.hide("dismiss").then(finish).catch(finish);
-      else finish();
+      if (dialog.open) { dialog.quick = true; dialog.close("dismiss").catch(finish); } else finish();
     };
-    dialog.show().then(() => enhanceFormFields(dialog)).catch(() => {});
+    dialog.show().catch(() => {});
     return dialog;
   }
   function closeModal() {
@@ -878,11 +724,7 @@
     if (view === "settings") { openSettingsModal(); return; }
     state.view = view;
     try { localStorage.setItem("ilock.view", view); } catch (e) {}
-    $$("#tabs .tab").forEach((b) => {
-      const active = b.dataset.view === view;
-      b.classList.toggle("active", active);
-      b.selected = active;
-    });
+    $$("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
     ["monitor", "schedules", "blocklist", "messages", "events"].forEach((v) => {
       $("#view-" + v).classList.toggle("hidden", v !== view);
     });
@@ -915,11 +757,11 @@
         el("div", { class: "stats", id: "stat-row" }),
         el("div", { class: "monitor-bar" },
           el("div", { class: "search-box" }, m3SearchField({ id: "dev-search", type: "search", placeholder: "搜索名称 / IP / 主机名…" })),
-          el("m3e-filter-chip-set", { class: "m3-chip-set", id: "dev-filter", "aria-label": "筛选设备" },
-            m3Chip("全部", true, { "data-filter": "all", value: "all" }),
-            m3Chip("在线", false, { "data-filter": "online", value: "online" }),
-            m3Chip("离线", false, { "data-filter": "offline", value: "offline" }),
-            m3Chip("锁定中", false, { "data-filter": "locked", value: "locked" })
+          el("md-chip-set", { class: "m3-chip-set", id: "dev-filter" },
+            m3Chip("全部", true, { "data-filter": "all" }),
+            m3Chip("在线", false, { "data-filter": "online" }),
+            m3Chip("离线", false, { "data-filter": "offline" }),
+            m3Chip("锁定中", false, { "data-filter": "locked" })
           ),
           el("label", { class: "checkline" }, el("input", { type: "checkbox", id: "chk-live-all" }), "实时画面")
         ),
@@ -929,14 +771,10 @@
       );
       monitorBuilt = true;
       $("#dev-search").addEventListener("input", () => renderDeviceGrid());
-      $("#dev-filter").addEventListener("change", () => {
-        const set = $("#dev-filter");
-        if (set && !selectedChip(set)) {
-          const all = set.querySelector('m3e-filter-chip[data-filter="all"]');
-          if (all) all.selected = true;
-        }
+      $$("#dev-filter md-filter-chip").forEach((b) => b.addEventListener("click", () => {
+        $$("#dev-filter md-filter-chip").forEach((x) => { x.selected = x === b; });
         renderDeviceGrid();
-      });
+      }));
       $("#chk-live-all").addEventListener("change", (e) => {
         if (e.target.checked) subscribeAllScreens(); else stopScreenStreaming();
         renderDeviceGrid();
@@ -961,12 +799,10 @@
     );
   }
   function statTile(label, value, sub, cls) {
-    return el("m3e-card", { class: `stat ${cls}`, variant: "filled" },
-      el("div", { class: "stat-content" },
-        el("div", { class: "label m3e-type-title-small" }, label),
-        el("div", { class: "value m3e-type-display-small-emphasized" }, String(value)),
-        el("div", { class: "sub m3e-type-body-small" }, sub)
-      )
+    return el("md-filled-card", { class: `stat ${cls}` },
+      el("div", { class: "label m3e-type-title-small" }, label),
+      el("div", { class: "value m3e-type-display-small-emphasized" }, String(value)),
+      el("div", { class: "sub m3e-type-body-small" }, sub)
     );
   }
   function filteredDevices() {
@@ -999,7 +835,7 @@
     grid.classList.toggle("selecting", state.checked.size > 0);
     if (!state.deviceOrder.length) {
       empty.innerHTML = "";
-      empty.append(el("m3e-card", { variant: "outlined", class: "empty" },
+      empty.append(el("md-outlined-card", { class: "empty" },
         el("div", { class: "ico" }, icon("monitor", 28)),
         el("h3", { class: "m3e-type-headline-small-emphasized" }, "还没有学生机接入"),
         el("p", {}, "点击右上角「安装学生端」获取安装命令，在学生机上运行后会自动出现在这里。")
@@ -1008,7 +844,7 @@
     }
     if (!list.length) {
       empty.innerHTML = "";
-      empty.append(el("m3e-card", { variant: "outlined", class: "empty" },
+      empty.append(el("md-outlined-card", { class: "empty" },
         el("h3", { class: "m3e-type-headline-small-emphasized" }, "没有匹配的设备"),
         el("p", {}, "尝试清空搜索关键词或切换筛选条件。")
       ));
@@ -1018,7 +854,7 @@
     for (const d of list) grid.append(deviceCard(d));
   }
   function deviceCard(d) {
-    const card = el("m3e-card", { variant: "outlined", class: `device-card ${state.selectedId === d.id ? "selected" : ""} ${state.checked.has(d.id) ? "checked" : ""}`, dataset: { id: d.id } });
+    const card = el("md-outlined-card", { class: `device-card ${state.selectedId === d.id ? "selected" : ""} ${state.checked.has(d.id) ? "checked" : ""}`, dataset: { id: d.id } });
     const check = el("input", { type: "checkbox", class: "card-check", "aria-label": `选择 ${d.name}` });
     check.checked = state.checked.has(d.id);
     check.addEventListener("click", (e) => e.stopPropagation());
@@ -1466,14 +1302,17 @@
     const titleInput = el("input", { class: "input", type: "text", maxlength: "80", placeholder: "例如：请同学们保持安静" });
     const bodyInput = el("textarea", { class: "input", style: "min-height:96px;resize:vertical", maxlength: "500", placeholder: "消息内容（可选）" });
     let level = "info";
-    const levelWrap = el("m3e-filter-chip-set", { class: "level-picker m3-chip-set", "aria-label": "重要程度" });
+    const levelWrap = el("md-chip-set", { class: "level-picker m3-chip-set" });
     for (const [val, label] of Object.entries(LEVEL_LABELS)) {
-      levelWrap.append(m3Chip(label, val === level, { "data-level": val, value: val }));
+      const b = m3Chip(label, val === level, {
+        "data-level": val,
+        onclick: () => {
+          level = val;
+          $$("md-filter-chip", levelWrap).forEach((x) => { x.selected = x.dataset.level === val; });
+        },
+      });
+      levelWrap.append(b);
     }
-    levelWrap.addEventListener("change", () => {
-      const selected = selectedChip(levelWrap);
-      if (selected) level = selected.dataset.level;
-    });
     const targetWrap = el("div", {});
     let targets = preselected && preselected.length ? new Set(preselected) : null;
     function renderTargets() {
@@ -1539,9 +1378,9 @@
           el("button", { class: "btn primary", onclick: () => sendMessageModal() }, icon("send", 14), "新建消息")
         ),
         el("div", { class: "msg-compose-wrap" },
-          el("m3e-card", { variant: "outlined", class: "panel panel-pad", id: "msg-quick" }),
-          el("m3e-card", { variant: "outlined", class: "panel panel-pad", id: "msg-history" }),
-          el("m3e-card", { variant: "outlined", class: "panel panel-pad msg-manual", id: "msg-manual" },
+          el("md-outlined-card", { class: "panel panel-pad", id: "msg-quick" }),
+          el("md-outlined-card", { class: "panel panel-pad", id: "msg-history" }),
+          el("md-outlined-card", { class: "panel panel-pad msg-manual", id: "msg-manual" },
             el("h3", { class: "m3e-type-title-medium-emphasized" }, "自定义消息"),
             el("p", { class: "muted" }, "可以向指定学生机发送包含标题与正文的通知，学生端会弹出消息卡片。"),
             el("button", { class: "btn primary sm", onclick: () => sendMessageModal() }, icon("send", 14), "新建消息")
@@ -1612,14 +1451,14 @@
     const content = $("#schedules-content");
     content.innerHTML = "";
     if (!state.schedules.length) {
-      content.append(el("m3e-card", { variant: "outlined", class: "empty" },
+      content.append(el("md-outlined-card", { class: "empty" },
         el("div", { class: "ico" }, icon("calendar", 28)),
         el("h3", { class: "m3e-type-headline-small-emphasized" }, "还没有锁定计划"),
         el("p", {}, "创建第一个计划，例如「每周一至五 17:00 - 18:20 自动锁屏」。")
       ));
       return;
     }
-    const wrap = el("m3e-card", { variant: "outlined", class: "panel" });
+    const wrap = el("md-outlined-card", { class: "panel" });
     const table = el("table", { class: "table" });
     table.append(el("thead", {}, el("tr", {},
       el("th", {}, "计划名称"), el("th", {}, "星期"), el("th", {}, "时间段"), el("th", {}, "状态"),
@@ -1662,15 +1501,14 @@
     const s = existing || { name: "", days: [1, 2, 3, 4, 5], startTime: "17:00", endTime: "18:20", enabled: true, deviceIds: null };
     const nameInput = el("input", { class: "input", type: "text", maxlength: "60", value: s.name, placeholder: "例如：晚自习 / 放学后锁定" });
     const daysState = new Set((s.days || []).map(Number));
-    const dayWrap = el("m3e-filter-chip-set", { class: "day-picker m3-chip-set", "aria-label": "重复星期", multi: true });
+    const dayWrap = el("md-chip-set", { class: "day-picker m3-chip-set" });
     const dayBtns = [];
     DAY_LABELS.forEach((label, i) => {
-      const b = m3Chip(label, daysState.has(i + 1), { value: String(i + 1) });
+      const b = m3Chip(label, daysState.has(i + 1));
+      b.addEventListener("click", () => {
+        if (b.selected) daysState.add(i + 1); else daysState.delete(i + 1);
+      });
       dayBtns.push(b); dayWrap.append(b);
-    });
-    dayWrap.addEventListener("change", () => {
-      daysState.clear();
-      dayBtns.forEach((b, i) => { if (b.selected) daysState.add(i + 1); });
     });
     const quick = el("div", { style: "display:flex;gap:6px;margin-top:8px;flex-wrap:wrap" });
     for (const [label, list] of [["工作日", [1, 2, 3, 4, 5]], ["每天", [1, 2, 3, 4, 5, 6, 7]], ["周末", [6, 7]]]) {
@@ -1679,9 +1517,14 @@
         dayBtns.forEach((b, i) => { b.selected = daysState.has(i + 1); });
       } }, label));
     }
-    const startInput = createTimeField({ id: "schedule-start", label: "开始时间", value: s.startTime });
-    const endInput = createTimeField({ id: "schedule-end", label: "结束时间", value: s.endTime });
-    const enabledToggle = el("input", { type: "checkbox" }); enabledToggle.checked = s.enabled !== false;    const enabledWrap = el("label", { class: "checkline" }, enabledToggle, "启用该计划");
+    const startInput = document.createElement("m3e-time-picker");
+    startInput.setAttribute("label", "开始时间");
+    startInput.value = s.startTime;
+    const endInput = document.createElement("m3e-time-picker");
+    endInput.setAttribute("label", "结束时间");
+    endInput.value = s.endTime;
+    const enabledToggle = el("input", { type: "checkbox" }); enabledToggle.checked = s.enabled !== false;
+    const enabledWrap = el("label", { class: "checkline" }, enabledToggle, "启用该计划");
     // device scope
     let scopeAll = !(s.deviceIds && s.deviceIds.length);
     let scopeSet = new Set(s.deviceIds || []);
@@ -1781,9 +1624,9 @@
         ),
         el("div", { class: "bl-layout" },
           el("div", {},
-            el("m3e-card", { variant: "outlined", class: "panel panel-pad" },
+            el("md-outlined-card", { class: "panel panel-pad" },
               el("div", { style: "display:flex;align-items:center;gap:10px;margin-bottom:12px" },
-                el("m3e-switch", { id: "bl-enabled", "aria-label": "启用网站访问监测" }),
+                el("md-switch", { id: "bl-enabled", "aria-label": "启用网站访问监测" }),
                 el("span", { style: "font-weight:600" }, "启用网站访问监测"),
                 el("span", { class: "spacer", style: "flex:1" }),
                 el("span", { class: "tag-inline", id: "bl-count" })
@@ -1796,17 +1639,17 @@
               ),
               el("div", { class: "bl-saved", id: "bl-saved" })
             ),
-            el("m3e-card", { variant: "outlined", class: "panel panel-pad", style: "margin-top:16px", id: "bl-preview-panel" })
+            el("md-outlined-card", { class: "panel panel-pad", style: "margin-top:16px", id: "bl-preview-panel" })
           ),
           el("div", {},
-            el("m3e-card", { variant: "outlined", class: "panel panel-pad" },
+            el("md-outlined-card", { class: "panel panel-pad" },
               el("h3", { class: "m3e-type-title-medium-emphasized", style: "margin:0 0 10px" }, "工作原理"),
               el("div", { class: "step" }, el("span", { class: "num" }, "1"), el("div", {}, el("h4", {}, "学生端本机检测"), el("p", {}, "学生端每 10 秒读取一次本机 Edge / Chrome 的浏览历史，并检查系统 DNS 缓存与窗口标题，匹配到的域名会立即上报。"))),
               el("div", { class: "step" }, el("span", { class: "num" }, "2"), el("div", {}, el("h4", {}, "只看不拦、无感上报"), el("p", {}, "整个过程不修改网络设置、不拦截访问、不弹出任何提示。学生端界面上不会出现与监测有关的标识。"))),
               el("div", { class: "step" }, el("span", { class: "num" }, "3"), el("div", {}, el("h4", {}, "通知中心与桌面提醒"), el("p", {}, "命中规则后，管理面板会立刻收到「学生机访问了受限网站」通知，同一台机器对同一网站 10 分钟内只提醒一次。"))),
               el("div", { class: "hint" }, "说明：无痕模式下不会留下浏览历史记录，但访问时仍可能出现在 DNS 缓存与窗口标题中。")
             ),
-            el("m3e-card", { variant: "outlined", class: "panel panel-pad", style: "margin-top:16px" },
+            el("md-outlined-card", { class: "panel panel-pad", style: "margin-top:16px" },
               el("h3", { class: "m3e-type-title-medium-emphasized", style: "margin:0 0 8px" }, "匹配规则"),
               el("p", { class: "hint", style: "margin:0 0 8px" }, "• 规则填写域名后缀，可自动去掉 http://、路径与 www.。"),
               el("p", { class: "hint", style: "margin:0 0 8px" }, "• 例如 bilibili.com 会命中 bilibili.com 以及所有子域名。"),
@@ -1821,7 +1664,7 @@
     const ta = $("#bl-textarea");
     if (ta && document.activeElement !== ta) ta.value = (state.blocklist.patterns || []).join("\n");
     const chk = $("#bl-enabled");
-    if (chk) chk.checked = state.blocklist.enabled !== false;
+    if (chk) chk.selected = state.blocklist.enabled !== false;
     updateBlocklistCount();
     renderBlocklistSaved();
     renderBlocklistPreview();
@@ -1892,7 +1735,7 @@
         message: "规则列表为空，保存后将不会有任何网站触发警报。确定继续吗？",
         confirmText: "继续保存",
         onConfirm: async () => {
-          const res = await api("/api/blocklist", { method: "PUT", body: { enabled: $("#bl-enabled").checked, patterns: [] } });
+          const res = await api("/api/blocklist", { method: "PUT", body: { enabled: $("#bl-enabled").selected, patterns: [] } });
           state.blocklist = { enabled: res.enabled, patterns: res.patterns, updatedAt: res.updatedAt };
           renderBlocklist();
           toast("已保存", "规则列表已清空。", "success", 2200);
@@ -1902,7 +1745,7 @@
     }
     const btn = $("#bl-save"); btn.disabled = true;
     try {
-      const res = await api("/api/blocklist", { method: "PUT", body: { enabled: $("#bl-enabled").checked, patterns: p.patterns } });
+      const res = await api("/api/blocklist", { method: "PUT", body: { enabled: $("#bl-enabled").selected, patterns: p.patterns } });
       state.blocklist = { enabled: res.enabled, patterns: res.patterns, updatedAt: res.updatedAt };
       const ta = $("#bl-textarea"); if (ta) ta.value = res.patterns.join("\n");
       renderBlocklist();
@@ -1939,7 +1782,7 @@
           el("div", { class: "spacer" }),
           el("button", { class: "btn ghost sm", onclick: () => markAllRead() }, "全部标为已读")
         ),
-        el("m3e-filter-chip-set", { class: "m3-chip-set event-filter", id: "event-filter", "aria-label": "通知筛选" }),
+        el("md-chip-set", { class: "m3-chip-set event-filter", id: "event-filter" }),
         el("div", { class: "event-list", id: "event-list" }),
         el("div", { style: "text-align:center;margin-top:16px" },
           el("button", { class: "btn ghost sm hidden", id: "events-more", onclick: () => loadEvents(true) }, "加载更多")
@@ -1947,13 +1790,15 @@
       );
       const fw = $("#event-filter");
       for (const [key, label] of EVENT_FILTERS) {
-        fw.append(m3Chip(label, key === state.eventFilter, { "data-ef": key, value: key }));
+        fw.append(m3Chip(label, key === state.eventFilter, {
+          "data-ef": key,
+          onclick: () => {
+            state.eventFilter = key;
+            $$("#event-filter md-filter-chip").forEach((chip) => { chip.selected = chip.dataset.ef === key; });
+            renderEventList();
+          },
+        }));
       }
-      fw.addEventListener("change", () => {
-        const selected = selectedChip(fw);
-        if (selected) state.eventFilter = selected.dataset.ef;
-        renderEventList();
-      });
       eventsBuilt = true;
     }
     renderEventList();
@@ -1988,7 +1833,7 @@
     list.innerHTML = "";
     const filtered = state.events.filter((ev) => eventInFilter(ev, state.eventFilter));
     if (!filtered.length) {
-      list.append(el("m3e-card", { variant: "outlined", class: "empty" },
+      list.append(el("md-outlined-card", { class: "empty" },
         el("div", { class: "ico" }, icon("shield", 28)),
         el("h3", { class: "m3e-type-headline-small-emphasized" }, "暂时没有通知"),
         el("p", {}, "一切看起来都很安静。学生机掉线、解锁、访问受限网站时会第一时间出现在这里。")
@@ -2245,7 +2090,9 @@
   // ------------------------------------------------------------ profile menu
   function closeProfileMenu() {
     const menu = $("#profile-menu");
-    if (menu && menu.isOpen) menu.hide();
+    if (menu && menu.open) menu.open = false;
+    const trigger = $("#btn-profile");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
   }
   function openPasswordModal() {
     const oldPw = el("input", { class: "input", type: "password", autocomplete: "current-password" });
@@ -2300,7 +2147,7 @@
     $("#login-form").addEventListener("submit", submitLogin);
     $("#login-form").addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
-      if (e.target && e.target.closest && e.target.closest("m3e-button, m3e-icon-button, button")) return;
+      if (e.target && e.target.closest && e.target.closest("md-filled-button, md-outlined-button, button")) return;
       e.preventDefault();
       submitLogin(e);
     });
@@ -2312,6 +2159,13 @@
     });
     $("#btn-settings").addEventListener("click", () => openSettingsModal());
     $("#btn-theme").addEventListener("click", () => applyTheme(resolvedTheme() === "dark" ? "light" : "dark"));
+    $("#btn-profile").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const menu = $("#profile-menu");
+      menu.open = !menu.open;
+      $("#btn-profile").setAttribute("aria-expanded", String(menu.open));
+    });
+    $("#profile-menu").addEventListener("closed", () => $("#btn-profile").setAttribute("aria-expanded", "false"));
     $("#menu-change-password").addEventListener("click", () => { closeProfileMenu(); openPasswordModal(); });
     $("#menu-logout").addEventListener("click", () => { closeProfileMenu(); doLogout(); });
     window.addEventListener("beforeunload", () => {
@@ -2332,13 +2186,12 @@
   let sidebarRefreshAt = 0;
   function renderSidebarIfIdle() {
     const active = document.activeElement;
-    if (active && ["INPUT", "TEXTAREA", "SELECT", "M3E-SELECT", "M3E-SWITCH", "M3E-SLIDER"].includes(active.tagName)) return;
+    if (active && ["INPUT", "TEXTAREA", "SELECT", "MD-OUTLINED-TEXT-FIELD", "MD-OUTLINED-SELECT", "MD-SWITCH", "MD-SLIDER"].includes(active.tagName)) return;
     if (Date.now() - sidebarRefreshAt < 14000) return;
     sidebarRefreshAt = Date.now();
     renderSidebar();
   }
 
-  enhanceFormFields();
   applyTheme(storedTheme());
   try {
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {

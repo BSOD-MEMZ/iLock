@@ -11,127 +11,128 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <m3e-theme id="m3e-theme" color="#6750a4" variant="expressive" scheme="auto" motion="expressive">
-    <div id="login-screen" class="login-screen">
-      <div class="login-shell">
-        <section class="login-hero" aria-labelledby="login-hero-title">
-          <span class="login-kicker">iLock Classroom</span>
-          <h2 id="login-hero-title" class="m3e-type-display-large-emphasized">把课堂，<br>还给课堂。</h2>
-          <p class="login-lede m3e-type-body-large">让设备安静下来，让注意力回到讲台与书本。教室一体机的锁定、消息与安全，都在一个界面里。</p>
-          <div class="login-feature-row">
-            <span class="login-feature">实时画面</span>
-            <span class="login-feature">定时锁定</span>
-            <span class="login-feature">静默监测</span>
-          </div>
-        </section>
+  <div id="login-screen" class="login-screen">
+    <div class="login-shell">
+      <section class="login-hero" aria-labelledby="login-hero-title">
+        <span class="login-kicker">iLock Classroom</span>
+        <h2 id="login-hero-title" class="m3e-type-display-large-emphasized">把课堂，<br>还给课堂。</h2>
+        <p class="login-lede m3e-type-body-large">让设备安静下来，让注意力回到讲台与书本。教室一体机的锁定、消息与安全，都在一个界面里。</p>
+        <div class="login-feature-row">
+          <span class="login-feature">实时画面</span>
+          <span class="login-feature">定时锁定</span>
+          <span class="login-feature">静默监测</span>
+        </div>
+      </section>
 
-        <m3e-card class="login-card" variant="elevated" aria-labelledby="login-title">
-          <div class="login-card-inner">
-            <div class="login-brand">
-              <img class="brand-mark brand-mark-lg" src="icon.svg" alt="" width="56" height="56">
-              <div>
-                <span class="login-card-eyebrow m3e-type-label-medium">管理控制台</span>
-                <h1 id="login-title" class="m3e-type-headline-large-emphasized">欢迎回来</h1>
-              </div>
+      <md-elevated-card class="login-card" aria-labelledby="login-title">
+        <div class="login-card-inner">
+          <div class="login-brand">
+            <img class="brand-mark brand-mark-lg" src="icon.svg" alt="" width="56" height="56">
+            <div>
+              <span class="login-card-eyebrow m3e-type-label-medium">管理控制台</span>
+              <h1 id="login-title" class="m3e-type-headline-large-emphasized">欢迎回来</h1>
             </div>
-            <form id="login-form" novalidate>
-              <div class="field">
-                <m3e-form-field id="login-username" variant="outlined">
-                  <label slot="label" for="login-username-input">管理员账号</label>
-                  <input id="login-username-input" name="username" type="text" autocomplete="username" placeholder="请输入管理员账号" required>
-                </m3e-form-field>
-              </div>
-              <div class="field">
-                <m3e-form-field id="login-password" variant="outlined">
-                  <label slot="label" for="login-password-input">密码</label>
-                  <input id="login-password-input" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
-                </m3e-form-field>
-              </div>
-              <p id="login-error" class="form-error hidden"></p>
-              <m3e-button variant="filled" type="submit" class="btn primary block login-submit" id="login-submit">登录管理面板</m3e-button>
-            </form>
-            <p class="login-foot">首次启动时，初始账号和密码会显示在服务端控制台中。</p>
           </div>
-        </m3e-card>
-      </div>
-    </div>
-
-    <div id="app" class="app hidden">
-      <header class="commandbar">
-        <div class="brand">
-          <img class="brand-mark" src="icon.svg" alt="" width="40" height="40">
-          <div class="brand-text">
-            <span class="brand-eyebrow">iLock 管理控制台</span>
-            <strong id="brand-school" class="brand-school">教室一体机管理系统</strong>
-          </div>
+          <form id="login-form" novalidate>
+            <div class="field">
+              <md-outlined-text-field id="login-username" name="username" type="text" autocomplete="username" label="管理员账号" placeholder="请输入管理员账号" required></md-outlined-text-field>
+            </div>
+            <div class="field">
+              <md-outlined-text-field id="login-password" name="password" type="password" autocomplete="current-password" label="密码" placeholder="请输入密码" required></md-outlined-text-field>
+            </div>
+            <p id="login-error" class="form-error hidden"></p>
+            <md-filled-button type="submit" class="btn primary block login-submit" id="login-submit">登录管理面板</md-filled-button>
+          </form>
+          <p class="login-foot">首次启动时，初始账号和密码会显示在服务端控制台中。</p>
         </div>
+      </md-elevated-card>
+    </div>
+  </div>
 
-        <div class="cb-right">
-          <span class="conn-state" id="conn-state"><i></i><span>连接中</span></span>
-          <m3e-button variant="outlined" class="btn ghost sm cb-theme" id="btn-theme" title="切换深浅色">深色</m3e-button>
-          <m3e-button variant="tonal" class="btn tonal sm" id="btn-deploy">安装学生端</m3e-button>
-          <m3e-button variant="outlined" class="btn ghost sm cb-settings" id="btn-settings">系统设置</m3e-button>
-          <span class="icon-wrap">
-            <m3e-icon-button id="btn-bell" title="通知中心" aria-label="通知中心">
-              <span class="mi mi-notifications" style="font-size:21px" aria-hidden="true"></span>
-            </m3e-icon-button>
-            <span class="badge hidden" id="bell-badge">0</span>
+  <div id="app" class="app hidden">
+    <header class="commandbar">
+      <div class="brand">
+        <img class="brand-mark" src="icon.svg" alt="" width="40" height="40">
+        <div class="brand-text">
+          <span class="brand-eyebrow">iLock 管理控制台</span>
+          <strong id="brand-school" class="brand-school">教室一体机管理系统</strong>
+        </div>
+      </div>
+
+      <div class="cb-right">
+        <span class="conn-state" id="conn-state"><i></i><span>连接中</span></span>
+        <md-outlined-button class="btn ghost sm cb-theme" id="btn-theme" title="切换深浅色">深色</md-outlined-button>
+        <md-filled-tonal-button class="btn tonal sm" id="btn-deploy">安装学生端</md-filled-tonal-button>
+        <md-outlined-button class="btn ghost sm cb-settings" id="btn-settings">系统设置</md-outlined-button>
+        <span class="icon-wrap">
+          <md-icon-button id="btn-bell" title="通知中心" aria-label="通知中心">
+            <span class="mi mi-notifications" style="font-size:21px" aria-hidden="true"></span>
+          </md-icon-button>
+          <span class="badge hidden" id="bell-badge">0</span>
+        </span>
+        <button class="profile" id="btn-profile" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu">
+          <span class="avatar" id="admin-avatar">A</span>
+          <span class="profile-name" id="admin-name">admin</span>
+          <span class="mi mi-expand_more" style="font-size:18px" aria-hidden="true"></span>
+        </button>
+        <md-menu id="profile-menu" anchor="btn-profile" positioning="popover">
+          <md-menu-item id="menu-change-password"><span slot="headline">修改登录密码</span></md-menu-item>
+          <md-menu-item id="menu-logout" class="danger-menu-item"><span slot="headline">退出登录</span></md-menu-item>
+        </md-menu>
+      </div>
+    </header>
+
+    <div class="layout">
+      <nav class="rail" id="tabs" aria-label="主导航">
+        <button class="tab active" data-view="monitor" aria-label="设备监控">
+          <span class="tab-icon">
+            <span class="mi mi-desktop_windows" style="font-size:22px" aria-hidden="true"></span>
           </span>
-          <m3e-button variant="text" class="profile" id="btn-profile" aria-haspopup="menu">
-            <m3e-menu-trigger for="profile-menu" class="profile-trigger">
-              <span class="avatar" id="admin-avatar">A</span>
-              <span class="profile-name" id="admin-name">admin</span>
-              <span class="mi mi-expand_more" style="font-size:18px" aria-hidden="true"></span>
-            </m3e-menu-trigger>
-          </m3e-button>
-          <m3e-menu id="profile-menu">
-            <m3e-menu-item id="menu-change-password">修改登录密码</m3e-menu-item>
-            <m3e-menu-item id="menu-logout" class="danger-menu-item">退出登录</m3e-menu-item>
-          </m3e-menu>
-        </div>
-      </header>
+          <span class="tab-label">监控</span>
+        </button>
+        <button class="tab" data-view="schedules" aria-label="锁定计划">
+          <span class="tab-icon">
+            <span class="mi mi-calendar_month" style="font-size:22px" aria-hidden="true"></span>
+          </span>
+          <span class="tab-label">计划</span>
+        </button>
+        <button class="tab" data-view="blocklist" aria-label="网站警报">
+          <span class="tab-icon">
+            <span class="mi mi-shield" style="font-size:22px" aria-hidden="true"></span>
+          </span>
+          <span class="tab-label">警报</span>
+        </button>
+        <button class="tab" data-view="messages" aria-label="消息">
+          <span class="tab-icon">
+            <span class="mi mi-chat_bubble" style="font-size:22px" aria-hidden="true"></span>
+          </span>
+          <span class="tab-label">消息</span>
+        </button>
+        <button class="tab" data-view="events" aria-label="通知中心">
+          <span class="tab-icon">
+            <span class="mi mi-notifications" style="font-size:22px" aria-hidden="true"></span>
+          </span>
+          <span class="tab-label">通知</span>
+          <span class="tab-badge hidden" id="tab-badge">0</span>
+        </button>
+      </nav>
 
-      <div class="layout">
-        <m3e-nav-rail class="rail" id="tabs" aria-label="主导航" mode="compact">
-          <m3e-nav-item class="tab" data-view="monitor" aria-label="设备监控" selected>
-            <span slot="icon" class="mi mi-desktop_windows" style="font-size:22px" aria-hidden="true"></span>
-            <span class="tab-label">监控</span>
-          </m3e-nav-item>
-          <m3e-nav-item class="tab" data-view="schedules" aria-label="锁定计划">
-            <span slot="icon" class="mi mi-calendar_month" style="font-size:22px" aria-hidden="true"></span>
-            <span class="tab-label">计划</span>
-          </m3e-nav-item>
-          <m3e-nav-item class="tab" data-view="blocklist" aria-label="网站警报">
-            <span slot="icon" class="mi mi-shield" style="font-size:22px" aria-hidden="true"></span>
-            <span class="tab-label">警报</span>
-          </m3e-nav-item>
-          <m3e-nav-item class="tab" data-view="messages" aria-label="消息">
-            <span slot="icon" class="mi mi-chat_bubble" style="font-size:22px" aria-hidden="true"></span>
-            <span class="tab-label">消息</span>
-          </m3e-nav-item>
-          <m3e-nav-item class="tab" data-view="events" aria-label="通知中心">
-            <span slot="icon" class="mi mi-notifications" style="font-size:22px" aria-hidden="true"></span>
-            <span class="tab-label">通知</span>
-            <span class="tab-badge hidden" id="tab-badge">0</span>
-          </m3e-nav-item>
-        </m3e-nav-rail>
-
-        <main class="main" id="main">
-          <section class="view" id="view-monitor"></section>
-          <section class="view hidden" id="view-schedules"></section>
-          <section class="view hidden" id="view-blocklist"></section>
-          <section class="view hidden" id="view-messages"></section>
-          <section class="view hidden" id="view-events"></section>
-          <section class="view hidden" id="view-settings"></section>
-        </main>
-        <aside class="sidebar" id="sidebar"></aside>
-      </div>
+      <main class="main" id="main">
+        <section class="view" id="view-monitor"></section>
+        <section class="view hidden" id="view-schedules"></section>
+        <section class="view hidden" id="view-blocklist"></section>
+        <section class="view hidden" id="view-messages"></section>
+        <section class="view hidden" id="view-events"></section>
+        <section class="view hidden" id="view-settings"></section>
+      </main>
+      <aside class="sidebar" id="sidebar"></aside>
     </div>
+  </div>
 
-    <div id="toast-root" class="toast-root" aria-live="polite"></div>
-    <div id="modal-root"></div>
-  </m3e-theme>
-  <script src="vendor/m3e-web.js"></script>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <script src="vendor/material-web.js"></script>
+  <script src="m3e-time-picker.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

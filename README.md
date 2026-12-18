@@ -30,7 +30,7 @@ Electron 学生端运行在学生机上，两者通过 WebSocket 实时通信。
 | 网站警报 | 管理员维护域名规则；学生机静默检测浏览器历史、DNS 缓存与窗口标题，命中后上报，**不拦截访问、不提示学生** |
 | 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常等事件记录；高危事件实时弹窗提醒 |
 | 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控 |
-| 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 通知卡、无栏目标题/分组标题）、无通知时大时钟居中；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（形变 PIN 点、Material You 键盘、紧急呼叫位替换为请求解锁）。全屏但不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；学生可自定义壁纸、组件、明暗主题、毛玻璃强度、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
+| 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 tablet split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 不透明通知卡、无 blur、无栏目标题/分组标题）、无通知时大时钟居中；通知支持滑动删除与展开/收起；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（无自造标题/图标/返回箭头、AOSP 形变 PIN 点与退格动画、Material You 键盘、紧急呼叫位替换为请求解锁）；锁屏 → bouncer 带过渡动画。全屏但不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；学生可自定义壁纸、组件、明暗主题、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
 | 系统通知展示 | 通过读取 Windows 通知数据库（`wpndatabase.db`）捕获 Toast 并展示在锁屏界面上，避免错过重要通知 |
 
 ## 目录结构
@@ -169,11 +169,11 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - 计划编辑的时间选择使用自研 **`m3e-time-picker`**（`server/web/m3e-time-picker.js`）：Material 3 dial time picker 的 24 小时双环小时盘 + 分钟盘，支持点击/拖动、小时分钟切换和键盘操作，由 `md-dialog`、`md-text-button` 与 M3E tokens 组成；不再调用浏览器自带的 `<input type="time">`。
 - 配色、圆角、字体与动效改为官方 Material 3 值：`tools/m3e/compose-m3e.css` 从 Jetpack Compose Material3 移植了 baseline light/dark `ColorScheme`、`ShapeTokens`（4/8/12/16/20/28/32/48/full）、15 个 baseline + 15 个 Emphasized 字阶，以及 `MotionScheme.expressive()` 的弹簧曲线（由冻结的 stiffness/damping 参数采样成 CSS `linear()`）。所以界面整体从自定义紫/青调色板回到官方 M3 baseline 角色，强调层次由 Emphasized 字阶和容器色承担。
 - Material Web 与 Compose M3E 样式以离线文件形式 vendored 到 `server/web/vendor/` 和 `client/src/renderer/vendor/`，运行时不访问 CDN。更新时在 `tools/m3e/` 下执行 `npm install && npm run build`；详见 `tools/m3e/README.md`。
-- 锁屏按 LineageOS 22.2（Android 15）的 `SplitShadeKeyguardBlueprint` / `KeyguardStatusView` 实现：50% 竖向 guideline 左时钟右通知；大时钟在左半屏水平/垂直居中，日期靠左上（`ClockSection` 的 wrap_content + 上下约束行为）；没有通知时大时钟按 `KeyguardClockInteractor` 的 `clockShouldBeCentered` 规则居中到全屏。通知卡是 28dp 圆角 Material You 表面，无边框、无栏目标题、无分组标题；窄屏（及竖屏）堆叠为单列并可滚动。
-- 解锁界面复刻 Android 15 bouncer：6 个 30dp 空心 PIN 位，输入数字时从 AOSP 的 6 个 `pin_dot_shape_*_avd` 形状（保留了 5 个有效路径）按 67ms 停留 + 283ms 路径 morph 融入实心点；删除按 `pin_dot_delete_avd` 的 150ms 缩放 + 200ms 淡出。键盘按 `NumPadAnimator` 从整圆（圆角半径 1/2）按压缩成圆角方块（半径 1/4），颜色从 surfaceContainerHigh 过渡到 primaryFixed/onPrimaryFixed，松开 417ms 回弹。密码总长最多 64 位，超过 6 位时 PIN 点横向滚动。
-- PIN 位下方是隐藏的原生密码输入框与物理键盘输入；管理员设置的 4~64 位纯数字密码可输入，按 Enter 提交，服务端与输入框都会过滤非数字字符。原来的 `keyguard_eca` 紧急呼叫按钮位置改成「请求解锁」（tertiaryFixed 圆角胶囊）；服务端事件类型为 `unlock_request`，通知中心可直接「允许解锁」。按 Enter 打开 bouncer，Esc 或左上角返回关闭。
+- 锁屏按 LineageOS 22.2（Android 15）的 `SplitShadeKeyguardBlueprint` / `KeyguardStatusView` 实现：50% 竖向 guideline 左时钟右通知；双行大时钟在左半屏水平/垂直居中，日期靠左上（`ClockSection` 的 wrap_content + 上下约束行为）；没有通知时大时钟按 `KeyguardClockInteractor` 的 `clockShouldBeCentered` 规则居中到全屏。通知卡是 28dp 圆角 Material You `surfaceContainerHigh` **不透明**表面，无边框、无毛玻璃、无栏目标题、无分组标题；支持像 SystemUI 一样左右滑动移除，点击卡片（右侧有展开箭头）平滑展开/收起最多三行的正文；窄屏（及竖屏）堆叠为单列并可滚动。
+- 解锁界面复刻 Android 15 bouncer：没有 SystemUI 里不存在的标题、锁图标、提示文案或返回箭头。6 个 30dp 空心 PIN 位；输入数字时使用 AOSP 完整的 6 个 `pin_dot_shape_*_avd`（含 AVD 原生 clover / silhouette 双层的凹形路径中间帧，67ms 停留 + 283ms morph 至实心点）；退格使用 `pin_dot_delete_avd`（满圆收缩的同时空心环放大并淡入，动画结束帧本身即空心环，不再换一次节点，因此不会闪空环）。键盘按 `NumPadAnimator` 从整圆（圆角半径 1/2）按压缩成圆角方块（半径 1/4），颜色从 surfaceContainerHigh 过渡到 primaryFixed/onPrimaryFixed，松开 417ms 回弹。密码总长最多 64 位，超过 6 位时 PIN 点横向滚动。锁屏与 bouncer 之间使用 300ms 交叉淡出/淡入，bouncer 内容从 12px 下方轻微缩放滑入；出错时只显示消息区。
+- PIN 位下方是隐藏的原生密码输入框与物理键盘输入；管理员设置的 4~64 位纯数字密码可输入，按 Enter 提交，服务端与输入框都会过滤非数字字符。原来的 `keyguard_eca` 紧急呼叫按钮位置改成「请求解锁」（tertiaryFixed 圆角胶囊）；服务端事件类型为 `unlock_request`，通知中心可直接「允许解锁」。按 Enter 打开 bouncer，Esc 或点击遮罩关闭；版本不再在 bouncer 顶部放置自造标题/图标。
 - 莫奈取色：学生端始终使用与壁纸联动的莫奈取色（不再提供固定强调色选项）。内置渐变壁纸在 `presets.js` 中带有 `seed`，自定义图片由主进程给出种子色，再由官方 `@material/material-color-utilities` 的 `SchemeTonalSpot` 生成明暗两套 Material You 色板（`tools/m3e/monet.js` 与 `monet-node.cjs`）。自定义图片在主进程通过 `nativeImage` 缩放到 128px 后用 `QuantizerCelebi + Score` 提取种子，不依赖网络。被选中的色板会注入锁屏 Bouncer、通知表面、时间/状态强调色，以及设置内的实时预览。更换壁纸时自动刷新整套配色。
-- 学生端设置的实时预览同步展示新的双行时钟、分栏/居中规则、通知卡与课堂小组件；时钟秒数、12/24 小时制、小组件开关仍完全受设置控制。毛玻璃强度现在同时调节通知/小组件表面的不透明度与背景模糊。学生不能选择固定主色：主题色固定使用默认的莫奈取色（随壁纸自动重算），只保留明暗主题选择。
+- 学生端设置的实时预览同步展示新的双行时钟、分栏/居中规则、通知卡与课堂小组件；时钟秒数、12/24 小时制、小组件开关仍完全受设置控制。学生端不再提供毛玻璃强度：锁屏通知、锁屏小组件、heads-up popup 与其实时预览全部使用 AOSP 的不透明表面（旧版本保存的 `glass` 值会被忽略/保留但不再生效）。学生不能选择固定主色：主题色固定使用默认的莫奈取色（随壁纸自动重算），只保留明暗主题选择。
 - **图标**：管理面板、锁屏、学生端设置与老师消息弹窗的图标统一改为离线打包的 **Material Symbols Rounded**（可变图标字体，`tools/m3e/compose-m3e.css` 的 `.mi` / `.mi-*`）。锁屏状态栏使用 LineageOS 22.2 的真实状态栏图标：WiFi 采用 `core/res/res/drawable/ic_wifi_signal_1..4.xml` 的四级扇形矢量，以太网采用 `stat_sys_ethernet_fully.xml`；信号来自 Windows 连接配置（1~5 格映射到四级），无 Internet 时隐藏图标，不再显示绿点，也不显示左上角运营商/学校文字。界面中不再保留手绘的 Feather 风格 SVG。图标子集当前包含 34 个字形，全部在 `tools/m3e/fonts/material-symbols-rounded.woff2` 中离线提供。
 - **字体**：整套界面改用 Android / Pixel 字体栈，全部离线内嵌：Roboto（正文，Apache-2.0）、Noto Sans SC（中文，101 个 `unicode-range` 分片，SIL OFL）、Roboto Mono（IP/时间等等宽值，SIL OFL）、Google Sans Flex（品牌标题与展示字，可变轴 `opsz` / `wght` / `ROND`，SIL OFL）。中文不再回落到 Windows 的 Microsoft YaHei 等本机字体（仅在缺少对应分片时作为最后兜底）。
 - **锁屏大时钟**：使用 Pixel 的 Google Sans Flex，`font-variation-settings: "ROND" 100`（最大圆角）、字重 500，并让 `opsz` 随字号自动变化；学生端设置预览使用同一字体设置。
@@ -233,8 +233,8 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
   这样 ClassIsland 等本身置顶的软件仍能浮在锁屏上方。
 - 从后台弹出时为了绕过 Windows 前台锁定限制，会短暂设为 topmost，700ms 后恢复用户偏好，
   并重新占据全屏（同时盖住任务栏）。
-- 锁定期间会用 `globalShortcut` 尽力吞掉 `Alt+F4`、`Alt+Tab`、`Win+D`、`Escape`、`F11` 等快捷键，
-  并阻止页面导航/刷新；但这**不是**安全边界：学生仍可通过任务管理器结束进程。
+- 锁定期间会用 `globalShortcut` 尽力吞掉 `Alt+F4`、`Alt+Tab`、`Win+D`、`F11` 等快捷键，
+  并阻止页面导航/刷新；`Escape` 保留给快捷键关闭 bouncer/焦点操作。但这**不是**安全边界：学生仍可通过任务管理器结束进程。
   若需要更强的管控，请在 Windows 侧配合组策略/AppLocker 或把学生端注册为系统服务。
 - 设置窗口在锁定状态下也允许打开（锁屏右上角设置按钮、系统托盘或开始菜单快捷方式）；窗口会浮在锁屏上方，关闭后回到锁屏。应用启动与快捷关机/重启在锁定状态下仍不可用。
 - **应急退出（维护者）**：在锁屏正常界面（未打开解锁弹层）依次快速点击**左上角两次、再左下角两次**（相邻两次 ≤1.7 秒、整套 ≤5 秒），会立即解除本次锁定；服务端会记录一条「学生机意外退出锁定」事件并提醒管理员（管理员看到的是“意外退出”，不是密码解锁）。界面不提供任何提示、文案或入口，此行为只写在本维护文档中。
@@ -242,7 +242,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 ### 学生端设置
 
 - **外观**：8 个内置壁纸 + 自定义图片（本地文件会被复制到数据目录，离线可用）、主题
-  （跟随壁纸/深色/浅色）、固定莫奈取色、毛玻璃强度、壁纸虚化与压暗。
+  （跟随壁纸/深色/浅色）、固定莫奈取色、壁纸虚化与压暗（通知/小组件表面不再有毛玻璃强度设置）。
 - **锁屏组件**：大时钟、日期、锁屏寄语、锁定原因、锁定计划卡片、老师消息卡片、
   系统通知卡片均可开关；24 小时制、显示秒数、自定义短句。
 - **锁屏行为**：置顶显示、尽量保持焦点、查看解锁说明、快捷关机/重启。

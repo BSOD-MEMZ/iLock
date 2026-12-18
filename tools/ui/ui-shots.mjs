@@ -184,6 +184,7 @@ try {
       file: 'client/src/renderer/lock.html', name: 'lock-bouncer', width: 1920, height: 1080, data: pageData(),
       after: async (page) => {
         await page.locator('#btn-show-unlock').click();
+        await page.waitForTimeout(360);
         await page.locator('.pin-key[data-digit="2"]').click();
         await page.locator('.pin-key[data-digit="4"]').click();
         await page.locator('#unlock-submit').click();
@@ -194,6 +195,7 @@ try {
       file: 'client/src/renderer/lock.html', name: 'lock-pin-entry', width: 1920, height: 1080, data: pageData(),
       after: async (page) => {
         await page.locator('#btn-show-unlock').click();
+        await page.waitForTimeout(360);
         for (const digit of ['1', '2', '3']) {
           await page.locator(`.pin-key[data-digit="${digit}"]`).click();
           await page.waitForTimeout(380);
@@ -205,6 +207,7 @@ try {
       file: 'client/src/renderer/lock.html', name: 'lock-pin-morph', width: 1920, height: 1080, data: pageData(),
       after: async (page) => {
         await page.locator('#btn-show-unlock').click();
+        await page.waitForTimeout(360);
         await page.locator('.pin-key[data-digit="8"]').click();
         await page.waitForTimeout(150);
       },
@@ -213,6 +216,7 @@ try {
       file: 'client/src/renderer/lock.html', name: 'lock-request', width: 1920, height: 1080, data: pageData(),
       after: async (page) => {
         await page.locator('#btn-show-unlock').click();
+        await page.waitForTimeout(360);
         await page.locator('#btn-request-unlock').click();
         await page.waitForTimeout(400);
       },

@@ -8,6 +8,7 @@
   const scheduleLib = window.ILockSchedule;
   const A = window.ILockAppearance;
   const monet = window.ILockMonet;
+  const pinLib = window.ILockPinShapes;
 
   // Exact LineageOS 22.2 core/res/res/drawable/ic_wifi_signal_<level>.xml paths.
   // The status bar uses the AOSP filled-sector Wi-Fi fan with a level-specific
@@ -48,7 +49,6 @@
     unlockSubmitIcon: $("#unlock-submit-icon"),
     unlockSubmitLoader: $("#unlock-submit-loader"),
     unlockDelete: $("#unlock-delete"),
-    unlockCancel: $("#unlock-cancel"),
     unlockMsg: $("#unlock-msg"),
     pinDots: $("#pin-dots"),
     bouncerContent: $("#bouncer-content"),
@@ -85,11 +85,12 @@
     themeKey: "",
     themeSeq: 0,
     pinValue: "",
-    pinFilled: 0,
     pinShapes: [],
-    pinShapeCursor: 0,
     requestPending: false,
     requestTimer: null,
+    expandedNotifs: new Set(),
+    dismissedToasts: new Set(),
+    unlockCloseTimer: null,
   };
 
   // ------------------------------------------------------------ appearance
@@ -121,9 +122,6 @@
     else if (wp.startsWith("preset:")) light = Boolean(presets.findWallpaper(wp.slice(7)).light);
     else light = false;
     document.body.classList.toggle("light", light);
-    // Numeric value consumed by the Lineage surface alpha (see lock.css).
-    document.documentElement.style.setProperty("--glass", p.glass.toFixed(2));
-    document.documentElement.style.setProperty("--notif-blur", `${Math.round(8 + p.glass * 56)}px`);
     refreshTheme(p, light);
     // widgets
     el.widgetClock.classList.toggle("hidden", !p.widgets.date && !p.widgets.clock && !p.widgets.lockInfo);
@@ -149,10 +147,9 @@
     document.documentElement.style.setProperty("--accent", colors.primary);
     const surface = colors.surfaceContainerHigh;
     document.body.style.setProperty("--notif-rgb", monet.rgbTriplet(surface));
-    const alpha = light
-      ? Math.max(0.54, Math.min(0.96, 0.62 + Number(p.glass) * 0.36))
-      : Math.max(0.45, Math.min(0.97, 0.55 + Number(p.glass) * 0.45));
-    document.body.style.setProperty("--notif-surface", monet.rgba(surface, alpha));
+    // Android 15 NotificationBackgroundView uses materialColorSurfaceContainerHigh
+    // at full opacity (no blur and no alpha-tinted glass).
+    document.body.style.setProperty("--notif-surface", surface);
   }
   function lockThemeKey(p, light) {
     return `${p.wallpaper}|${p.wallpaperRev || 0}|${p.accent}|${light ? "light" : "dark"}`;
@@ -350,23 +347,8 @@
   // uses NumPadAnimator's circle(radius 1/2) -> squircle(radius 1/4) morph and
   // Material You pressed colours. A hidden native input keeps arbitrary
   // admin passwords (including letters) working from the physical keyboard.
-  const SVG_NS = "http://www.w3.org/2000/svg";
   const PIN_SLOT_COUNT = 6;
   const PIN_MAX_LENGTH = 64;
-  const PIN_CIRCLE_D =
-    "M-0.44 -8.69 C3.98,-8.69 7.56,-5.11 7.56,-0.69 C7.56,3.73 3.98,7.31 -0.44,7.31 " +
-    "C-4.86,7.31 -8.44,3.73 -8.44,-0.69 C-8.44,-5.11 -4.86,-8.69 -0.44,-8.69c";
-  // Paths 1, 2, 3, 5, 6 of AOSP res/drawable/pin_dot_shape_*_avd.xml (group _R_G_L_1_G).
-  const PIN_SHAPES = [
-    { tx: 15.441, ty: 15.691, d: "M-0.44 -12.06 C13.5,-14.63 13.5,-14.63 10.9,-0.69 C13.5,13.25 13.5,13.25 -0.44,10.53 C-14.38,13.25 -14.38,13.25 -11.86,-0.69 C-14.38,-14.63 -14.38,-14.63 -0.44,-12.06c" },
-    { tx: 15.397, ty: 15.691, d: "M-0.56 -14.03 C3.65,-13.99 14.58,7.64 11.51,10.42 C8.45,13.2 5.92,9.56 -0.46,9.61 C-6.85,9.65 -9.27,12.76 -12.33,10.46 C-15.39,8.15 -4.77,-14.07 -0.56,-14.03c" },
-    { tx: 15.441, ty: 15.691, d: "M-10.2 -11.16 C-1.58,-18.94 4.25,-12.72 8.06,-8.64 C11.88,-4.57 17.93,1.89 9.39,9.74 C0.85,17.6 -5.06,11.3 -8.87,7.22 C-12.69,3.14 -18.81,-3.39 -10.2,-11.16c" },
-    { tx: 15.397, ty: 15.691, d: "M-0.48 -12.86 C2.96,-12.87 14.59,5.93 11.98,9.12 C9.42,12.26 5.76,11.36 -0.48,11.41 C-6.72,11.45 -10.24,11.91 -12.78,9.16 C-15.4,6.32 -3.91,-12.85 -0.48,-12.86c" },
-    { tx: 15.397, ty: 15.691, d: "M-0.46 -13.65 C3.05,-13.65 12.63,-6.57 12.9,-3.63 C12.98,-2.7 12.65,12.85 -0.46,12.85 C-13.57,12.85 -13.77,-2.84 -13.76,-3.63 C-13.72,-6.87 -3.96,-13.65 -0.46,-13.65c" },
-  ];
-  const PIN_MORPH_EASE = "cubic-bezier(0.3, 0, 0.8, 1)";
-  const PIN_POP_EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
-  const PIN_SHRINK_EASE = "cubic-bezier(0.4, 0, 1, 1)";
 
   function canUsePassword() {
     return Boolean(state.lock.locked && state.unlock.enabled);
@@ -390,117 +372,57 @@
   state.pinValue = "";
 
   function shufflePinShapes() {
-    const arr = PIN_SHAPES.slice();
-    for (let i = arr.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [arr[i], arr[j]] = [arr[j], arr[i]];
-    }
-    return arr;
-  }
-  function nextPinShape() {
-    if (!state.pinShapes.length) state.pinShapes = shufflePinShapes();
-    const shape = state.pinShapes[state.pinShapeCursor % state.pinShapes.length];
-    state.pinShapeCursor += 1;
-    return shape;
-  }
-  function createSvgNode(tag) {
-    return document.createElementNS(SVG_NS, tag);
-  }
-  // The AOSP AVD export ends paths with a bare "c"; Android's parser accepts
-  // that, SVG's does not, so trim it consistently from source and target.
-  function cleanPinPath(d) {
-    return String(d).trim().replace(/c$/, "");
+    if (!pinLib) return [];
+    return pinLib.shuffleOrder();
   }
   function drawEmptyPinDot(slot) {
+    if (!slot) return;
     slot.classList.remove("filled");
     slot.classList.add("empty");
-    slot.textContent = "";
-    const svg = createSvgNode("svg");
-    svg.setAttribute("viewBox", "0 0 30 30");
-    svg.setAttribute("aria-hidden", "true");
-    const circle = createSvgNode("circle");
-    circle.setAttribute("cx", "15");
-    circle.setAttribute("cy", "15");
-    circle.setAttribute("r", "4");
-    circle.setAttribute("fill", "none");
-    circle.setAttribute("stroke", "currentColor");
-    circle.setAttribute("stroke-width", "2");
-    svg.append(circle);
-    slot.append(svg);
+    if (pinLib) pinLib.setEmpty(slot);
+    else slot.textContent = "";
+    slot._pinOverflowTimer = 0;
   }
   function createPinSlot() {
     const slot = document.createElement("span");
     slot.className = "pin-dot";
-    slot._pinGen = 0;
     drawEmptyPinDot(slot);
     return slot;
   }
-  function fillPinSlot(slot, animate) {
-    if (!slot) return;
-    slot._pinGen = (slot._pinGen || 0) + 1;
+  // PinShapeHintingView maps each slot position to its AOSP shape drawable; a
+  // deleted slot is reused with the same shape, so the shape index is derived
+  // from the slot position rather than a global cursor.
+  function pinShapeIndexFor(index) {
+    if (!pinLib || !state.pinShapes.length) return index % 6;
+    return state.pinShapes[index % state.pinShapes.length];
+  }
+  function fillPinSlot(slot, index, animate) {
+    if (!slot || !pinLib) return;
     slot.classList.remove("empty");
     slot.classList.add("filled");
-    slot.textContent = "";
-    const shape = nextPinShape();
-    const shapeD = cleanPinPath(shape.d);
-    const circleD = cleanPinPath(PIN_CIRCLE_D);
-    const svg = createSvgNode("svg");
-    svg.setAttribute("viewBox", "0 0 30 30");
-    svg.setAttribute("aria-hidden", "true");
-    const group = createSvgNode("g");
-    group.setAttribute("transform", `translate(${shape.tx} ${shape.ty})`);
-    const path = createSvgNode("path");
-    path.setAttribute("fill", "currentColor");
-    path.setAttribute("d", shapeD);
-    group.append(path);
-    svg.append(group);
-    slot.append(svg);
-    if (!animate) {
-      path.setAttribute("d", circleD);
-      return;
-    }
-    const from = `path("${shapeD}")`;
-    const to = `path("${circleD}")`;
-    try {
-      path.style.d = from;
-      path.animate([
-        { d: from, offset: 0, easing: "linear" },
-        { d: from, offset: 0.19, easing: PIN_MORPH_EASE },
-        { d: to, offset: 1 },
-      ], { duration: 350, fill: "forwards" });
-      svg.animate([
-        { transform: "scale(0.2)", opacity: 0, offset: 0, easing: PIN_POP_EASE },
-        { transform: "scale(1)", opacity: 1, offset: 0.19, easing: "linear" },
-        { transform: "scale(1)", opacity: 1, offset: 1 },
-      ], { duration: 350 });
-    } catch (e) {
-      path.setAttribute("d", circleD);
-    }
+    clearTimeout(slot._pinOverflowTimer);
+    slot._pinOverflowTimer = 0;
+    pinLib.setDot(slot, pinShapeIndexFor(index), animate);
   }
   function clearPinSlot(slot, animate) {
-    if (!slot) return;
-    const gen = (slot._pinGen || 0) + 1;
-    slot._pinGen = gen;
-    const svg = slot.querySelector("svg");
-    const finish = () => {
-      if (slot._pinGen !== gen) return;
-      if (slot.dataset.overflow === "1") {
-        slot.remove();
-        return;
-      }
-      drawEmptyPinDot(slot);
-    };
-    if (!animate || !svg || typeof svg.animate !== "function") {
-      finish();
+    if (!slot || !pinLib) return;
+    slot.classList.remove("filled");
+    slot.classList.add("empty");
+    if (slot.dataset.overflow === "1") {
+      // Overflow shapes (>6 digits) have no empty placeholder; animate the
+      // AOSP delete drawable and remove the slot once the ring has settled.
+      pinLib.setDelete(slot, animate);
+      if (!animate) { slot.remove(); return; }
+      clearTimeout(slot._pinOverflowTimer);
+      slot._pinOverflowTimer = setTimeout(() => {
+        if (slot.dataset.overflow === "1") slot.remove();
+      }, 360);
       return;
     }
-    const anim = svg.animate([
-      { transform: "scale(1)", opacity: 1, offset: 0, easing: PIN_SHRINK_EASE },
-      { transform: "scale(0.43)", opacity: 1, offset: 0.43, easing: "cubic-bezier(0.167, 0.167, 0.833, 0.833)" },
-      { transform: "scale(0.43)", opacity: 0, offset: 1 },
-    ], { duration: 350, fill: "forwards" });
-    anim.onfinish = finish;
-    anim.oncancel = finish;
+    // PinShapeHintingView.delete(): swap the slot to pin_dot_delete_avd. It
+    // ends as the same hollow ring as pin_dot_avd; we deliberately keep that
+    // final AVD frame instead of replacing it with a second SVG afterwards.
+    pinLib.setDelete(slot, animate);
   }
   function updatePinDotsAria(n) {
     if (!el.pinDots) return;
@@ -515,12 +437,11 @@
     if (!el.pinDots) return;
     el.pinDots.innerHTML = "";
     state.pinSlots = [];
-    state.pinShapeCursor = 0;
     const count = Math.max(PIN_SLOT_COUNT, n);
     for (let i = 0; i < count; i++) {
       const slot = createPinSlot();
       if (i >= PIN_SLOT_COUNT) slot.dataset.overflow = "1";
-      if (i < n) fillPinSlot(slot, false);
+      if (i < n) fillPinSlot(slot, i, false);
       state.pinSlots.push(slot);
       el.pinDots.append(slot);
     }
@@ -540,7 +461,7 @@
         state.pinSlots.push(slot);
         el.pinDots.append(slot);
       }
-      fillPinSlot(slot, true);
+      fillPinSlot(slot, index, true);
       updatePinDotsAria(newLen);
       scrollPinDotsToEnd();
       return;
@@ -551,9 +472,10 @@
       if (slot && index < PIN_SLOT_COUNT) {
         clearPinSlot(slot, true);
       } else if (slot) {
-        // Overflow shapes (password > 6 chars) need no empty placeholder.
+        // Overflow shapes (password > 6 chars) have no empty placeholder.
+        // Play the same delete AVD, then remove the slot after it settles.
+        clearPinSlot(slot, true);
         state.pinSlots.splice(index, 1);
-        slot.remove();
       }
       updatePinDotsAria(newLen);
       scrollPinDotsToEnd();
@@ -582,7 +504,6 @@
     el.unlockMsg.classList.toggle("error", kind === "error");
     el.unlockMsg.dataset.requestState = kind === "ok" && text ? "sent" : "";
   }
-  function showUnlockMsg(text, ok) { setUnlockMsg(text, ok ? "ok" : "error"); }
   function shakeBouncer() {
     if (!el.bouncerContent) return;
     el.bouncerContent.classList.remove("shake");
@@ -591,31 +512,61 @@
     setTimeout(() => el.bouncerContent.classList.remove("shake"), 430);
   }
   function resetUnlockPin(shake) {
+    const filled = Math.min(state.pinValue.length, PIN_SLOT_COUNT);
+    // PinShapeHintingView.reset() calls delete() on every filled fixed slot,
+    // which runs pin_dot_delete_avd from the current dot back to the ring.
+    for (let i = 0; i < filled; i++) {
+      const slot = state.pinSlots[i];
+      if (slot) clearPinSlot(slot, true);
+    }
+    // Extra slots for long passwords have no placeholder; drop them.
+    for (let i = PIN_SLOT_COUNT; i < state.pinSlots.length; i++) {
+      const extra = state.pinSlots[i];
+      if (extra) {
+        clearTimeout(extra._pinOverflowTimer);
+        if (extra._ilockSvg && typeof extra._ilockSvg._ilockStop === "function") extra._ilockSvg._ilockStop();
+        extra.remove();
+      }
+    }
+    if (state.pinSlots.length > PIN_SLOT_COUNT) state.pinSlots.length = PIN_SLOT_COUNT;
     el.unlockInput.value = "";
     state.pinValue = "";
-    renderPinDotsStatic(0);
+    updatePinDotsAria(0);
     if (shake) shakeBouncer();
     focusUnlockInput();
   }
   function openUnlockForm() {
     if (!canUsePassword()) return;
+    clearTimeout(state.unlockCloseTimer);
     state.unlockFormOpen = true;
     el.btnShowUnlock.classList.add("hidden");
     el.unlockForm.classList.remove("hidden");
+    el.unlockForm.classList.remove("open");
+    void el.unlockForm.offsetWidth;
+    el.root.classList.add("bouncer-open");
+    requestAnimationFrame(() => {
+      if (state.unlockFormOpen) el.unlockForm.classList.add("open");
+    });
+    state.pinShapes = shufflePinShapes();
     el.unlockMsg.textContent = "";
     el.unlockMsg.classList.remove("ok", "error");
     el.unlockMsg.dataset.requestState = "";
     el.unlockInput.value = "";
     state.pinValue = "";
-    state.pinShapes = shufflePinShapes();
-    state.pinShapeCursor = 0;
+    setUnlockVerifying(false);
     renderPinDotsStatic(0);
     resetRequestUnlockButton();
     setTimeout(focusUnlockInput, 40);
   }
   function closeUnlockForm() {
+    const wasOpen = state.unlockFormOpen;
     state.unlockFormOpen = false;
-    if (el.unlockForm) el.unlockForm.classList.add("hidden");
+    clearTimeout(state.unlockCloseTimer);
+    if (el.unlockForm) {
+      el.unlockForm.classList.remove("open");
+      if (!wasOpen) el.unlockForm.classList.add("hidden");
+    }
+    el.root.classList.remove("bouncer-open");
     if (el.unlockInput) el.unlockInput.value = "";
     state.pinValue = "";
     state.requestPending = false;
@@ -624,6 +575,11 @@
     el.btnShowUnlock.disabled = false;
     el.btnShowUnlockLabel.textContent = state.unlock.enabled ? "输入密码解锁" : "请求解锁";
     el.btnShowUnlock.classList.toggle("hidden", !state.lock.locked);
+    if (wasOpen) {
+      state.unlockCloseTimer = setTimeout(() => {
+        if (!state.unlockFormOpen) el.unlockForm.classList.add("hidden");
+      }, 340);
+    }
   }
   function resetRequestUnlockButton() {
     if (!el.btnRequestUnlock) return;
@@ -653,15 +609,15 @@
   async function submitUnlock() {
     if (!state.unlockFormOpen) return;
     const pw = String(el.unlockInput.value || "");
-    if (!pw) { showUnlockMsg("请输入密码", false); shakeBouncer(); focusUnlockInput(); return; }
+    if (!pw) { focusUnlockInput(); return; }
     setUnlockVerifying(true);
-    setUnlockMsg("正在验证…", "info");
+    setUnlockMsg("", "info");
     let res;
     try { res = await api.lock.attemptUnlock(pw); }
     catch (e) { res = { ok: false, error: "请求失败" }; }
     setUnlockVerifying(false);
+    if (!state.unlockFormOpen) return;
     if (res && res.ok) {
-      setUnlockMsg("解锁成功", "ok");
       closeUnlockForm();
       showMiniToast({ app: "iLock", title: "已解锁", body: "老师允许你在指定时间内自由使用这台电脑。" }, "msg");
     } else {
@@ -726,17 +682,137 @@
   }
 
   // ------------------------------------------------------------ notification helpers
-  function makeExpandable(item) {
-    item.classList.add("expandable");
-    item.title = "点击展开 / 收起";
-    item.addEventListener("click", () => item.classList.toggle("expanded"));
+  function collapsedNotifHeight() {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--notif-collapsed-height");
+    return parseFloat(raw) || 62;
+  }
+
+  function toggleNotification(item, wrap, id) {
+    if (!wrap) return;
+    const token = (wrap._expandToken || 0) + 1;
+    wrap._expandToken = token;
+    clearTimeout(wrap._expandTimer);
+    if (!state.expandedNotifs.has(id)) {
+      state.expandedNotifs.add(id);
+      // Lift the line clamp first; the wrapper's max-height keeps the visual
+      // height while the full body height is measured.
+      item.classList.add("expanded");
+      item.setAttribute("aria-expanded", "true");
+      const full = wrap.scrollHeight;
+      wrap.style.maxHeight = Math.max(full, collapsedNotifHeight()) + "px";
+      const finish = () => {
+        if (wrap._expandToken !== token || !state.expandedNotifs.has(id)) return;
+        wrap.style.maxHeight = "none";
+      };
+      wrap.addEventListener("transitionend", finish, { once: true });
+      wrap._expandTimer = setTimeout(finish, 380);
+    } else {
+      state.expandedNotifs.delete(id);
+      item.setAttribute("aria-expanded", "false");
+      // Keep the line-clamp off until the closing transition has finished so
+      // the text does not jump to an ellipsis halfway through.
+      const height = wrap.getBoundingClientRect().height;
+      wrap.style.maxHeight = height + "px";
+      void wrap.offsetHeight;
+      wrap.style.maxHeight = collapsedNotifHeight() + "px";
+      const finish = () => {
+        if (wrap._expandToken !== token || state.expandedNotifs.has(id)) return;
+        item.classList.remove("expanded");
+        wrap.style.maxHeight = "";
+      };
+      wrap.addEventListener("transitionend", finish, { once: true });
+      wrap._expandTimer = setTimeout(finish, 380);
+    }
+  }
+
+  function bindNotificationInteractions(item, { id, wrap, expandable, dismiss }) {
+    let track = null;
+    let suppressClickUntil = 0;
+
+    if (expandable) {
+      item.addEventListener("click", () => {
+        if (performance.now() < suppressClickUntil) return;
+        toggleNotification(item, wrap, id);
+      });
+      item.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        if (performance.now() < suppressClickUntil) return;
+        e.preventDefault();
+        toggleNotification(item, wrap, id);
+      });
+    }
+
+    item.addEventListener("pointerdown", (e) => {
+      if (e.button > 0 || track) return;
+      track = {
+        id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(),
+        dx: 0, dy: 0, dragging: false, width: item.getBoundingClientRect().width,
+      };
+    });
+    item.addEventListener("pointermove", (e) => {
+      if (!track || e.pointerId !== track.id) return;
+      track.dx = e.clientX - track.x;
+      track.dy = e.clientY - track.y;
+      if (!track.dragging) {
+        if (Math.abs(track.dy) > 10 && Math.abs(track.dy) >= Math.abs(track.dx)) {
+          track = null; // let the notification list scroll vertically
+          return;
+        }
+        if (Math.abs(track.dx) < 8 || Math.abs(track.dx) < Math.abs(track.dy) * 1.15) return;
+        track.dragging = true;
+        item.classList.add("swiping");
+        try { item.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      e.preventDefault();
+      const progress = Math.min(1, Math.abs(track.dx) / Math.max(1, track.width));
+      item.style.transform = `translateX(${track.dx}px)`;
+      item.style.opacity = String(1 - progress * 0.45);
+    });
+    const endTrack = (e, cancelled) => {
+      if (!track || e.pointerId !== track.id) return;
+      const t = track;
+      track = null;
+      if (!t.dragging) return;
+      try {
+        if (item.hasPointerCapture(e.pointerId)) item.releasePointerCapture(e.pointerId);
+      } catch (err) {}
+      item.classList.remove("swiping");
+      suppressClickUntil = performance.now() + 380;
+      const dt = Math.max(1, performance.now() - t.t);
+      const threshold = Math.max(72, t.width * 0.32);
+      const dismissNow = !cancelled && (Math.abs(t.dx) >= threshold || Math.abs(t.dx / dt) > 0.55);
+      if (dismissNow) {
+        const direction = Math.sign(t.dx) || 1;
+        const anim = item.animate([
+          { transform: `translateX(${t.dx}px)`, opacity: item.style.opacity || "1" },
+          { transform: `translateX(${direction * (t.width + 96)}px)`, opacity: "0" },
+        ], { duration: 190, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" });
+        let done = false;
+        const runDismiss = () => {
+          if (done) return;
+          done = true;
+          if (typeof dismiss === "function") dismiss();
+        };
+        Promise.resolve(anim.finished).then(runDismiss).catch(runDismiss);
+        setTimeout(runDismiss, 230);
+        return;
+      }
+      const anim = item.animate([
+        { transform: `translateX(${t.dx}px)`, opacity: item.style.opacity || "1" },
+        { transform: "translateX(0px)", opacity: "1" },
+      ], { duration: 200, easing: "cubic-bezier(0.05, 0.7, 0.1, 1)" });
+      anim.onfinish = () => { item.style.transform = ""; item.style.opacity = ""; };
+    };
+    item.addEventListener("pointerup", (e) => endTrack(e, false));
+    item.addEventListener("pointercancel", (e) => endTrack(e, true));
+    item.addEventListener("lostpointercapture", (e) => { if (track && e.pointerId === track.id) endTrack(e, true); });
   }
 
   // ------------------------------------------------------------ notification visibility
   function updateNotificationVisibility() {
     const p = state.prefs;
     const messages = state.messages.filter((m) => !m.dismissed);
-    const hasToasts = state.toasts.length > 0;
+    const hasToasts = state.toasts.some((t) => !state.dismissedToasts.has("toast:" + t.id));
     const showMessages = Boolean(p.widgets.messages && messages.length);
     const showToasts = Boolean(p.widgets.notifications && hasToasts);
     el.widgetMessages.classList.toggle("hidden", !showMessages);
@@ -747,9 +823,10 @@
   }
 
   // ------------------------------------------------------------ messages
-  function notifCard({ source, time, title, body, level, iconText, iconName, dismiss }) {
+  function notifCard({ id, source, time, title, body, level, iconText, iconName, dismiss }) {
     const item = document.createElement("md-elevated-card");
     item.className = "notif-card " + (level || "info");
+    item.dataset.notifId = id || "";
     const ico = document.createElement("div");
     ico.className = "notif-icon";
     ico.setAttribute("aria-hidden", "true");
@@ -776,24 +853,36 @@
     titleEl.className = "notif-title";
     titleEl.textContent = title || "";
     content.append(meta, titleEl);
+    let wrap = null;
     if (body) {
+      wrap = document.createElement("div");
+      wrap.className = "notif-body-wrap";
       const b = document.createElement("div");
       b.className = "notif-body";
       b.textContent = body;
-      content.append(b);
+      wrap.append(b);
+      content.append(wrap);
     }
-    if (dismiss) {
-      const btn = document.createElement("button");
-      btn.className = "notif-dismiss";
-      btn.title = "知道了";
-      btn.setAttribute("aria-label", "知道了");
-      btn.innerHTML = iconHtml("close", 18);
-      btn.addEventListener("click", (e) => { e.stopPropagation(); dismiss(); });
-      item.append(ico, content, btn);
+    const expandable = Boolean(body);
+    if (expandable) {
+      const expanded = state.expandedNotifs.has(id);
+      item.classList.add("expandable");
+      item.tabIndex = 0;
+      item.setAttribute("role", "button");
+      item.setAttribute("aria-expanded", expanded ? "true" : "false");
+      if (expanded) {
+        item.classList.add("expanded");
+        wrap.style.maxHeight = "none";
+      }
+      const exp = document.createElement("span");
+      exp.className = "notif-expand";
+      exp.setAttribute("aria-hidden", "true");
+      exp.innerHTML = iconHtml("expand_more", 20);
+      item.append(ico, content, exp);
     } else {
       item.append(ico, content);
     }
-    makeExpandable(item);
+    bindNotificationInteractions(item, { id, wrap, expandable, dismiss });
     return item;
   }
   function renderMessages() {
@@ -802,7 +891,9 @@
     const list = state.messages.filter((m) => !m.dismissed);
     const sorted = list.slice().sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0));
     for (const m of sorted) {
+      const id = "msg:" + m.id;
       box.append(notifCard({
+        id,
         source: "老师消息",
         time: m.ts ? fmtClock(m.ts) : "",
         title: m.title || "消息",
@@ -811,6 +902,7 @@
         iconName: "chat_bubble",
         dismiss: async () => {
           m.dismissed = true;
+          state.expandedNotifs.delete(id);
           try { await api.messages.dismiss(m.id); } catch (err) {}
           renderMessages();
         },
@@ -828,14 +920,21 @@
   function renderToasts() {
     const box = el.toastsBody;
     box.innerHTML = "";
-    const list = state.toasts.slice(0, 20);
+    const list = state.toasts.slice(0, 20).filter((t) => !state.dismissedToasts.has("toast:" + t.id));
     for (const t of list) {
+      const id = "toast:" + t.id;
       box.append(notifCard({
+        id,
         source: t.app || "系统通知",
         time: t.ts ? fmtClock(new Date(t.ts).toISOString()) : "",
         title: t.title || "",
         body: t.body || "",
         iconText: (t.app || "通知").slice(0, 1),
+        dismiss: () => {
+          state.dismissedToasts.add(id);
+          state.expandedNotifs.delete(id);
+          renderToasts();
+        },
       }));
     }
     updateNotificationVisibility();
@@ -878,7 +977,6 @@
   el.btnRequestUnlock.addEventListener("click", requestUnlockFromBouncer);
   el.unlockSubmit.addEventListener("click", submitUnlock);
   el.unlockDelete.addEventListener("click", deletePinDigit);
-  el.unlockCancel.addEventListener("click", closeUnlockForm);
   el.unlockBackdrop.addEventListener("click", closeUnlockForm);
   for (const key of el.pinKeys) {
     key.addEventListener("click", () => addPinDigit(key.dataset.digit));
@@ -903,7 +1001,7 @@
   function resetEdgeSequence() { edgeStep = 0; edgeLast = 0; edgeStarted = 0; }
   window.addEventListener("pointerdown", (event) => {
     if (!state.lock.locked || event.button !== 0) return;
-    if (!el.unlockForm.classList.contains("hidden")) return;
+    if (state.unlockFormOpen) return;
     const target = event.target;
     if (target && target.closest && target.closest("button, a, input, md-dialog, md-menu, md-outlined-text-field, md-switch, md-slider, label")) return;
     const zone = Math.min(72, Math.min(window.innerWidth, window.innerHeight) * 0.12);
@@ -930,7 +1028,7 @@
     if (!state.lock.locked) return;
     if (e.defaultPrevented) return;
     const target = e.target;
-    if (!el.unlockForm.classList.contains("hidden")) {
+    if (state.unlockFormOpen) {
       if (target === el.unlockInput) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const onButton = target && target.closest && target.closest("button");

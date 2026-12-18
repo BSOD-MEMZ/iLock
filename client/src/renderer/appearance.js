@@ -163,7 +163,6 @@
     document.body.classList.toggle("light", light);
     const accent = presets.findAccent(prefs.accent).color;
     document.documentElement.style.setProperty("--accent", accent);
-    document.documentElement.style.setProperty("--glass", String(prefs.glass || 0.42));
   }
 
   /** Render the "next lock" card body. Shared by lock screen and preview. */

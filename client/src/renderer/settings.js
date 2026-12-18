@@ -57,13 +57,13 @@
     if (!canvas || !theme) return;
     const c = theme.scheme.colors;
     const m = window.ILockMonet;
-    const alpha = Math.max(0.35, Math.min(0.94, 0.36 + prefs.glass * 0.55));
-    const strong = Math.min(0.97, alpha + 0.1);
     canvas.style.setProperty("--pv-text", c.onSurface);
     canvas.style.setProperty("--pv-text-2", c.onSurfaceVariant);
     canvas.style.setProperty("--pv-text-3", m.rgba(c.onSurfaceVariant, 0.78));
-    canvas.style.setProperty("--pv-surface", m.rgba(c.surfaceContainerHigh, alpha));
-    canvas.style.setProperty("--pv-surface-2", m.rgba(c.surfaceContainerHighest, strong));
+    // The lock screen's Material cards are opaque (no glass), so the preview
+    // must not advertise translucency either.
+    canvas.style.setProperty("--pv-surface", c.surfaceContainerHigh);
+    canvas.style.setProperty("--pv-surface-2", c.surfaceContainerHighest);
     canvas.style.setProperty("--pv-accent", c.primary);
     canvas.dataset.monetSource = theme.source;
     canvas.dataset.seed = theme.seed;
@@ -208,7 +208,6 @@
     o.textContent = fmt(value);
   }
   function renderSliders() {
-    setSlider("s-glass", "o-glass", Math.round(prefs.glass * 100), (v) => v + "%");
     setSlider("s-blur", "o-blur", prefs.wallpaperBlur, (v) => v + "px");
     setSlider("s-dim", "o-dim", Math.round(prefs.wallpaperDim * 100), (v) => v + "%");
   }
@@ -322,7 +321,6 @@
       save({ theme: value }, true);
       renderThemeAndAccents();
     });
-    $("#s-glass").addEventListener("input", (e) => { setSlider("s-glass", "o-glass", e.target.value, (v) => v + "%"); save({ glass: Number(e.target.value) / 100 }); });
     $("#s-blur").addEventListener("input", (e) => { setSlider("s-blur", "o-blur", e.target.value, (v) => v + "px"); save({ wallpaperBlur: Number(e.target.value) }); });
     $("#s-dim").addEventListener("input", (e) => { setSlider("s-dim", "o-dim", e.target.value, (v) => v + "%"); save({ wallpaperDim: Number(e.target.value) / 100 }); });
 

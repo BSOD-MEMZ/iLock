@@ -81,17 +81,12 @@
 
     <!-- Android 15 / LineageOS 22 bouncer: PIN shape indicators, Material You
          keypad (NumPadKey), and the emergency-call slot repurposed as a
-         request-unlock action. -->
-    <section class="unlock-form bouncer hidden" id="unlock-form" role="dialog" aria-modal="true" aria-labelledby="unlock-title">
+         request-unlock action. SystemUI has no title, lock badge or back
+         button in the primary bouncer; the message area only carries errors
+         and the request-unlock result. -->
+    <section class="unlock-form bouncer hidden" id="unlock-form" role="dialog" aria-modal="true" aria-label="输入密码">
       <div class="bouncer-backdrop" id="unlock-backdrop"></div>
-      <button type="button" class="bouncer-back" id="unlock-cancel" aria-label="取消并返回锁屏" title="取消">
-        <span class="mi mi-arrow_back" style="font-size:24px" aria-hidden="true"></span>
-      </button>
       <div class="bouncer-content" id="bouncer-content">
-        <div class="bouncer-lock" aria-hidden="true">
-          <span class="mi mi-lock mi-fill" style="font-size:26px"></span>
-        </div>
-        <h2 class="bouncer-title" id="unlock-title">输入解锁密码</h2>
         <p class="bouncer-sub" id="unlock-msg"></p>
         <div class="pin-dots" id="pin-dots" role="img" aria-label="已输入 0 位"></div>
         <input class="bouncer-input" id="unlock-input" type="password" maxlength="64" inputmode="numeric" pattern="[0-9]*" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="数字解锁密码">
@@ -144,6 +139,8 @@
   <script src="../shared/presets.js"></script>
   <script src="vendor/material-web.js"></script>
   <script src="vendor/monet.js"></script>
+  <script src="pin-shapes-data.js"></script>
+  <script src="pin-shapes.js"></script>
   <script src="appearance.js"></script>
   <script src="lock.js"></script>
 </body>

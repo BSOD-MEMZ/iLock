@@ -44,7 +44,7 @@
 | 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控 |
 | 原生学生端 | `iLockAgent.exe` 是唯一常驻进程：原生 C++17，无 GUI，负责托盘、WebSocket、离线计划与锁屏状态、设置同步、屏幕采集，以及按需启动/销毁 Electron UI；`iLockClient.exe` 仅在需要窗口时运行 |
 | 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 tablet split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 不透明通知卡、无 blur、无栏目标题/分组标题）、无通知时大时钟居中；通知支持滑动删除与展开/收起；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（无自造标题/图标/返回箭头、AOSP 形变 PIN 点与退格动画、Material You 键盘、紧急呼叫位替换为请求解锁）；锁屏 → bouncer 带过渡动画。锁屏为覆盖主显示器的无边框窗口，不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；锁定期间原生代理会隐藏 Windows 任务栏，所以非置顶时也不会露出任务栏；学生可自定义壁纸、组件、明暗主题、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
-| 系统通知展示 | 锁屏/设置窗口启动时，由 Electron UI 进程只读读取当前用户的 Windows 通知中心数据库（`wpndatabase.db`），解析 `Type='toast'` 通知并展示在锁屏「系统通知」堆栈与右上角小提示中；运行期间定时刷新。原生代理不参与此能力 |
+| 系统通知展示 | 锁屏/设置窗口启动时，由 Electron UI 进程只读读取当前用户的 Windows 通知中心数据库（`wpndatabase.db`），解析 `Type='toast'` 且 handler 已在 Windows 通知设置中注册的通知并展示在锁屏「系统通知」堆栈与右上角小提示中；运行期间定时刷新，通知被系统清除后同步消失。原生代理不参与此能力 |
 
 ## 目录结构
 
@@ -244,6 +244,8 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 
 - 只读打开 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`，
   `Notification` 与 `NotificationHandler` 联查，取 `Type='toast'` 且尚未过期、最近 7 天内的记录；
+  仅保留 handler 在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings`
+  中已注册的通知，避免把 WNS 写入但 Windows 通知中心不展示的孤立记录当成系统通知；
 - 解析 Toast XML 的标题/正文/来源应用，按到达时间倒序展示在锁屏「系统通知」卡片区域，
   新通知会同步进入锁屏堆栈（并可触发右上角小提示）；
 - 每 5 秒刷新一次；若 WpnService 拒绝共享连接，则复制 db/WAL/SHM 到临时目录读取私有快照；

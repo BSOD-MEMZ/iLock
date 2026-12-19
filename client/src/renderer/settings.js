@@ -607,6 +607,11 @@
     });
   }
   api.prefs.onUpdated((p) => { prefs = presets.normalizePrefs(p); renderAll(); });
+  if (api.toasts && typeof api.toasts.onUpdated === "function") {
+    api.toasts.onUpdated(() => {
+      if (document.querySelector('.st-panel[data-panel="status"]:not(.hidden)')) renderHistory();
+    });
+  }
   if (api.policy && typeof api.policy.onUpdated === "function") {
     api.policy.onUpdated((next) => {
       policy = Object.assign({ personalizationLocked: false, globalWallpaper: null }, next || {});

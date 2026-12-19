@@ -10,6 +10,7 @@
  * snapshot (db + WAL + SHM) is read instead.
  */
 
+const { execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -19,6 +20,39 @@ const DEFAULT_POLL_MS = 5000;
 const MAX_ROWS = 80;
 const MAX_ITEMS = 30;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const NOTIFICATION_SETTINGS_KEY =
+  "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
+
+function parseNotificationAppIds(output) {
+  const ids = new Set();
+  const prefix = NOTIFICATION_SETTINGS_KEY + "\\";
+  for (const raw of String(output || "").split(/\r?\n/)) {
+    if (!raw.startsWith(prefix)) continue;
+    const id = raw.slice(prefix.length).trim();
+    if (id) ids.add(id.toLowerCase());
+  }
+  return ids;
+}
+
+/**
+ * Windows keeps a notification settings key for apps that the Action Center
+ * can show. A WNS handler can still write a toast row (for example a raw GUID
+ * AUMID) without one; those rows are never displayed by Windows and must not
+ * be treated as notification-center items.
+ */
+function loadNotificationAppIds() {
+  if (process.platform !== "win32") return null;
+  try {
+    const output = execFileSync("reg.exe", ["query", NOTIFICATION_SETTINGS_KEY, "/s"], {
+      encoding: "utf8",
+      windowsHide: true,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return parseNotificationAppIds(output);
+  } catch (e) {
+    return null;
+  }
+}
 
 function decodePayload(payload) {
   if (payload == null) return "";
@@ -56,6 +90,21 @@ class ToastCapture {
     this.lastSignature = "";
     this.DatabaseSync = null;
     this.timer = null;
+    this.appIds = null;
+    this.loadAppIds = typeof opts.loadNotificationAppIds === "function"
+      ? opts.loadNotificationAppIds
+      : loadNotificationAppIds;
+  }
+
+  _allowedAppIds() {
+    let ids = null;
+    try {
+      ids = this.loadAppIds();
+    } catch (e) {
+      ids = null;
+    }
+    if (ids) this.appIds = new Set(Array.from(ids, (id) => String(id).toLowerCase()));
+    return this.appIds;
   }
 
   init() {
@@ -159,7 +208,7 @@ class ToastCapture {
     try {
       const rows = this._query(db);
       const now = Date.now();
-      const out = [];
+      const candidates = [];
       const seen = new Set();
       for (const row of rows) {
         const xml = decodePayload(row.payload);
@@ -175,7 +224,7 @@ class ToastCapture {
         const id = `${row.tag || row.id}|${row.arrival}`;
         if (seen.has(id)) continue;
         seen.add(id);
-        out.push({
+        candidates.push({
           id,
           tag: String(row.tag || row.id || ""),
           title: parsed.title,
@@ -184,8 +233,15 @@ class ToastCapture {
           ts,
           receivedAt: now,
           source: "toast",
+          primaryId: String(row.primaryId || ""),
         });
       }
+      if (!candidates.length) return [];
+      const allowed = this._allowedAppIds();
+      if (!allowed) return [];
+      const out = candidates
+        .filter((item) => item.primaryId && allowed.has(item.primaryId.toLowerCase()))
+        .map(({ primaryId, ...item }) => item);
       out.sort((a, b) => b.ts - a.ts);
       return out.slice(0, MAX_ITEMS);
     } catch (e) {
@@ -224,4 +280,11 @@ class ToastCapture {
   }
 }
 
-module.exports = { ToastCapture, decodePayload, DEFAULT_POLL_MS, MAX_AGE_MS };
+module.exports = {
+  ToastCapture,
+  decodePayload,
+  parseNotificationAppIds,
+  loadNotificationAppIds,
+  DEFAULT_POLL_MS,
+  MAX_AGE_MS,
+};

@@ -8,7 +8,7 @@ const bl = require("../src/shared/blocklist");
 const toastParser = require("../src/shared/toastParser");
 const schedule = require("../src/shared/schedule");
 const presets = require("../src/shared/presets");
-const { ToastCapture } = require("../src/main/toast");
+const { ToastCapture, parseNotificationAppIds } = require("../src/main/toast");
 
 test("blocklist normalization matches server rules", () => {
   assert.strictEqual(bl.normalizePattern("www.bilibili.com"), "bilibili.com");
@@ -42,6 +42,22 @@ test("toast xml parsing", () => {
   assert.strictEqual(toastParser.filetimeToMs("133170048000000000"), Date.UTC(2023, 0, 1));
 });
 
+test("notification app registry parsing", () => {
+  const output = [
+    "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings",
+    "    QuietHoursTelemetryLastRun    REG_BINARY    1F59216B00000000",
+    "",
+    "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
+    "    LastNotificationAddedTime    REG_QWORD    0x1dd167a2fea8107",
+    "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\QQ",
+    "    LastNotificationAddedTime    REG_QWORD    0x1dd169b088a1972",
+  ].join("\r\n");
+  assert.deepStrictEqual(
+    [...parseNotificationAppIds(output)].sort(),
+    ["microsoft.screensketch_8wekyb3d8bbwe!app", "qq"],
+  );
+});
+
 test("toast capture reads current notification-center rows", (t) => {
   let sqlite;
   try { sqlite = require("node:sqlite"); } catch (e) { t.skip("node:sqlite is unavailable in this Node runtime"); return; }
@@ -58,6 +74,7 @@ test("toast capture reads current notification-center rows", (t) => {
       );
     `);
     db.prepare("INSERT INTO NotificationHandler VALUES (1, 'com.example.WeChat_123!App')").run();
+    db.prepare("INSERT INTO NotificationHandler VALUES (2, '{C2F7641D-E7DC-45CF-804E-0569B6819320}')").run();
     const now = Date.now();
     const insert = db.prepare(
       'INSERT INTO Notification("Order", Id, HandlerId, Type, Payload, Tag, ExpiryTime, ArrivalTime, BootId) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -71,21 +88,33 @@ test("toast capture reads current notification-center rows", (t) => {
     insert.run(3, 9, 1, "toast",
       '<toast><visual><binding><text>无过期时间</text><text>应保留</text></binding></visual></toast>',
       "tag-9", 0, toFiletime(now - 500), 1);
+    insert.run(4, 10, 2, "toast",
+      '<toast><visual><binding><text>未注册应用</text><text>不应出现</text></binding></visual></toast>',
+      "tag-10", toFiletime(now + 3600_000), toFiletime(now - 300), 1);
   } finally {
     db.close();
   }
   let latest = null;
-  const capture = new ToastCapture({ dbPath, onItems: (items) => { latest = items; } });
+  const capture = new ToastCapture({
+    dbPath,
+    onItems: (items) => { latest = items; },
+    loadNotificationAppIds: () => new Set(["com.example.WeChat_123!App"]),
+  });
   try {
     capture.DatabaseSync = sqlite.DatabaseSync;
     capture.poll();
-    assert.ok(latest && latest.length === 2, "only unexpired toasts should be captured");
+    assert.ok(latest && latest.length === 2, "only unexpired toasts from registered apps should be captured");
     const titles = latest.map((item) => item.title).sort();
     assert.deepStrictEqual(titles, ["无过期时间", "老师通知"]);
     const message = latest.find((item) => item.title === "老师通知");
     assert.strictEqual(message.body, "请交作业");
     assert.strictEqual(message.app, "微信");
     assert.ok(message.ts > 0);
+
+    const cleanupDb = new sqlite.DatabaseSync(dbPath);
+    try { cleanupDb.exec("DELETE FROM Notification"); } finally { cleanupDb.close(); }
+    capture.poll();
+    assert.deepStrictEqual(latest, [], "notifications handled by Windows must disappear");
   } finally {
     capture.stop();
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

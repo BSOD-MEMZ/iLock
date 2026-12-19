@@ -512,8 +512,15 @@ class Runtime:
     async def register_device(self, ws, hello: dict) -> DeviceConn | str:
         """Register or reconnect a device.
 
-        Returns a DeviceConn on success, or an error code string:
-        ``auth_invalid`` / ``enroll_denied`` / ``disabled``.
+        Returns a DeviceConn on success, or an error code string: ``disabled``.
+
+        No installation key is required. A first hello creates a device record
+        and returns credentials in ``welcome``. Devices with valid credentials
+        reconnect to their record without rotating the secret. A hello with
+        stale or missing credentials is enrolled again automatically (reusing
+        the record for the same ``machineId``) and receives fresh credentials,
+        so reinstalling the client or resetting the server never locks a
+        student out. Disabled devices stay blocked.
         """
         now = self.now()
         now_iso = iso(now)
@@ -535,18 +542,30 @@ class Runtime:
             if row is not None and row["secret_hash"] and safe_compare(hash_token(secret), row["secret_hash"]):
                 creds_ok = True
 
-        if not creds_ok:
-            enrollment_key = str(self.cfg.get("enrollment_key", "") or "")
-            provided = str(hello.get("enrollmentKey") or "")
-            if enrollment_key and not (provided and safe_compare(provided, enrollment_key)):
-                return "auth_invalid" if (device_id and secret) else "enroll_denied"
-            # Reuse an existing record for the same machine (re-install / server
-            # reset) or create a new one.
-            row = None
+        if creds_ok:
+            if row["disabled"]:
+                return "disabled"
+            self.db.execute(
+                "UPDATE devices SET hostname = ?, username = ?, os_info = ?, client_version = ?, ip = ? WHERE id = ?",
+                (hostname, username, os_info, version, ip, device_id),
+            )
+            row = self.get_device_row(device_id)
+            # creds_ok with enrolled credentials: send no new secret.
+            secret = ""
+        else:
+            # Auto-enroll: reuse an existing record for the same machine
+            # (re-install / server reset) or create a new one.
             if machine_id:
                 row = self.db.query_one(
                     "SELECT * FROM devices WHERE machine_id = ? ORDER BY first_seen LIMIT 1", (machine_id,)
                 )
+            if row is None and device_id:
+                # Do not let a disabled record be bypassed by a device that
+                # presents the same id with stale credentials and a fresh
+                # machine id.
+                existing = self.get_device_row(device_id)
+                if existing is not None and existing["disabled"]:
+                    return "disabled"
             is_new = row is None
             if is_new:
                 device_id = "d" + new_token(9).replace("-", "").replace("_", "")[:12]
@@ -560,6 +579,10 @@ class Runtime:
                      version, now_iso, now_iso, now_iso),
                 )
             else:
+                # Never rotate credentials for a disabled device: keep it
+                # blocked without touching its stored secret.
+                if row["disabled"]:
+                    return "disabled"
                 device_id = row["id"]
                 secret = new_device_secret()
                 self.db.execute(
@@ -570,16 +593,6 @@ class Runtime:
             row = self.get_device_row(device_id)
             if row["disabled"]:
                 return "disabled"
-        else:
-            if row["disabled"]:
-                return "disabled"
-            self.db.execute(
-                "UPDATE devices SET hostname = ?, username = ?, os_info = ?, client_version = ?, ip = ? WHERE id = ?",
-                (hostname, username, os_info, version, ip, device_id),
-            )
-            row = self.get_device_row(device_id)
-            # creds_ok with enrolled credentials: send no new secret.
-            secret = ""
 
         # Replace an existing connection for this device id.
         old = self.connections.get(device_id)
@@ -685,6 +698,9 @@ class Runtime:
             return
         if t == "unlock:attempt":
             await self._handle_unlock_attempt(conn, msg)
+            return
+        if t == "unlock:verify":
+            await self._handle_unlock_verify(conn, msg)
             return
         if t == "unlock:accident":
             await self._handle_accident_unlock(conn, msg)
@@ -834,26 +850,50 @@ class Runtime:
         await self.push_device(conn.device_id)
         await self.expire_unlock_requests_for_device(conn.device_id, "unlock")
 
-    async def _handle_unlock_attempt(self, conn: DeviceConn, msg: dict) -> None:
-        request_id = msg.get("requestId")
-        password = str(msg.get("password") or "")
+    def _unlock_password_error(self, conn: DeviceConn, password: str) -> str | None:
+        """Validate a student unlock password, applying attempt throttling.
+
+        Shared by ``unlock:attempt`` (which unlocks on success) and the
+        read-only ``unlock:verify``. At most 8 failed attempts are accepted per
+        60 seconds per connection; an empty or non-numeric password counts as
+        a failed attempt. No state is changed here.
+        """
         now_mono = time.monotonic()
         attempts = [t for t in conn.unlock_attempts if now_mono - t < 60]
         conn.unlock_attempts.clear()
         conn.unlock_attempts.extend(attempts)
         if len(attempts) >= 8:
-            await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
-                                    "error": "尝试过于频繁，请稍后再试"})
-            return
+            return "尝试过于频繁，请稍后再试"
         stored = str(self.cfg.get("unlock_password_hash", "") or "")
         if not stored:
-            await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
-                                    "error": "管理员尚未设置学生解锁密码"})
-            return
+            return "管理员尚未设置学生解锁密码"
         if not password or not (password.isascii() and password.isdigit()) or not verify_password(password, stored):
             conn.unlock_attempts.append(now_mono)
+            return "密码不正确"
+        return None
+
+    async def _handle_unlock_verify(self, conn: DeviceConn, msg: dict) -> None:
+        """Check the student unlock password without unlocking anything.
+
+        Used by the student settings UI to confirm the current password. It is
+        strictly read-only: the lock override, unlock requests, device record
+        and event log are all left untouched.
+        """
+        request_id = msg.get("requestId")
+        error = self._unlock_password_error(conn, str(msg.get("password") or ""))
+        if error:
+            await self._send(conn, {"type": "unlock:verify:result", "requestId": request_id,
+                                    "ok": False, "error": error})
+            return
+        await self._send(conn, {"type": "unlock:verify:result", "requestId": request_id, "ok": True})
+
+    async def _handle_unlock_attempt(self, conn: DeviceConn, msg: dict) -> None:
+        request_id = msg.get("requestId")
+        password = str(msg.get("password") or "")
+        error = self._unlock_password_error(conn, password)
+        if error:
             await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
-                                    "error": "密码不正确"})
+                                    "error": error})
             return
         now = self.now()
         minutes = int(self.cfg.get("unlock_duration_minutes", 15) or 15)

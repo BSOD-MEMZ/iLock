@@ -180,28 +180,38 @@
 
         <!-- 服务器连接 -->
         <section class="st-panel hidden" data-panel="connection">
-          <md-elevated-card class="st-section">
-            <h3>服务器地址</h3>
+          <md-elevated-card class="st-section hidden" id="conn-gate">
             <div class="conn-form">
               <div class="st-field">
-                <span>服务器地址</span>
-                <md-outlined-text-field id="conn-url" type="url" aria-label="服务器地址" placeholder="http://192.168.1.10:8000"></md-outlined-text-field>
-              </div>
-              <div class="st-field">
-                <span>安装密钥</span>
-                <md-outlined-text-field id="conn-enroll-key" type="password" aria-label="安装密钥" placeholder="可留空"></md-outlined-text-field>
+                <span>锁屏密码</span>
+                <md-outlined-text-field id="conn-password" type="password" inputmode="numeric" autocomplete="off" aria-label="锁屏密码"></md-outlined-text-field>
               </div>
             </div>
             <div class="row">
-              <md-filled-button class="st-btn primary sm" id="conn-save">保存并重连</md-filled-button>
-              <md-outlined-button class="st-btn ghost sm" id="conn-reconnect">立即重连</md-outlined-button>
+              <md-filled-button class="st-btn primary sm" id="conn-verify">验证</md-filled-button>
             </div>
-            <p class="st-hint" id="conn-result" role="status"></p>
+            <p class="st-hint" id="conn-gate-error" role="alert"></p>
           </md-elevated-card>
-          <md-elevated-card class="st-section">
-            <h3>连接信息</h3>
-            <div class="kv-grid" id="conn-info"></div>
-          </md-elevated-card>
+          <div class="conn-content hidden" id="conn-content">
+            <md-elevated-card class="st-section">
+              <h3>服务器地址</h3>
+              <div class="conn-form">
+                <div class="st-field">
+                  <span>服务器地址</span>
+                  <md-outlined-text-field id="conn-url" type="url" aria-label="服务器地址" placeholder="http://192.168.1.10:8000"></md-outlined-text-field>
+                </div>
+              </div>
+              <div class="row">
+                <md-filled-button class="st-btn primary sm" id="conn-save">保存并重连</md-filled-button>
+                <md-outlined-button class="st-btn ghost sm" id="conn-reconnect">立即重连</md-outlined-button>
+              </div>
+              <p class="st-hint" id="conn-result" role="status"></p>
+            </md-elevated-card>
+            <md-elevated-card class="st-section">
+              <h3>连接信息</h3>
+              <div class="kv-grid" id="conn-info"></div>
+            </md-elevated-card>
+          </div>
         </section>
 
         <!-- 运行状态 -->

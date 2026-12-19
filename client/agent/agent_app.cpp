@@ -102,18 +102,15 @@ void AgentApp::ResolveLaunchConfig(const BootstrapConfig& boot) {
     serverUrl_ = stateUrl;
   }
 
-  const std::string envKey = GetEnvUtf8(L"ILOCK_ENROLLMENT_KEY");
-  if (!boot.enrollmentKey.empty()) {
-    enrollmentKey_ = boot.enrollmentKey;
-  } else if (!envKey.empty()) {
-    enrollmentKey_ = envKey;
-  } else {
-    enrollmentKey_ = StateString("enrollmentKey");
-  }
-
-  if (!serverUrl_.empty() && StateString("serverUrl") != serverUrl_) state_["serverUrl"] = serverUrl_;
-  if (!enrollmentKey_.empty() && StateString("enrollmentKey") != enrollmentKey_) {
-    state_["enrollmentKey"] = enrollmentKey_;
+  if (!serverUrl_.empty() && stateUrl != serverUrl_) {
+    // Credentials are issued per server. A server URL from the environment or
+    // bootstrap.json belongs to a different server than the saved state, so
+    // the old device credentials are dropped and this hello registers again.
+    const bool hadCredentials = !StateString("deviceId").empty() || !StateString("deviceSecret").empty();
+    state_["serverUrl"] = serverUrl_;
+    state_["deviceId"] = "";
+    state_["deviceSecret"] = "";
+    if (hadCredentials) Log::Info("server URL changed; cleared device credentials");
   }
   if (!boot.deviceName.empty() && StateString("deviceName").empty()) {
     state_["deviceName"] = boot.deviceName;
@@ -257,12 +254,13 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   ensureKey("serverUrl", "");
   ensureKey("deviceId", "");
   ensureKey("deviceSecret", "");
-  ensureKey("enrollmentKey", "");
   ensureKey("deviceName", "");
   ensureKey("lastScheduleCache", nullptr);
   ensureKey("localUnlock", nullptr);
   ensureKey("messageCache", nlohmann::json::array());
   ensureKey("unlockedUntil", 0);
+  // Installation keys are no longer issued; drop one left by an older client.
+  state_.erase("enrollmentKey");
 
   machineId_ = Config::GetOrCreateMachineId(paths_.dataDir);
   BootstrapConfig boot = Config::ReadBootstrap(paths_.exeDir);
@@ -363,7 +361,6 @@ nlohmann::json AgentApp::BuildHelloJson() {
   hello["os"] = windowsVersion_;
   hello["version"] = kAgentVersion;
   hello["messageAck"] = true;
-  if (deviceId.empty() && !enrollmentKey_.empty()) hello["enrollmentKey"] = enrollmentKey_;
   hello["info"] = BuildInfoObject(hwnd_, host_);
   return hello;
 }
@@ -507,6 +504,16 @@ void AgentApp::ApplyConnectionState(Connection::State state, const std::string& 
         KillTimer(hwnd_, TIMER_ACCIDENT_RETRY);
         accidentRetryTimerActive_ = false;
       }
+      if (pendingVerify_.active) {
+        // A read-only verification can only be answered by the live server
+        // session; fail it now instead of making the UI wait for the timeout.
+        KillTimer(hwnd_, TIMER_VERIFY_TIMEOUT);
+        const PendingRpc pending = pendingVerify_;
+        pendingVerify_ = PendingRpc{};
+        if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+          SendUnlockRpcFailure(pending.rpcId, "连接已断开，请稍后再试");
+        }
+      }
       if (streamer_) streamer_->Stop();
     }
     Log::Info("connection " + ConnStateName() + (error.empty() ? "" : " (" + error + ")"));
@@ -527,10 +534,9 @@ void AgentApp::ReconnectConnection() {
   connection_->reconnectNow();
 }
 
-bool AgentApp::ConfigureServer(const std::string& rawServerUrl, const std::string& rawEnrollmentKey,
-                               nlohmann::json& result, std::string& error) {
+bool AgentApp::ConfigureServer(const std::string& rawServerUrl, nlohmann::json& result,
+                               std::string& error) {
   const std::string url = Config::NormalizeServerUrl(rawServerUrl);
-  const std::string key = TrimAscii(rawEnrollmentKey);
   if (url.empty()) {
     error = "请输入服务器地址";
     return false;
@@ -549,26 +555,12 @@ bool AgentApp::ConfigureServer(const std::string& rawServerUrl, const std::strin
   }
 
   const bool urlChanged = url != serverUrl_;
-  const bool hadConfiguredUrl = !serverUrl_.empty();
-  const bool keyProvided = !key.empty();
-  // When the server changes, credentials issued by the previous server cannot
-  // be reused. An explicitly supplied installation key is also a request to
-  // re-enroll, even if the URL itself did not change. Going from "no server" to
-  // a server deliberately keeps existing credentials: they may be valid
-  // leftovers from a bootstrap/CLI configuration, which is the common
-  // direct-start case this field exists for.
-  const bool clearCredentials = keyProvided || (urlChanged && hadConfiguredUrl);
-  const bool clearStoredKey = urlChanged && hadConfiguredUrl && !keyProvided;
+  // Device credentials are issued by whichever server the client registered
+  // with. Any URL change invalidates them; the next hello registers again.
+  const bool clearCredentials = urlChanged;
 
   serverUrl_ = url;
   state_["serverUrl"] = url;
-  if (keyProvided) {
-    enrollmentKey_ = key;
-    state_["enrollmentKey"] = key;
-  } else if (clearStoredKey) {
-    enrollmentKey_.clear();
-    state_["enrollmentKey"] = "";
-  }
   if (clearCredentials) {
     state_["deviceId"] = "";
     state_["deviceSecret"] = "";
@@ -588,16 +580,17 @@ bool AgentApp::ConfigureServer(const std::string& rawServerUrl, const std::strin
     if (Config::ReadJsonFile(paths_.bootstrapFile, boot) && boot.is_object()) {
       bootstrapPresent = true;
       boot["serverUrl"] = serverUrl_;
-      if (keyProvided) boot["enrollmentKey"] = enrollmentKey_;
-      else if (clearStoredKey) boot.erase("enrollmentKey");
+      // Older installers wrote an installation key; clients now register
+      // automatically, so drop the obsolete field when rewriting.
+      boot.erase("enrollmentKey");
       bootstrapUpdated = Config::WriteJsonFile(paths_.bootstrapFile, boot, 2);
       if (!bootstrapUpdated) Log::Info("server config: bootstrap.json could not be updated");
     }
   }
 
-  KillTimer(hwnd_, TIMER_AUTH_RECONNECT);
   ClearPendingUnlock();
   ClearPendingUnlockRequest();
+  ClearPendingVerify();
   if (streamer_) streamer_->Stop();
   if (connection_) {
     connection_->shutdown();
@@ -620,7 +613,6 @@ bool AgentApp::ConfigureServer(const std::string& rawServerUrl, const std::strin
 }
 
 void AgentApp::HandleWelcome(const nlohmann::json& msg) {
-  KillTimer(hwnd_, TIMER_AUTH_RECONNECT);
   const std::string oldDeviceId = StateString("deviceId");
   bool changed = false;
   if (msg.contains("deviceId") && msg["deviceId"].is_string()) {
@@ -636,14 +628,6 @@ void AgentApp::HandleWelcome(const nlohmann::json& msg) {
       state_["deviceSecret"] = secret;
       changed = true;
     }
-  }
-  const bool hadEnrollmentKey = !StateString("enrollmentKey").empty() || !enrollmentKey_.empty();
-  if (hadEnrollmentKey) {
-    if (!StateString("enrollmentKey").empty()) {
-      state_["enrollmentKey"] = "";
-      changed = true;
-    }
-    enrollmentKey_.clear();
   }
   if (changed) SaveState();
   UpdateHelloStore();
@@ -735,38 +719,9 @@ void AgentApp::ApplyServerLockState(const nlohmann::json& state, bool updateLock
 
 void AgentApp::HandleServerError(const std::string& code, const std::string& message) {
   Log::Info("server error " + code + ": " + message);
-  if (code == "auth_invalid") {
-    if (!enrollmentKey_.empty()) {
-      bool changed = false;
-      if (!StateString("deviceId").empty()) {
-        state_["deviceId"] = "";
-        changed = true;
-      }
-      if (!StateString("deviceSecret").empty()) {
-        state_["deviceSecret"] = "";
-        changed = true;
-      }
-      if (changed) SaveState();
-      UpdateHelloStore();
-      PushInfo();
-      SetTimer(hwnd_, TIMER_AUTH_RECONNECT, 2000, nullptr);
-      return;
-    }
-    if (connection_) {
-      connection_->fail(message.empty() ? "设备凭证无效，请重新安装学生端" : message);
-    }
-    return;
-  }
-  if (code == "enroll_denied") {
-    std::string error;
-    if (!enrollmentKey_.empty()) {
-      error = "安装密钥已失效，请联系管理员重新安装学生端";
-    } else {
-      error = message.empty() ? "安装密钥无效，请联系管理员获取新的安装命令" : message;
-    }
-    if (connection_) connection_->fail(error);
-    return;
-  }
+  // Devices register automatically now; stale credentials are resolved by the
+  // server's welcome and the agent never needs key-based recovery. `disabled`
+  // is the remaining device-level rejection that must stop reconnecting.
   if (code == "disabled") {
     if (connection_) connection_->fail(message.empty() ? "该设备已被管理员禁用" : message);
     return;
@@ -795,6 +750,8 @@ void AgentApp::HandleServerMessage(const nlohmann::json& msg) {
     if (streamer_) streamer_->Stop();
   } else if (type == "unlock:result") {
     HandleUnlockResult(msg);
+  } else if (type == "unlock:verify:result") {
+    HandleVerifyResult(msg);
   } else if (type == "unlock:request:result") {
     HandleUnlockRequestResult(msg);
   } else if (type == "unlock:request:decision") {
@@ -1226,8 +1183,8 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
     case TIMER_UNLOCK_TIMEOUT: {
       KillTimer(hwnd_, TIMER_UNLOCK_TIMEOUT);
       if (pendingUnlock_.active) {
-        const PendingUnlock pending = pendingUnlock_;
-        pendingUnlock_ = PendingUnlock{};
+        const PendingRpc pending = pendingUnlock_;
+        pendingUnlock_ = PendingRpc{};
         if (uiReady_ && pending.uiGeneration == uiGeneration_) {
           SendUnlockRpcFailure(pending.rpcId, "服务器响应超时");
         }
@@ -1237,10 +1194,21 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
     case TIMER_UNLOCK_REQUEST_TIMEOUT: {
       KillTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT);
       if (pendingUnlockRequest_.active) {
-        const PendingUnlock pending = pendingUnlockRequest_;
-        pendingUnlockRequest_ = PendingUnlock{};
+        const PendingRpc pending = pendingUnlockRequest_;
+        pendingUnlockRequest_ = PendingRpc{};
         if (uiReady_ && pending.uiGeneration == uiGeneration_) {
           SendUnlockRpcFailure(pending.rpcId, "服务器响应超时，请重试");
+        }
+      }
+      break;
+    }
+    case TIMER_VERIFY_TIMEOUT: {
+      KillTimer(hwnd_, TIMER_VERIFY_TIMEOUT);
+      if (pendingVerify_.active) {
+        const PendingRpc pending = pendingVerify_;
+        pendingVerify_ = PendingRpc{};
+        if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+          SendUnlockRpcFailure(pending.rpcId, "服务器响应超时");
         }
       }
       break;
@@ -1256,10 +1224,6 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       break;
     case TIMER_UI_DISCONNECT_GRACE:
       OnUiDisconnectGrace();
-      break;
-    case TIMER_AUTH_RECONNECT:
-      KillTimer(hwnd_, TIMER_AUTH_RECONNECT);
-      ReconnectConnection();
       break;
     case TIMER_NETWORK_RECONNECT:
       KillTimer(hwnd_, TIMER_NETWORK_RECONNECT);

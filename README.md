@@ -36,15 +36,15 @@
 | 锁定计划 | 可创建多个计划（星期 + 时间段，支持跨午夜），可绑定到指定学生机；计划在服务端计算并推送，客户端缓存并在离线时按时执行 |
 | 远程控制 | 锁定 / 解锁（可设临时解锁时长）、远程关机、远程重启、禁用设备、删除设备记录 |
 | 学生密码解锁 | 管理员设置 4~64 位纯数字解锁密码；学生在锁屏界面通过 LineageOS 风格 PIN 键盘/密码输入后临时解锁，并自动通知管理员 |
-| 请求解锁 | 锁屏 PIN 界面底部的「紧急呼叫」位替换为「请求解锁」；学生可填写解锁理由（对下答案 / 回个消息 / 放个课件 / 还没下课，也可自定义，允许留空）；服务端生成高优先级 `unlock_request` 事件，管理员面板在所有页面和弹窗上方常驻显示审批 snackbar（允许 / 拒绝 / 查看详情），也可在通知中心处理 |
+| 请求解锁 | 锁屏 PIN 界面底部的「紧急呼叫」位替换为「请求解锁」；学生可填写解锁理由（对下答案 / 回个消息 / 放个课件 / 还没下课，也可自定义，允许留空）；服务端生成高优先级 `unlock_request` 事件，管理员面板在所有页面和弹窗上方常驻显示审批 snackbar（允许 / 拒绝 / 查看详情），也可在通知中心处理；设备解锁后申请过期，snackbar 自动隐藏 |
 | 网站警报 | 服务端维护域名规则并在旧版学生端静默检测浏览器历史、DNS 缓存与窗口标题；命中后上报，**不拦截访问、不提示学生**。当前 C++ 最小客户端首版尚未接入该后台检测，见「已知限制」 |
 | 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常等事件记录；高危事件实时弹窗提醒；解锁申请可通过浏览器桌面通知在 Windows 弹出（需页面保持打开，详见「已知限制」） |
 | 老师消息 | 管理员可向单台/全部学生机发送消息：锁定时进入锁屏通知堆栈，未锁定时弹出独立通知窗；该弹窗**始终置顶**（screen-saver 层），不会被学生当前窗口盖住；离线学生机的消息由服务端排队，上线后立即补发，学生端也会持久化最近 50 条 |
 | 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 分页 |
-| 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控 |
+| 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控；无需安装密钥或人工审核 |
 | 原生学生端 | `iLockAgent.exe` 是唯一常驻进程：原生 C++17，无 GUI，负责托盘、WebSocket、离线计划与锁屏状态、设置同步、屏幕采集，以及按需启动/销毁 Electron UI；`iLockClient.exe` 仅在需要窗口时运行 |
-| 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 tablet split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 不透明通知卡、无 blur、无栏目标题/分组标题）、无通知时大时钟居中；通知支持滑动删除与展开/收起；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（无自造标题/图标/返回箭头、AOSP 形变 PIN 点与退格动画、Material You 键盘、紧急呼叫位替换为请求解锁）；锁屏 → bouncer 带过渡动画。锁屏为覆盖主显示器的无边框窗口，不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；锁定期间原生代理会隐藏 Windows 任务栏，所以非置顶时也不会露出任务栏；学生可自定义壁纸、组件、明暗主题、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
-| 系统通知展示 | 锁屏/设置窗口启动时，由 Electron UI 进程只读读取当前用户的 Windows 通知中心数据库（`wpndatabase.db`），解析 `Type='toast'` 且 handler 已在 Windows 通知设置中注册的通知并展示在锁屏「系统通知」堆栈与右上角小提示中；运行期间定时刷新，通知被系统清除后同步消失。原生代理不参与此能力 |
+| 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 tablet split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 不透明通知卡、无 blur、无栏目标题/分组标题）、无通知且无媒体时大时钟居中；单栏/双栏切换有过渡动画。正在播放卡片位于右栏顶部，含播放/暂停、进度、上/下一首与隐藏叉号；切歌时标题/艺术家滑动切换，播放键形变，操作按钮带卡片级 ripple。通知支持滑动删除与展开/收起；新通知直接进入列表，不再弹顶部提示。解锁使用 Android 15 PIN bouncer（无自造标题/图标/返回箭头、AOSP 形变 PIN 点与退格动画、Material You 键盘、紧急呼叫位替换为请求解锁）；右下角「安全键盘」开关会把 3×4 键盘缩到 25%、移到屏幕底部居中并打乱数字顺序；锁屏 → bouncer 带过渡动画。锁屏为覆盖主显示器的无边框窗口，不强制置顶；锁定期间原生代理会隐藏 Windows 任务栏；学生可自定义壁纸、组件、明暗主题、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
+| 系统通知展示 | 锁屏/设置窗口启动时，由 Electron UI 进程只读读取当前用户的 Windows 通知中心数据库（`wpndatabase.db`），解析 `Type='toast'` 且 handler 已在 Windows 通知设置中注册的通知并直接加入锁屏「系统通知」列表；运行期间定时刷新，通知被系统清除后同步消失。原生代理不参与此能力 |
 
 ## 目录结构
 
@@ -145,11 +145,11 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 1. 下载 `/download/client` 的 zip 到临时目录并解压；
 2. 以**管理员身份**运行时复制到 `C:\Program Files\iLockClient`（写入 HKLM 开机启动，所有用户可用）；
    没有管理员权限时安装到 `%LOCALAPPDATA%\Programs\iLockClient`（写入 HKCU 开机启动，仅当前用户）；
-3. 写入 `bootstrap.json`（服务器地址 + 安装密钥）——无需学生输入任何信息；
+3. 写入 `bootstrap.json`（仅服务器地址）——无需学生输入任何信息；
 4. 写入开机自启动（HKCU/HKLM 的 Run 项，指向 `iLockAgent.exe`），创建开始菜单快捷方式（指向 `iLockAgent.exe --settings`，再次点击会通知常驻代理打开设置）；
 5. 静默启动 `iLockAgent.exe` 常驻托盘；代理连接服务器后自动登记并出现在管理面板。Electron 不再随登录启动。
 
-安装密钥可在管理面板中「重置」，旧脚本会立即失效（已安装的客户端不受影响，会继续用设备密钥连接）。
+不需要安装密钥或人工审核：学生机安装并连接服务器后会自动登记加入集控；之后使用设备密钥重连。管理员可在设备列表中禁用或删除设备；禁用设备无法重新加入。
 
 ### 4. 使用
 
@@ -162,7 +162,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 6. 通知中心（铃铛 / 「通知中心」标签）集中展示掉线、解锁、网站警报等事件。
 7. 学生端：锁定后打开锁屏底部「输入密码解锁」，进入 LineageOS 风格 PIN 键盘（只接受数字）；密码错误会抖动并清空形变点。若管理员未开启密码解锁，底部入口变为「请求解锁」，可直接向管理员发送申请（PIN 界面里的原紧急呼叫按钮同样为「请求解锁」）；
    锁定时仍可点击锁屏右上角设置按钮、系统托盘图标或开始菜单「iLock 学生端」快捷方式打开设置；
-   未锁定时同样可从托盘/开始菜单打开。
+   未锁定时同样可从托盘/开始菜单打开。每次进入设置的「连接」页都需要先输入锁屏密码验证，离开该页后重新上锁。
    （“置顶显示”“保持焦点”等开关就在设置里，学生可以自行调整。应用启动与快捷关机/重启在锁定状态下仍不可用。）
 
 ## 配置与数据
@@ -197,11 +197,11 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - 计划编辑的时间选择使用自研 **`m3e-time-picker`**（`server/web/m3e-time-picker.js`）：Material 3 dial time picker 的 24 小时双环小时盘 + 分钟盘，支持点击/拖动、小时分钟切换和键盘操作，由 `md-dialog`、`md-text-button` 与 M3E tokens 组成；不再调用浏览器自带的 `<input type="time">`。
 - 配色、圆角、字体与动效改为官方 Material 3 值：`tools/m3e/compose-m3e.css` 从 Jetpack Compose Material3 移植了 baseline light/dark `ColorScheme`、`ShapeTokens`（4/8/12/16/20/28/32/48/full）、15 个 baseline + 15 个 Emphasized 字阶，以及 `MotionScheme.expressive()` 的弹簧曲线（由冻结的 stiffness/damping 参数采样成 CSS `linear()`）。所以界面整体从自定义紫/青调色板回到官方 M3 baseline 角色，强调层次由 Emphasized 字阶和容器色承担。
 - Material Web 与 Compose M3E 样式以离线文件形式 vendored 到 `server/web/vendor/` 和 `client/src/renderer/vendor/`，运行时不访问 CDN。更新时在 `tools/m3e/` 下执行 `npm install && npm run build`；详见 `tools/m3e/README.md`。
-- 锁屏按 LineageOS 22.2（Android 15）的 `SplitShadeKeyguardBlueprint` / `KeyguardStatusView` 实现：50% 竖向 guideline 左时钟右通知；双行大时钟在左半屏水平/垂直居中，日期靠左上（`ClockSection` 的 wrap_content + 上下约束行为）；没有通知时大时钟按 `KeyguardClockInteractor` 的 `clockShouldBeCentered` 规则居中到全屏。通知卡是 28dp 圆角 Material You `surfaceContainerHigh` **不透明**表面，无边框、无毛玻璃、无栏目标题、无分组标题；支持像 SystemUI 一样左右滑动移除，点击卡片（右侧有展开箭头）平滑展开/收起最多三行的正文；窄屏（及竖屏）堆叠为单列并可滚动。
+- 锁屏按 LineageOS 22.2（Android 15）的 `SplitShadeKeyguardBlueprint` / `KeyguardStatusView` 实现：50% 竖向 guideline 左时钟右通知；双行大时钟在左半屏水平/垂直居中，日期靠左上（`ClockSection` 的 wrap_content + 上下约束行为）；没有通知且没有媒体时大时钟按 `KeyguardClockInteractor` 的 `clockShouldBeCentered` 规则居中到全屏。右侧栏以 `flex-basis` + 淡入淡出在单栏/双栏间过渡；播放卡片固定在右栏顶部，可点叉号隐藏当前卡片（同曲目不再出现；换曲或会话结束后恢复），隐藏最后一张时右栏自动收起。通知卡是 28dp 圆角 Material You `surfaceContainerHigh` **不透明**表面，无边框、无毛玻璃、无栏目标题、无分组标题；支持像 SystemUI 一样左右滑动移除，点击卡片（右侧有展开箭头）平滑展开/收起最多三行的正文；窄屏（及竖屏）堆叠为单列并可滚动。
 - 解锁界面复刻 Android 15 bouncer：没有 SystemUI 里不存在的标题、锁图标、提示文案或返回箭头。6 个 30dp 空心 PIN 位；输入数字时使用 AOSP 完整的 6 个 `pin_dot_shape_*_avd`（含 AVD 原生 clover / silhouette 双层的凹形路径中间帧，67ms 停留 + 283ms morph 至实心点）；退格使用 `pin_dot_delete_avd`（满圆收缩的同时空心环放大并淡入，动画结束帧本身即空心环，不再换一次节点，因此不会闪空环）。键盘按 `NumPadAnimator` 从整圆（圆角半径 1/2）按压缩成圆角方块（半径 1/4），颜色从 surfaceContainerHigh 过渡到 primaryFixed/onPrimaryFixed，松开 417ms 回弹。密码总长最多 64 位，超过 6 位时 PIN 点横向滚动。锁屏与 bouncer 之间使用 300ms 交叉淡出/淡入，bouncer 内容从 12px 下方轻微缩放滑入；出错时只显示消息区。
-- PIN 位下方是隐藏的原生密码输入框与物理键盘输入；管理员设置的 4~64 位纯数字密码可输入，按 Enter 提交，服务端与输入框都会过滤非数字字符。原来的 `keyguard_eca` 紧急呼叫按钮位置改成「请求解锁」（tertiaryFixed 圆角胶囊）；服务端事件类型为 `unlock_request`，通知中心可直接「允许解锁」。按 Enter 打开 bouncer，Esc 或点击遮罩关闭；版本不再在 bouncer 顶部放置自造标题/图标。
+- PIN 位下方是隐藏的原生密码输入框与物理键盘输入；管理员设置的 4~64 位纯数字密码可输入，按 Enter 提交，服务端与输入框都会过滤非数字字符。原来的 `keyguard_eca` 紧急呼叫按钮位置改成「请求解锁」（tertiaryFixed 圆角胶囊）；服务端事件类型为 `unlock_request`，通知中心可直接「允许解锁」。密码页右下角的「安全键盘」开关会把 3×4 键盘以 240ms 动画缩到 25% 并移动到屏幕底部居中，10 个数字随机重排（删除与确认键位置固定），其他内容布局不动；关闭后恢复标准键盘。按 Enter 打开 bouncer，Esc 或点击遮罩关闭；版本不再在 bouncer 顶部放置自造标题/图标。
 - 莫奈取色：学生端始终使用与壁纸联动的莫奈取色（不再提供固定强调色选项）。内置图片壁纸随 `src/renderer/wallpapers/` 打包，`presets.js` 中带有从图片提取的 `seed`（可用 `tools/wallpaper/` 下的母版重新提取），自定义图片由按需启动的 Electron UI 进程给出种子色，再由官方 `@material/material-color-utilities` 的 `SchemeTonalSpot` 生成明暗两套 Material You 色板（`tools/m3e/monet.js` 与 `monet-node.cjs`）。自定义图片在该 UI 进程通过 `nativeImage` 缩放到 128px 后用 `QuantizerCelebi + Score` 提取种子，不依赖网络。被选中的色板会注入锁屏 Bouncer、通知表面、时间/状态强调色，以及设置内的实时预览。更换壁纸时自动刷新整套配色。
-- 学生端设置的实时预览同步展示新的双行时钟、分栏/居中规则、通知卡与课堂小组件；时钟秒数、12/24 小时制、小组件开关仍完全受设置控制。学生端不再提供毛玻璃强度：锁屏通知、锁屏小组件、heads-up popup 与其实时预览全部使用 AOSP 的不透明表面（旧版本保存的 `glass` 值会被忽略/保留但不再生效）。学生不能选择固定主色：主题色固定使用默认的莫奈取色（随壁纸自动重算），只保留明暗主题选择。
+- 学生端设置的实时预览同步展示新的双行时钟、分栏/居中规则、通知卡与课堂小组件；时钟秒数、12/24 小时制、小组件开关仍完全受设置控制。学生端不再提供毛玻璃强度：锁屏通知、锁屏小组件与其实时预览全部使用 AOSP 的不透明表面（旧版本保存的 `glass` 值会被忽略/保留但不再生效）。学生不能选择固定主色：主题色固定使用默认的莫奈取色（随壁纸自动重算），只保留明暗主题选择。
 - **图标**：管理面板、锁屏、学生端设置与老师消息弹窗的图标统一改为离线打包的 **Material Symbols Rounded**（可变图标字体，`tools/m3e/compose-m3e.css` 的 `.mi` / `.mi-*`）。锁屏状态栏使用 LineageOS 22.2 的真实状态栏图标：WiFi 采用 `core/res/res/drawable/ic_wifi_signal_1..4.xml` 的四级扇形矢量，以太网采用 `stat_sys_ethernet_fully.xml`；信号来自 Windows 连接配置（1~5 格映射到四级），无 Internet 时隐藏图标，不再显示绿点，也不显示左上角运营商/学校文字。界面中不再保留手绘的 Feather 风格 SVG。图标子集当前包含 34 个字形，全部在 `tools/m3e/fonts/material-symbols-rounded.woff2` 中离线提供；构建脚本会把该 32 KB 字体以 `data:` URL 内嵌进生成的 `compose-m3e.css`，因此即使单独的字库请求丢失，图标也不会退化成方框。学生端渲染页面的 CSP 已显式允许 `font-src 'self' data:`。
 - **字体**：整套界面改用 Android / Pixel 字体栈，全部离线内嵌：Roboto（正文，Apache-2.0）、Noto Sans SC（中文，101 个 `unicode-range` 分片，SIL OFL）、Roboto Mono（IP/时间等等宽值，SIL OFL）、Google Sans Flex（品牌标题与展示字，可变轴 `opsz` / `wght` / `ROND`，SIL OFL）。中文不再回落到 Windows 的 Microsoft YaHei 等本机字体（仅在缺少对应分片时作为最后兜底）。
 - **锁屏大时钟**：使用 Pixel 的 Google Sans Flex，`font-variation-settings: "ROND" 100`（最大圆角）、字重 500，并让 `opsz` 随字号自动变化；学生端设置预览使用同一字体设置。
@@ -226,7 +226,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - 锁屏的「请求解锁」先打开理由面板：4 个预设（对下答案 / 回个消息 / 放个课件 / 还没下课）会填入可编辑的文本框，也允许留空直接发送。代理把理由随 `unlock:request` 转发给服务端。
 - 服务端把申请保存为高优先级 `unlock_request` 事件，`data` 中带 `requestId / reason / deviceName / status`（`pending / allowed / denied / expired`）。管理面板通过 `GET /api/unlock-requests` 和 WebSocket 的 `event_updated` 保持待审批列表，`POST /api/unlock-requests/{eventId}` 以 `allow` 或 `deny` 审批；允许时复用正常的解锁指令与审计，拒绝时向学生端下发决定并在锁屏提示。
 - 申请只在发起时的那段锁定中有效：设备随后解锁（计划时段结束、学生用密码解锁、管理员手动解锁、意外解锁等）时，服务端会把仍为 `pending` 的申请标为 `expired` 并通过 `event_updated` 推送；常驻 snackbar、浏览器桌面通知与审批按钮随之消失，事件记录中显示「已过期」。管理员若在过期瞬间点击审批，接口返回 409「该申请已过期」。
-- 管理员面板在 `#unlock-request-root` 渲染常驻 snackbar（允许 / 拒绝 / 查看详情），不随页面切换消失；若此时打开了设置等模态框，snackbar 会被移入该模态框的 top layer 内容槽，确保可见且按钮可点。
+- 管理员面板在 `#unlock-request-root` 渲染常驻 snackbar（允许 / 拒绝 / 查看详情），不随页面切换消失；若此时打开了设置等模态框，snackbar 会被移入该模态框的 top layer 内容槽，确保可见且按钮可点。除实时事件推送外，面板还会根据设备解锁更新立即剔除对应请求，并在有请求时每 4 秒回退查询一次待审批列表；被旧快照覆盖的过期请求不会重新出现。
 - 管理员焦点不在面板（页面隐藏或窗口失焦）时，可用浏览器 Notification API 在 Windows 弹出系统通知；命令栏的显示器图标用于开启/关闭，权限与开关状态保存在浏览器内。点击通知会回到面板并打开申请详情。
 
 ### 实时画面（不是 VNC）
@@ -248,7 +248,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
   仅保留 handler 在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings`
   中已注册的通知，避免把 WNS 写入但 Windows 通知中心不展示的孤立记录当成系统通知；
 - 解析 Toast XML 的标题/正文/来源应用，按到达时间倒序展示在锁屏「系统通知」卡片区域，
-  新通知会同步进入锁屏堆栈（并可触发右上角小提示）；
+  新通知直接进入锁屏堆栈，不再弹出顶部提示；
 - 每 5 秒刷新一次；若 WpnService 拒绝共享连接，则复制 db/WAL/SHM 到临时目录读取私有快照；
 - 只读不写：不会清除、修改 Windows 通知中心里的记录。
 
@@ -294,7 +294,7 @@ WebSocket 上报 `web:report`。它不会修改 hosts/防火墙/DNS，不拦截�
   系统通知卡片均可开关；24 小时制、显示秒数、自定义短句。
 - **锁屏行为**：置顶显示、尽量保持焦点、解锁状态、快捷关机/重启。
 - **运行状态**：连接与设备信息、最近老师消息与系统通知。
-- **连接**：可手动填写服务器地址（例如直接启动打包目录、临时切换服务端），并可填写可选的安装密钥。没有配置服务器地址时，设置窗口会自动打开这一页；代理通过 `connection.set-server` 立即切换连接并把新地址写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）。正常安装仍由安装脚本下发服务器地址。设置窗口不再提供「应用」页。
+- **连接**：可手动填写服务器地址（例如直接启动打包目录、临时切换服务端）。每次进入「连接」页都必须先输入锁屏密码，由服务端只读校验（不会解锁设备或产生事件）；离开该页后验证失效，未配置服务器地址时可直接设置。代理通过 `connection.set-server` 立即切换连接并把新地址写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）；正常安装仍由安装脚本下发服务器地址。设置窗口不再提供「应用」页。
 
 ## 测试
 
@@ -312,7 +312,7 @@ cd agent
 powershell -ExecutionPolicy Bypass -File build.ps1 -Tests
 node tests/mock_ui.js
 node tests/integration_test.js
-node tests/enrollment_test.js
+node tests/unlock_verify_test.js
 node tests/server_config_test.js
 
 # 打包学生端（会重新编译 agent，并把两个 exe 一起放进 dist 与 server/static/downloads）

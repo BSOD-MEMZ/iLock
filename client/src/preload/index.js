@@ -26,6 +26,7 @@ const api = {
     state: () => ipcRenderer.invoke("lock:state"),
     accidentUnlock: () => ipcRenderer.invoke("unlock:accident"),
     attemptUnlock: (password) => ipcRenderer.invoke("unlock:attempt", String(password || "")),
+    verifyPassword: (password) => ipcRenderer.invoke("unlock:verify", String(password || "")),
     requestUnlock: (reason) => ipcRenderer.invoke("unlock:request", String(reason || "")),
     unlockStatus: () => ipcRenderer.invoke("unlock:status"),
     onState: (handler) => subscribe("lock:state", handler),
@@ -74,7 +75,7 @@ const api = {
   },
   connection: {
     reconnect: () => ipcRenderer.invoke("connection:reconnect"),
-    setServer: (url, enrollmentKey) => ipcRenderer.invoke("connection:set-server", String(url || ""), String(enrollmentKey || "")),
+    setServer: (url) => ipcRenderer.invoke("connection:set-server", String(url || "")),
     onState: (handler) => subscribe("conn:state", handler),
   },
   config: {

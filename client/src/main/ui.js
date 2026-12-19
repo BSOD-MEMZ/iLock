@@ -924,6 +924,20 @@ function registerIpc() {
       return { ok: false, error: e.message || "解锁失败" };
     }
   });
+  // Read-only lock-screen password check for the settings Connection tab.
+  // Unlike unlock:attempt it never unlocks the device or records an event; the
+  // agent only forwards {password} to the server's unlock:verify handler.
+  ipcMain.handle("unlock:verify", async (event, password) => {
+    try {
+      const result = await agentResult("unlock.verify", { password: String(password || "") });
+      if (result && typeof result === "object") {
+        return result.ok ? { ok: true } : { ok: false, error: result.error || "验证失败" };
+      }
+      return { ok: false, error: "验证失败" };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || "验证失败" };
+    }
+  });
   ipcMain.handle("unlock:request", async (event, reason) => {
     const text = String(reason || "").trim().slice(0, 160);
     try {
@@ -1050,11 +1064,10 @@ function registerIpc() {
     try { await agentResult("connection.reconnect", {}); return { ok: true }; }
     catch (e) { return { ok: false, error: e.message || "重连失败" }; }
   });
-  ipcMain.handle("connection:set-server", async (event, url, enrollmentKey) => {
+  ipcMain.handle("connection:set-server", async (event, url) => {
     try {
       const result = await agentResult("connection.set-server", {
         serverUrl: String(url || ""),
-        enrollmentKey: String(enrollmentKey || ""),
       });
       if (result && result.serverUrl) {
         state.info.serverUrl = result.serverUrl;

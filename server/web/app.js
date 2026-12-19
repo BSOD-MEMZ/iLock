@@ -33,13 +33,13 @@
     admin_password: { icon: "settings", label: "管理员密码" },
     admin_profile: { icon: "settings", label: "用户中心" },
     unlock_password_changed: { icon: "unlock", label: "解锁密码" },
-    enrollment_rotated: { icon: "key", label: "安装密钥" },
     clear_overrides: { icon: "refresh", label: "恢复计划" },
   };
   const SEVERITY_LABELS = { info: "提示", warning: "提醒", danger: "高危" };
   const LEVEL_LABELS = { info: "普通", important: "重要", urgent: "紧急" };
   const THEME_KEY = "ilock.theme";
   const NOTIFY_KEY = "ilock.desktopNotify";
+  const UNLOCK_POLL_MS = 4000;
   const BASE_TITLE = document.title;
 
   // ------------------------------------------------------------ appearance
@@ -108,6 +108,12 @@
     stats: { online: 0, locked: 0, alerts: 0 },
     unlockRequests: [],
     unlockResolving: new Set(),
+    // Unlock-request snapshots (polling, focus refresh, /api/state) can race
+    // with live event pushes. A revision bump invalidates snapshots that were
+    // taken before the latest live update; fetchSeq keeps only the newest GET.
+    unlockRevision: 0,
+    unlockFetchSeq: 0,
+    unlockPollTimer: null,
     desktopNotifications: new Map(),
     desktopNotifySeen: new Set(),
   };
@@ -584,6 +590,8 @@
     syncUnlockSnackbarHost();
     document.body.classList.toggle("has-unlock-request", show);
     updateTabTitle();
+    if (show) ensureUnlockPoll();
+    else stopUnlockPoll();
     if (!show) return;
     const pending = state.unlockRequests;
     const ev = pending[0];
@@ -606,19 +614,63 @@
       )
     ));
   }
-  function setUnlockRequests(list, { notify = false } = {}) {
+  // A pending request belongs to one locked episode. The server expires it once
+  // the device unlocks, so a request whose device is known to be unlocked (or,
+  // for a full device snapshot, gone) must never stay visible.
+  function pendingUnlockSnapshot(list, { knownDevices = false } = {}) {
+    const seen = new Set();
+    const out = [];
+    for (const ev of Array.isArray(list) ? list : []) {
+      if (!isPendingUnlockRequest(ev) || seen.has(ev.id)) continue;
+      const device = ev.deviceId ? state.devices.get(ev.deviceId) : null;
+      if (knownDevices && !device) continue;
+      if (device && device.lock && device.lock.locked === false) continue;
+      seen.add(ev.id);
+      out.push(ev);
+    }
+    return out.sort((a, b) => a.id - b.id);
+  }
+  function commitUnlockRequests(list, { notify = false, knownDevices = false } = {}) {
     const before = new Set(state.unlockRequests.map((e) => e.id));
-    const next = (Array.isArray(list) ? list : [])
-      .filter(isPendingUnlockRequest)
-      .slice()
-      .sort((a, b) => a.id - b.id);
+    const next = pendingUnlockSnapshot(list, { knownDevices });
+    const nextIds = new Set(next.map((e) => e.id));
     state.unlockRequests = next;
+    // Any live or snapshot change makes older in-flight snapshots stale.
+    state.unlockRevision++;
+    for (const id of before) {
+      if (!nextIds.has(id)) closeDesktopNotification(id);
+    }
     if (notify) {
       for (const ev of next) {
         if (!before.has(ev.id)) maybeShowDesktopNotification(ev);
       }
     }
     renderUnlockSnackbar();
+    return next;
+  }
+  function setUnlockRequests(list, opts = {}) {
+    return commitUnlockRequests(list, opts);
+  }
+  function reconcileUnlockRequestsForDevice(device) {
+    if (!device || !device.lock || device.lock.locked !== false) return;
+    if (!state.unlockRequests.some((ev) => ev.deviceId === device.id)) return;
+    commitUnlockRequests(state.unlockRequests.filter((ev) => ev.deviceId !== device.id));
+  }
+  function ensureUnlockPoll() {
+    if (state.unlockPollTimer) return;
+    if (!state.token || !state.admin || !state.unlockRequests.length) return;
+    state.unlockPollTimer = setTimeout(() => {
+      state.unlockPollTimer = null;
+      if (!state.token || !state.admin || !state.unlockRequests.length) return;
+      // Fallback for a missed event_updated (silently dead socket, reconnect
+      // backoff, frozen tab): ask the server for the current pending list.
+      refreshUnlockRequests().finally(() => { ensureUnlockPoll(); });
+    }, UNLOCK_POLL_MS);
+  }
+  function stopUnlockPoll() {
+    if (!state.unlockPollTimer) return;
+    clearTimeout(state.unlockPollTimer);
+    state.unlockPollTimer = null;
   }
   function applyEventUpdate(ev, unreadCount) {
     if (!ev || !ev.id) return;
@@ -626,18 +678,26 @@
     if (index >= 0) state.events[index] = ev;
     else state.events.unshift(ev);
     if (unreadCount !== undefined && unreadCount !== null) state.unreadCount = Number(unreadCount) || 0;
-    const pending = state.unlockRequests.filter((e) => e.id !== ev.id);
-    if (isPendingUnlockRequest(ev)) pending.push(ev);
-    state.unlockRequests = pending.sort((a, b) => a.id - b.id);
-    if (!isPendingUnlockRequest(ev)) closeDesktopNotification(ev.id);
+    if (ev.type === "unlock_request") {
+      const pending = state.unlockRequests.filter((e) => e.id !== ev.id);
+      if (isPendingUnlockRequest(ev)) pending.push(ev);
+      commitUnlockRequests(pending);
+    } else {
+      renderUnlockSnackbar();
+    }
     updateBadges();
-    renderUnlockSnackbar();
     if (state.view === "events") renderEventList();
   }
   async function refreshUnlockRequests() {
-    if (!state.token) return;
+    if (!state.token || !state.admin) return;
+    const seq = ++state.unlockFetchSeq;
+    const revision = state.unlockRevision;
     try {
       const res = await api("/api/unlock-requests");
+      // Ignore a snapshot overtaken by a live event push or a newer fetch:
+      // applying it could resurrect a request that has already expired.
+      if (!state.token || !state.admin) return;
+      if (seq !== state.unlockFetchSeq || revision !== state.unlockRevision) return;
       setUnlockRequests(res.requests || [], { notify: true });
     } catch (e) {}
   }
@@ -798,6 +858,8 @@
     state.token = "";
     state.admin = null;
     state.unlockRequests = [];
+    state.unlockResolving.clear();
+    stopUnlockPoll();
     for (const id of Array.from(state.desktopNotifications.keys())) closeDesktopNotification(id);
     state.desktopNotifySeen.clear();
     renderUnlockSnackbar();
@@ -851,8 +913,9 @@
     state.loading = true;
     renderAll();
     try {
+      const unlockRevAtLoad = state.unlockRevision;
       const data = await api("/api/state");
-      applyState(data);
+      applyState(data, { unlockRevision: unlockRevAtLoad });
       state.loading = false;
     } catch (e) {
       state.loading = false;
@@ -885,7 +948,7 @@
     if (nameEl) nameEl.textContent = name;
     fillAvatar($("#admin-avatar"), name, (state.admin && state.admin.avatar) || "");
   }
-  function applyState(data) {
+  function applyState(data, { unlockRevision = null } = {}) {
     state.admin = data.admin || state.admin;
     renderAdminIdentity();
     state.deviceOrder = (data.devices || []).map((d) => d.id);
@@ -897,9 +960,16 @@
     state.events = data.events || [];
     state.unreadCount = data.unreadCount || 0;
     state.messages = data.messages || [];
-    state.unlockRequests = (data.unlockRequests || [])
-      .filter(isPendingUnlockRequest)
-      .sort((a, b) => a.id - b.id);
+    if (unlockRevision === null || unlockRevision === state.unlockRevision) {
+      // Fresh snapshot: devices and pending requests come from the same read.
+      commitUnlockRequests(data.unlockRequests || [], { knownDevices: true });
+    } else {
+      // A live event push landed while /api/state was in flight; keep it and
+      // only drop requests the fresh device list shows as unlocked. (The
+      // device list itself may predate the live push, so missing devices are
+      // not treated as removed here.)
+      commitUnlockRequests(state.unlockRequests);
+    }
     computeStats();
   }
   function computeStats() {
@@ -921,6 +991,7 @@
     const ws = new WebSocket(url);
     state.ws = ws;
     ws.onopen = () => {
+      if (state.ws !== ws) return;
       state.wsRetry = 0;
       setConn("online");
     };
@@ -939,6 +1010,9 @@
     };
     ws.onerror = () => { try { ws.close(); } catch (e) {} };
     ws.onmessage = (ev) => {
+      // A replaced/closed socket must not deliver stale snapshots into the
+      // current session (e.g. a late ready or event_updated after reconnect).
+      if (state.ws !== ws) return;
       let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
       handleWsMessage(msg);
     };
@@ -958,7 +1032,13 @@
         resubscribeScreens();
         syncLiveCheckbox();
         // Catch up on requests that arrived while this tab was disconnected.
-        if (Array.isArray(msg.unlockRequests)) setUnlockRequests(msg.unlockRequests, { notify: true });
+        // ready carries a full snapshot, so reconcile it with the fresh device
+        // list and invalidate any older in-flight /api/unlock-requests response.
+        if (Array.isArray(msg.unlockRequests)) {
+          commitUnlockRequests(msg.unlockRequests, { notify: true, knownDevices: true });
+        } else {
+          commitUnlockRequests(state.unlockRequests, { knownDevices: true });
+        }
         break;
       }
       case "device": {
@@ -985,6 +1065,10 @@
         if (prev && prev.lock && d.lock && prev.lock.locked !== d.lock.locked) {
           // lock state transitioned; card redraw handles it
         }
+        // A device update can arrive before the matching event_updated (or
+        // instead of it when that message was missed): drop pending requests
+        // for a device the server now reports as unlocked.
+        reconcileUnlockRequestsForDevice(d);
         break;
       }
       case "device_removed": {
@@ -992,6 +1076,9 @@
         state.deviceOrder = state.deviceOrder.filter((id) => id !== msg.deviceId);
         state.checked.delete(msg.deviceId);
         if (state.selectedId === msg.deviceId) state.selectedId = null;
+        if (state.unlockRequests.some((ev) => ev.deviceId === msg.deviceId)) {
+          commitUnlockRequests(state.unlockRequests.filter((ev) => ev.deviceId !== msg.deviceId));
+        }
         computeStats();
         renderMonitor();
         renderSidebar();
@@ -2577,26 +2664,10 @@
       el("div", { class: "code-box" }, e.cmdCommand || ""),
       el("div", { class: "code-label" }, el("span", {}, "当前服务器地址")),
       el("div", { class: "code-box" }, e.serverUrl || ""),
-      el("div", { class: "code-label" }, el("span", {}, "安装密钥"),
-        el("button", { class: "btn xs ghost", type: "button", onclick: () => copyText(e.enrollmentKey || "") }, icon("copy", 12), "复制密钥")),
-      el("div", { class: "code-box" }, e.enrollmentKey || ""),
       el("div", { class: "divider" }),
       el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
         el("a", { class: "btn sm ghost", href: "/download/client?download=1", download: e.clientZipName || "iLockClient-win32-x64.zip" }, "下载学生端压缩包" + (e.clientZipSize ? `（${(e.clientZipSize / 1048576).toFixed(1)} MB）` : "")),
-        el("button", { class: "btn sm ghost", type: "button", onclick: () => copyText(e.installPs1Url || "") }, "复制 install.ps1 地址")),
-      el("div", { class: "divider" }),
-      el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
-        el("button", { class: "btn sm danger", type: "button", onclick: () => confirmDialog({
-          title: "重置安装密钥", message: "重置后，之前复制的安装脚本将全部失效，需要重新复制新的命令。已安装的学生端不受影响。",
-          confirmText: "重置", danger: true, onConfirm: async () => {
-            const res = await api("/api/enrollment/rotate", { method: "POST" });
-            state.enrollment = res;
-            closeModal();
-            toast("安装密钥已重置", "请重新复制安装命令。", "success", 2600);
-            openEnrollmentModal();
-          },
-        }) }, "重置安装密钥")
-      )
+        el("button", { class: "btn sm ghost", type: "button", onclick: () => copyText(e.installPs1Url || "") }, "复制 install.ps1 地址"))
     );
     openModal({ title: "安装学生端", width: "wide", body: modal, onClose: () => {} });
   }
@@ -2721,8 +2792,9 @@
   // ------------------------------------------------------------ refresh state
   async function refreshState() {
     try {
+      const unlockRevAtLoad = state.unlockRevision;
       const data = await api("/api/state");
-      applyState(data);
+      applyState(data, { unlockRevision: unlockRevAtLoad });
       renderAll();
       toast("已刷新", "设备状态已重新同步", "success", 1600);
     } catch (e) { toast("刷新失败", e.message, "danger"); }
@@ -2758,7 +2830,10 @@
       updateDesktopNotifyButton();
       refreshUnlockRequests();
     });
-    window.addEventListener("focus", updateDesktopNotifyButton);
+    window.addEventListener("focus", () => {
+      updateDesktopNotifyButton();
+      if (!document.hidden) refreshUnlockRequests();
+    });
     $("#btn-deploy").addEventListener("click", async () => {
       try { const res = await api("/api/enrollment"); state.enrollment = res; } catch (e) { toast("获取安装信息失败", e.message, "danger"); return; }
       openEnrollmentModal();

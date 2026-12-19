@@ -15,6 +15,11 @@
   let connState = "";
   let connError = null;
   let connFieldDirty = false;
+  // The Connection tab is password-gated on every entry: the settings stay
+  // hidden until the lock-screen password has been verified with the server.
+  let connVerified = false;
+  let connGateBusy = false;
+  let connGateSeq = 0;
   const WIDGET_LABELS = {
     clock: "大时钟",
     date: "日期与星期",
@@ -339,6 +344,77 @@
   let unlocked_pw_enabled = false, unlocked_pw_minutes = 15;
 
   // ------------------------------------------------------------ connection / status
+  function connectionGated() {
+    return Boolean(info.serverUrl) && !connVerified;
+  }
+  function renderConnectionGate() {
+    const gate = $("#conn-gate");
+    const content = $("#conn-content");
+    if (!gate || !content) return;
+    const gated = connectionGated();
+    gate.classList.toggle("hidden", !gated);
+    content.classList.toggle("hidden", gated);
+  }
+  function setConnectionGateError(text) {
+    const node = $("#conn-gate-error");
+    if (!node) return;
+    node.textContent = text || "";
+    node.classList.toggle("error", Boolean(text));
+  }
+  // Leaving the tab, or entering it again, resets verification.
+  function resetConnectionGate() {
+    connGateSeq++;
+    connVerified = false;
+    connGateBusy = false;
+    const field = $("#conn-password");
+    if (field) field.value = "";
+    setConnectionGateError("");
+    const button = $("#conn-verify");
+    if (button) button.disabled = false;
+  }
+  async function verifyConnectionAccess() {
+    if (connGateBusy) return;
+    const field = $("#conn-password");
+    const password = field ? field.value : "";
+    if (!password) {
+      setConnectionGateError("请输入锁屏密码");
+      return;
+    }
+    if (!api.lock || typeof api.lock.verifyPassword !== "function") {
+      setConnectionGateError("无法验证锁屏密码");
+      return;
+    }
+    const seq = ++connGateSeq;
+    connGateBusy = true;
+    const button = $("#conn-verify");
+    if (button) button.disabled = true;
+    setConnectionGateError("");
+    try {
+      const res = await api.lock.verifyPassword(password);
+      if (seq !== connGateSeq) return;
+      if (res && res.ok) {
+        connVerified = true;
+        if (field) field.value = "";
+        setConnectionGateError("");
+        renderConnectionGate();
+        renderConnection();
+        return;
+      }
+      if (field) field.value = "";
+      setConnectionGateError((res && res.error) || "验证失败，请稍后再试");
+      renderConnectionGate();
+    } catch (e) {
+      if (seq !== connGateSeq) return;
+      if (field) field.value = "";
+      setConnectionGateError((e && e.message) || "验证失败，请稍后再试");
+      renderConnectionGate();
+    } finally {
+      if (seq === connGateSeq) {
+        connGateBusy = false;
+        if (button) button.disabled = false;
+      }
+    }
+  }
   function renderConnectionInfo() {
     const grid = $("#conn-info");
     if (!grid) return;
@@ -376,6 +452,7 @@
     if (field && !connFieldDirty && document.activeElement !== field) {
       field.value = info.serverUrl || "";
     }
+    renderConnectionGate();
     renderConnectionInfo();
   }
   function setConnectionResult(text, kind) {
@@ -438,8 +515,26 @@
   function showPanel(name) {
     $$(".st-tab").forEach((t) => t.classList.toggle("active", t.dataset.panel === name));
     $$(".st-panel").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
-    if (name === "status") { renderStatus(); renderHistory(); }
-    if (name === "connection") { renderConnection(); setConnectionResult("", ""); }
+    if (name === "connection") {
+      resetConnectionGate();
+      // With no configured server there is no lock-screen password to verify,
+      // so connectionGated() stays false and direct setup is available.
+      renderConnection();
+      setConnectionResult("", "");
+      if (connectionGated()) {
+        setTimeout(() => {
+          if (!connectionGated()) return;
+          const field = $("#conn-password");
+          if (field && typeof field.focus === "function") {
+            try { field.focus({ preventScroll: true }); } catch (e) { try { field.focus(); } catch (err) {} }
+          }
+        }, 30);
+      }
+    } else {
+      // Leaving the Connection tab always drops the verification.
+      resetConnectionGate();
+      if (name === "status") { renderStatus(); renderHistory(); }
+    }
   }
 
   // ------------------------------------------------------------ events
@@ -461,13 +556,18 @@
         setConnectionResult("", "");
       });
     }
-    const connKeyField = $("#conn-enroll-key");
-    if (connKeyField) {
-      connKeyField.addEventListener("input", () => setConnectionResult("", ""));
+    const connPasswordField = $("#conn-password");
+    if (connPasswordField) {
+      connPasswordField.addEventListener("input", () => {
+        if (!connGateBusy) setConnectionGateError("");
+      });
+      connPasswordField.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); verifyConnectionAccess(); }
+      });
     }
+    if ($("#conn-verify")) $("#conn-verify").addEventListener("click", verifyConnectionAccess);
     const saveConnection = async () => {
       const rawUrl = $("#conn-url") ? $("#conn-url").value.trim() : "";
-      const key = $("#conn-enroll-key") ? $("#conn-enroll-key").value.trim() : "";
       if (!/^https?:\/\/[^\s]+$/i.test(rawUrl)) {
         setConnectionResult("请输入以 http:// 或 https:// 开头、且不含空格的服务器地址", "error");
         return;
@@ -476,7 +576,7 @@
       setConnectionResult("正在保存并重连…", "");
       setConnectionBusy(true);
       try {
-        const res = await api.connection.setServer(normalizedUrl, key);
+        const res = await api.connection.setServer(normalizedUrl);
         if (!res || !res.ok) {
           setConnectionResult((res && res.error) || "保存服务器地址失败", "error");
           return;
@@ -487,8 +587,10 @@
         connState = "connecting";
         connError = null;
         connFieldDirty = false;
+        // Direct setup from an unconfigured client must stay on the visible
+        // settings after the first server URL has been saved.
+        connVerified = true;
         if ($("#conn-url")) $("#conn-url").value = info.serverUrl;
-        if ($("#conn-enroll-key")) $("#conn-enroll-key").value = "";
         if (res.bootstrapUpdated === false) {
           setConnectionResult("服务器地址已保存，正在重连；但安装目录中的 bootstrap.json 未能写入，重启后可能仍使用安装脚本下发的地址。", "error");
         } else {

@@ -123,6 +123,10 @@
           <span id="request-unlock-label">请求解锁</span>
         </button>
       </div>
+      <div class="secure-keyboard-toggle" id="secure-keyboard-wrap">
+        <span>安全键盘</span>
+        <md-switch id="secure-keyboard-toggle" aria-label="安全键盘"></md-switch>
+      </div>
     </section>
 
     <section class="request-reason hidden" id="request-reason-dialog" role="dialog" aria-modal="true" aria-labelledby="request-reason-title">
@@ -153,7 +157,6 @@
       </md-elevated-card>
     </div>
 
-    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
     <div class="idle-bar hidden" id="idle-bar">
       <span class="idle-dot"></span>
       <span id="idle-text">iLock 学生端运行中</span>

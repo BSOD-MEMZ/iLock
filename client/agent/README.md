@@ -32,18 +32,20 @@ launch signals the first to open settings via `WM_COPYDATA` and exits.
 
 Data lives in `%APPDATA%\iLockClient`:
 
-- `state.json` — device credentials, enrollment key, device name, schedule
-  cache, the last 50 teacher messages (`messageCache`), `localUnlock`, legacy
-  `unlockedUntil` and any unknown fields.
+- `state.json` — device credentials, device name, schedule cache, the last 50
+  teacher messages (`messageCache`), `localUnlock`, legacy `unlockedUntil` and
+  any unknown fields. A legacy `enrollmentKey` is ignored and removed.
 - `prefs.json` — opaque preference object; the agent only reads `alwaysOnTop`
   and `keepFocus` for the tray.
 - `device.json` — persistent `machineId`.
 - `client.log` — append-only log.
 
-`bootstrap.json` is read (UTF-8 BOM tolerated) from the executable directory.
-Development overrides, matching the old Electron client: `ILOCK_SERVER_URL`,
-`ILOCK_ENROLLMENT_KEY`, and `ILOCK_UI_EXE` (UI executable instead of
-`<agent dir>\iLockClient.exe`).
+`bootstrap.json` is read (UTF-8 BOM tolerated) from the executable directory and
+supplies `serverUrl` (plus optional `deviceName`). A legacy `enrollmentKey` is
+ignored; devices register automatically and no installation key is needed.
+Development overrides: `ILOCK_SERVER_URL` and `ILOCK_UI_EXE` (UI executable
+instead of `<agent dir>\iLockClient.exe`). `ILOCK_ENROLLMENT_KEY` is no longer
+read.
 
 ## Design
 
@@ -58,13 +60,15 @@ Development overrides, matching the old Electron client: `ILOCK_SERVER_URL`,
   a monitor thread sends the 15 s heartbeat, aborts a silent link after 45 s
   without any message, and cancels a blocked receive on stop/reconnect by
   starting a close handshake under the session's send lock. Reconnect uses
-  `min(15000ms, 800ms * 1.6^attempt)`. Hello fields, enrollment key clearing and
-  the `welcome`/`config`/`lock` handling mirror the former Electron client's logic.
-  Fatal server errors (`auth_invalid` without a key, `enroll_denied`, `disabled`,
+  `min(15000ms, 800ms * 1.6^attempt)`. Hello fields and the
+  `welcome`/`config`/`lock` handling mirror the former Electron client's logic.
+  The hello never carries an installation key. Fatal server errors (`disabled`,
   `blocked`, other protocol errors) stop the retry loop and surface the error;
-  `auth_invalid` with an available installation key clears stale credentials and
-  re-enrolls. `NotifyIpInterfaceChange` wakes the connection immediately when a
-  network interface comes back, skipping the remaining reconnect backoff.
+  a server URL change (bootstrap, environment or `connection.set-server`) clears
+  the old device credentials so the next hello registers again and receives
+  fresh credentials in `welcome`. `NotifyIpInterfaceChange` wakes the connection
+  immediately when a network interface comes back, skipping the remaining
+  reconnect backoff.
 - `schedule.*` — port of `client/src/shared/schedule.js` (weekday sets,
   cross-midnight windows, minute resolution, overrides, `nextChangeAt`). IANA
   names map to Windows time zones via the registry (`TZI` blob and classic
@@ -91,7 +95,12 @@ message window, the agent asks the UI to quit and force-terminates its owned
 process if it does not exit. A UI disconnect while locked causes a respawn.
 
 Unlock attempts/requests are forwarded with generated request IDs and 8 s
-timeouts. Successful password unlocks are applied locally immediately.
+timeouts. Successful password unlocks are applied locally immediately. The
+settings Connection tab uses the read-only `unlock.verify` RPC: the agent
+forwards `unlock:verify` to the server and returns `{ok}`/`{ok:false,error}`
+without touching lock state, overrides, local unlock, events or notifications;
+a disconnect while pending fails immediately and a silent server times out
+after 8 s.
 `unlock:accident` stores a local unlock (until the next scheduled lock start),
 syncs it with `unlock:accident`, and clears it when the server confirms the
 device is locked again. Teacher messages are persisted (50 maximum), deduplicated
@@ -117,8 +126,10 @@ node tests/mock_ui.js     # UI-pipe snapshots, prefs, windows, second instance, 
 node tests/integration_test.js  # mock WebSocket server + mock UI: lock/unlock,
                                 # messages, unlock RPCs, screen, heartbeat,
                                 # reconnect, fatal error, clean shutdown
-node tests/enrollment_test.js   # auth_invalid -> re-enroll with enrollmentKey
-node tests/server_config_test.js # connection.set-server: preserve creds, reject bad URL, switch server
+node tests/server_config_test.js # connection.set-server + bootstrap/state: ignore legacy
+                                 # keys, reject bad URL, clear creds on URL change
+node tests/unlock_verify_test.js # unlock.verify: read-only server round-trip, timeout,
+                                 # disconnect and offline errors, no lock/unlock side effects
 ```
 
 `tests/wm_close_agent.ps1` posts `WM_CLOSE` to the hidden tray window so the Node
@@ -141,9 +152,15 @@ exercise the spawn/terminate path end to end.
   the documented RPC shape.
 - The agent only terminates UI processes it spawned or adopted after checking
   the executable path; a UI it did not start is only asked to quit.
-- `connection.set-server` is the one runtime reconfiguration path. It writes
-  `state.json`, best-effort updates an existing `bootstrap.json`, and rebuilds
-  the WinHTTP connection. Supplying an enrollment key forces re-enrollment;
-  changing from one configured server to another clears old credentials and the
-  old key. Setting the first server URL while device credentials already exist
-  keeps them, which lets a directly started build recover its old identity.
+- `connection.set-server` is the one runtime reconfiguration path. It takes only
+  `serverUrl`, writes `state.json`, best-effort updates an existing
+  `bootstrap.json` (dropping a legacy enrollment key), and rebuilds the WinHTTP
+  connection. Any URL change—including the first URL set while old credentials
+  exist—clears `deviceId`/`deviceSecret` so the next hello registers again; the
+  server reuses the existing record by `machineId` when it recognises the
+  machine. Saving the unchanged URL keeps the current credentials.
+- The server registers clients without keys: an invalid or stale
+  `deviceId`/`secret` falls back to matching by `machineId` (or creating a new
+  device) and returns fresh credentials in `welcome`; `disabled` devices are
+  still rejected. The agent therefore has no auth-invalid/enroll-denied recovery
+  branches and never sends `enrollmentKey`.

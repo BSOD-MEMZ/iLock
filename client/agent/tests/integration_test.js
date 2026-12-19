@@ -221,7 +221,6 @@ async function main() {
       ...process.env,
       APPDATA: temp,
       ILOCK_SERVER_URL: `http://127.0.0.1:${port}`,
-      ILOCK_ENROLLMENT_KEY: '',
       ILOCK_UI_EXE: path.join(temp, 'missing-ui-for-test.exe'),
     };
     agent = spawn(AGENT, [], { env, stdio: 'ignore', windowsHide: true });
@@ -280,7 +279,8 @@ async function main() {
     const stateAfterWelcome = JSON.parse(fs.readFileSync(path.join(temp, 'iLockClient', 'state.json'), 'utf8'));
     assert(stateAfterWelcome.deviceId === 'dtest123', 'state.json deviceId');
     assert(stateAfterWelcome.deviceSecret === 's3cr3t', 'state.json deviceSecret');
-    assert(stateAfterWelcome.enrollmentKey === '', 'state.json enrollmentKey cleared');
+    assert(!Object.prototype.hasOwnProperty.call(stateAfterWelcome, 'enrollmentKey'),
+      'state.json has no enrollmentKey');
     assert(stateAfterWelcome.lastScheduleCache && Array.isArray(stateAfterWelcome.lastScheduleCache.schedules),
       'state.json lastScheduleCache');
     assert(stateAfterWelcome.lastScheduleCache.timezone === 'Asia/Shanghai', 'state.json cache timezone');
@@ -502,14 +502,14 @@ async function main() {
     });
     await sleep(200);
 
-    // A fatal enrollment error must stop the retry loop and surface the error
-    // through the UI instead of hammering the server.
-    conn3.sendJson({ type: 'error', code: 'enroll_denied', message: 'enroll rejected by test' });
+    // A disabled device must stop the retry loop and surface the error through
+    // the UI instead of hammering the server.
+    conn3.sendJson({ type: 'error', code: 'disabled', message: 'device disabled by test' });
     await sleep(80);
-    conn3.close(4003, 'denied');
+    conn3.close(4003, 'disabled');
     const fatalConn = await ui.waitFor((m) => m.type === 'conn' && m.data && m.data.state === 'disconnected' &&
-      m.data.error === 'enroll rejected by test', 4000, 'fatal error conn event');
-    assert(fatalConn.data.connected === false, 'fatal error connected flag');
+      m.data.error === 'device disabled by test', 4000, 'disabled error conn event');
+    assert(fatalConn.data.connected === false, 'disabled error connected flag');
     await sleep(2200);
     assert(connections.length === 3, `agent kept reconnecting after a fatal error (${connections.length} connections)`);
 
@@ -517,7 +517,7 @@ async function main() {
     const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
     assert(/server welcome/.test(log), 'agent log missing welcome');
     assert(/connection connected/.test(log), 'agent log missing connected state');
-    assert(/server error enroll_denied/.test(log), 'agent log missing server error');
+    assert(/server error disabled/.test(log), 'agent log missing server error');
 
     // Clean shutdown via the same RequestQuit path used by the tray menu. This
     // also checks that the WebSocket receive is unblocked on shutdown.

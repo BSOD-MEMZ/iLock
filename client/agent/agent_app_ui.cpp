@@ -278,6 +278,7 @@ void AgentApp::OnUiPipeDisconnected() {
   CancelUiExitTimers();
   ClearPendingUnlock();
   ClearPendingUnlockRequest();
+  ClearPendingVerify();
   SetTimer(hwnd_, TIMER_UI_DISCONNECT_GRACE, kDisconnectGraceMs, nullptr);
   Log::Info("ui: pipe disconnected");
 }
@@ -336,20 +337,25 @@ void AgentApp::HandleUiWindows(const nlohmann::json& msg) {
 
 void AgentApp::ClearPendingUnlock() {
   KillTimer(hwnd_, TIMER_UNLOCK_TIMEOUT);
-  pendingUnlock_ = PendingUnlock{};
+  pendingUnlock_ = PendingRpc{};
 }
 
 void AgentApp::ClearPendingUnlockRequest() {
   KillTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT);
-  pendingUnlockRequest_ = PendingUnlock{};
+  pendingUnlockRequest_ = PendingRpc{};
+}
+
+void AgentApp::ClearPendingVerify() {
+  KillTimer(hwnd_, TIMER_VERIFY_TIMEOUT);
+  pendingVerify_ = PendingRpc{};
 }
 
 void AgentApp::HandleUnlockResult(const nlohmann::json& msg) {
   const std::string requestId = ju::String(msg, "requestId", "");
   if (!pendingUnlock_.active || requestId.empty() || requestId != pendingUnlock_.requestId) return;
   KillTimer(hwnd_, TIMER_UNLOCK_TIMEOUT);
-  const PendingUnlock pending = pendingUnlock_;
-  pendingUnlock_ = PendingUnlock{};
+  const PendingRpc pending = pendingUnlock_;
+  pendingUnlock_ = PendingRpc{};
   if (ju::Bool(msg, "ok", false)) {
     std::string unlockUntil;
     if (msg.contains("unlockUntil") && msg["unlockUntil"].is_string()) {
@@ -377,12 +383,33 @@ void AgentApp::HandleUnlockResult(const nlohmann::json& msg) {
   }
 }
 
+// Read-only password verification for the settings Connection tab. The server
+// only answers ok/error; the agent deliberately does not touch lock state,
+// override timers, local unlock or admin notifications here.
+void AgentApp::HandleVerifyResult(const nlohmann::json& msg) {
+  const std::string requestId = ju::String(msg, "requestId", "");
+  if (!pendingVerify_.active || requestId.empty() || requestId != pendingVerify_.requestId) return;
+  KillTimer(hwnd_, TIMER_VERIFY_TIMEOUT);
+  const PendingRpc pending = pendingVerify_;
+  pendingVerify_ = PendingRpc{};
+  if (ju::Bool(msg, "ok", false)) {
+    if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+      SendRpcOk(pending.rpcId, nlohmann::json{{"ok", true}});
+    }
+    return;
+  }
+  const std::string error = ju::String(msg, "error", "");
+  if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+    SendUnlockRpcFailure(pending.rpcId, error.empty() ? "验证失败" : error);
+  }
+}
+
 void AgentApp::HandleUnlockRequestResult(const nlohmann::json& msg) {
   const std::string requestId = ju::String(msg, "requestId", "");
   if (!pendingUnlockRequest_.active || requestId.empty() || requestId != pendingUnlockRequest_.requestId) return;
   KillTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT);
-  const PendingUnlock pending = pendingUnlockRequest_;
-  pendingUnlockRequest_ = PendingUnlock{};
+  const PendingRpc pending = pendingUnlockRequest_;
+  pendingUnlockRequest_ = PendingRpc{};
   if (ju::Bool(msg, "ok", false)) {
     std::string message;
     if (msg.contains("message") && msg["message"].is_string()) message = msg["message"].get<std::string>();
@@ -460,7 +487,35 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
     request["password"] = password;
     if (!connection_ || !connection_->send(request)) {
       KillTimer(hwnd_, TIMER_UNLOCK_TIMEOUT);
-      pendingUnlock_ = PendingUnlock{};
+      pendingUnlock_ = PendingRpc{};
+      SendUnlockRpcFailure(id, "发送失败");
+    }
+    return;
+  }
+  if (method == "unlock.verify") {
+    if (!IsConnectedNow()) {
+      SendUnlockRpcFailure(id, "无法连接服务器，请稍后再试");
+      return;
+    }
+    if (pendingVerify_.active) {
+      SendUnlockRpcFailure(id, "正在验证中，请稍候");
+      return;
+    }
+    std::string password;
+    if (params.contains("password")) password = ju::ScalarToString(params["password"]);
+    const std::string requestId = NewUuid();
+    pendingVerify_.active = true;
+    pendingVerify_.requestId = requestId;
+    pendingVerify_.rpcId = id;
+    pendingVerify_.uiGeneration = uiGeneration_;
+    SetTimer(hwnd_, TIMER_VERIFY_TIMEOUT, kUnlockTimeoutMs, nullptr);
+    nlohmann::json request = nlohmann::json::object();
+    request["type"] = "unlock:verify";
+    request["requestId"] = requestId;
+    request["password"] = password;
+    if (!connection_ || !connection_->send(request)) {
+      KillTimer(hwnd_, TIMER_VERIFY_TIMEOUT);
+      pendingVerify_ = PendingRpc{};
       SendUnlockRpcFailure(id, "发送失败");
     }
     return;
@@ -487,7 +542,7 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
     if (!reason.empty()) request["reason"] = reason;
     if (!connection_ || !connection_->send(request)) {
       KillTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT);
-      pendingUnlockRequest_ = PendingUnlock{};
+      pendingUnlockRequest_ = PendingRpc{};
       SendUnlockRpcFailure(id, "发送失败，请稍后再试");
     }
     return;
@@ -569,8 +624,7 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
   if (method == "connection.set-server") {
     std::string error;
     nlohmann::json result;
-    if (!ConfigureServer(ju::String(params, "serverUrl", ""), ju::String(params, "enrollmentKey", ""),
-                         result, error)) {
+    if (!ConfigureServer(ju::String(params, "serverUrl", ""), result, error)) {
       SendRpcError(id, error.empty() ? "保存服务器地址失败" : error);
       return;
     }

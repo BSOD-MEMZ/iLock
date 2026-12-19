@@ -6,7 +6,7 @@
 #include <nlohmann/json.hpp>
 
 // Thread-safe holder for the hello JSON that the server connection sends.
-// The agent rebuilds it whenever device credentials or enrollment state change.
+// The agent rebuilds it whenever device credentials change.
 class HelloStore {
  public:
   void Set(std::string json);
@@ -34,7 +34,7 @@ class Connection {
   void start();
   void reconnectNow();
   // Stops reconnecting. `fail` additionally publishes a useful error string
-  // immediately (used for auth_invalid / enroll_denied / disabled / blocked).
+  // immediately (used for disabled / blocked / other fatal server errors).
   void stop();
   void fail(const std::string& error);
   bool send(const nlohmann::json& message);

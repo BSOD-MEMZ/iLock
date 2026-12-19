@@ -176,7 +176,7 @@ BootstrapConfig ReadBootstrap(const std::filesystem::path& exeDir) {
   if (!ReadJsonFile(exeDir / L"bootstrap.json", data)) return out;
   if (!data.is_object()) return out;
   if (data.contains("serverUrl") && data["serverUrl"].is_string()) out.serverUrl = data["serverUrl"].get<std::string>();
-  if (data.contains("enrollmentKey") && data["enrollmentKey"].is_string()) out.enrollmentKey = data["enrollmentKey"].get<std::string>();
+  // `enrollmentKey` from older installers is deliberately ignored.
   if (data.contains("deviceName") && data["deviceName"].is_string()) out.deviceName = data["deviceName"].get<std::string>();
   return out;
 }

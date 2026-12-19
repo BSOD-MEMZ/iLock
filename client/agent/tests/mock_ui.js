@@ -159,7 +159,6 @@ async function main() {
     ...process.env,
     APPDATA: temp,
     ILOCK_SERVER_URL: '',
-    ILOCK_ENROLLMENT_KEY: '',
     ILOCK_UI_EXE: path.join(temp, 'missing-ui-for-test.exe'),
   };
   let agent = null;

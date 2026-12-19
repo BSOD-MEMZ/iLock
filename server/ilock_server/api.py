@@ -166,10 +166,9 @@ def mask_password(value: str) -> str:
     return "•" * 8 if value else ""
 
 
-def build_install_script(server_url: str, enrollment_key: str, client_version: str = "0.1.0") -> str:
+def build_install_script(server_url: str, client_version: str = "0.1.0") -> str:
     server_url = server_url.rstrip("/")
     safe_url = server_url.replace("'", "''")
-    safe_key = (enrollment_key or "").replace("'", "''")
     return f"""# iLock 学生端静默安装脚本 (client {client_version})
 # 用法: irm {server_url}/install.ps1 -UseBasicParsing | iex
 $ErrorActionPreference = 'Stop'
@@ -179,7 +178,6 @@ try {{
 }} catch {{ }}
 
 $server = '{safe_url}'
-$enrollKey = '{safe_key}'
 # The native agent is the resident autostart entry; iLockClient.exe is the
 # on-demand Electron UI that the agent starts for lock/settings/messages.
 $exeName = 'iLockAgent.exe'
@@ -215,7 +213,7 @@ try {{
     if ($existing) {{ $existing | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }}
     Copy-Item -Path (Join-Path $extractDir '*') -Destination $installDir -Recurse -Force
 
-    $bootstrap = @{{ serverUrl = $server; enrollmentKey = $enrollKey }} | ConvertTo-Json -Compress
+    $bootstrap = @{{ serverUrl = $server }} | ConvertTo-Json -Compress
     [System.IO.File]::WriteAllText((Join-Path $installDir 'bootstrap.json'), $bootstrap, (New-Object System.Text.UTF8Encoding($false)))
 
     $exePath = Join-Path $installDir $exeName
@@ -406,7 +404,6 @@ def create_app(
         zip_path = downloads_dir / CLIENT_ZIP_NAME
         return {
             "serverUrl": base,
-            "enrollmentKey": cfg.get("enrollment_key", ""),
             "installPs1Url": f"{base}/install.ps1",
             "psCommand": f"irm {base}/install.ps1 -UseBasicParsing | iex",
             "cmdCommand": build_install_cmd(base),
@@ -999,24 +996,16 @@ def create_app(
                            {"actor": session["username"], "enabled": bool(password)}, notify=False)
         return {"ok": True, "hasUnlockPassword": bool(password)}
 
-    # ------------------------------------------------------------ enrollment
+    # ------------------------------------------------------ install info
     @app.get("/api/enrollment")
     async def get_enrollment(request: Request, session: dict = Depends(require_admin)):
-        return enrollment_public(request)
-
-    @app.post("/api/enrollment/rotate")
-    async def rotate_enrollment(request: Request, session: dict = Depends(require_admin)):
-        cfg.set("enrollment_key", new_token(18))
-        await rt.add_event("enrollment_rotated", "安装密钥已重置",
-                           "旧的安装脚本已失效，请重新复制新的安装命令。", "warning", None,
-                           {"actor": session["username"]}, notify=False)
         return enrollment_public(request)
 
     # ------------------------------------------------------- install scripts
     @app.get("/install.ps1")
     async def install_ps1(request: Request):
         base = server_base_url(request)
-        script = build_install_script(base, str(cfg.get("enrollment_key", "") or ""), __version__)
+        script = build_install_script(base, __version__)
         return PlainTextResponse(script, media_type="text/plain; charset=utf-8",
                                  headers={"Cache-Control": "no-store"})
 
@@ -1053,8 +1042,6 @@ def create_app(
             result = await rt.register_device(ws, first)
             if isinstance(result, str):
                 messages = {
-                    "auth_invalid": "设备凭证无效，请重新安装学生端",
-                    "enroll_denied": "安装密钥无效，请联系管理员获取新的安装命令",
                     "disabled": "该设备已被管理员禁用",
                 }
                 await ws.send_json({"type": "error", "code": result, "message": messages.get(result, result)})

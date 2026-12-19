@@ -64,7 +64,7 @@ class AgentApp {
     bool synced = false;
   };
 
-  struct PendingUnlock {
+  struct PendingRpc {
     bool active = false;
     std::string requestId;
     nlohmann::json rpcId;
@@ -125,8 +125,7 @@ class AgentApp {
   void DrainConnectionMessages();
   void ApplyConnectionState(Connection::State state, const std::string& error, bool forceEvent);
   void ReconnectConnection();
-  bool ConfigureServer(const std::string& serverUrl, const std::string& enrollmentKey,
-                       nlohmann::json& result, std::string& error);
+  bool ConfigureServer(const std::string& serverUrl, nlohmann::json& result, std::string& error);
   bool IsConnectedNow() const;
   std::string ConnStateName() const;
   void HandleWelcome(const nlohmann::json& msg);
@@ -197,8 +196,10 @@ class AgentApp {
   void SendUnlockRpcFailure(const nlohmann::json& id, const std::string& error);
   void ClearPendingUnlock();
   void ClearPendingUnlockRequest();
+  void ClearPendingVerify();
   void HandleUnlockResult(const nlohmann::json& msg);
   void HandleUnlockRequestResult(const nlohmann::json& msg);
+  void HandleVerifyResult(const nlohmann::json& msg);
 
   // messages / power
   void StartPowerTask(bool restart, bool fromRpc, bool fromServer, const nlohmann::json& rpcId,
@@ -220,7 +221,6 @@ class AgentApp {
   std::string machineId_;
   std::string windowsVersion_;
   std::string serverUrl_;
-  std::string enrollmentKey_;
   ServerConfig serverConfig_;
 
   LockState lockState_;
@@ -268,8 +268,9 @@ class AgentApp {
   bool spawnedUiConnected_ = false;
   uint64_t lastUiSpawnAttemptTick_ = 0;
 
-  PendingUnlock pendingUnlock_;
-  PendingUnlock pendingUnlockRequest_;
+  PendingRpc pendingUnlock_;
+  PendingRpc pendingUnlockRequest_;
+  PendingRpc pendingVerify_;
 
   nlohmann::json messages_ = nlohmann::json::array();
   nlohmann::json toasts_ = nlohmann::json::array();

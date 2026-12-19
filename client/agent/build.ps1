@@ -5,8 +5,9 @@
 
 .DESCRIPTION
   Locates g++/clang++ and windres on PATH (or via $env:CXX / $env:WINDRES),
-  compiles every agent source file, embeds the .ico from src/renderer, and
-  links client/agent/bin/iLockAgent.exe with static C/C++ runtimes.
+  with a fallback to the newest WinGet LLVM-MinGW install, compiles every agent
+  source file, embeds the .ico from src/renderer, and links
+  client/agent/bin/iLockAgent.exe with static C/C++ runtimes.
 
   -Tests additionally builds and runs the schedule/lock-state unit tests.
   -Clean removes intermediate objects and binaries before building.
@@ -33,6 +34,22 @@ $cxx = $env:CXX
 if (-not $cxx) { $cxx = Find-Tool @('g++', 'clang++') }
 $windres = $env:WINDRES
 if (-not $windres) { $windres = Find-Tool @('windres', 'llvm-windres') }
+if (-not $cxx -or -not $windres) {
+  # WinGet updates LLVM-MinGW by installing a new versioned directory, which
+  # leaves the old PATH entry stale. Fall back to the newest installed one.
+  $wingetRoot = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+  if (Test-Path $wingetRoot) {
+    $candidate = Get-ChildItem $wingetRoot -Directory -Filter 'MartinStorsjo.LLVM-MinGW*' -ErrorAction SilentlyContinue |
+      ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter 'llvm-mingw-*' -ErrorAction SilentlyContinue } |
+      Sort-Object Name -Descending |
+      Select-Object -First 1
+    if ($candidate) {
+      $bin = Join-Path $candidate.FullName 'bin'
+      if (-not $cxx -and (Test-Path (Join-Path $bin 'clang++.exe'))) { $cxx = Join-Path $bin 'clang++.exe' }
+      if (-not $windres -and (Test-Path (Join-Path $bin 'llvm-windres.exe'))) { $windres = Join-Path $bin 'llvm-windres.exe' }
+    }
+  }
+}
 if (-not $cxx) { throw 'No C++ compiler found. Install LLVM-MinGW or put g++/clang++ on PATH.' }
 if (-not $windres) { throw 'windres not found. Install LLVM-MinGW or put windres on PATH.' }
 

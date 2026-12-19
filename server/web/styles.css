@@ -527,6 +527,9 @@ md-dialog.m3e-time-dialog {
   background: transparent; color: inherit; overflow: visible;
   pointer-events: none; transform: translateX(-50%);
 }
+/* While a modal dialog is open the snackbar is slotted into the dialog's
+   content so its actions stay clickable; keep it clear of the dialog footer. */
+md-dialog.modal .unlock-request-root { bottom: 96px; }
 .unlock-snack {
   pointer-events: auto; display: flex; align-items: center; justify-content: space-between; gap: 16px;
   width: min(720px, calc(100vw - 32px)); padding: 14px 16px;

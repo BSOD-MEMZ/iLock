@@ -64,7 +64,9 @@
     btnShowUnlock: $("#btn-show-unlock"),
     btnShowUnlockLabel: $("#btn-show-unlock-label"),
     btnOpenSettings: $("#btn-open-settings"),
-    toastStack: $("#toast-stack"),
+    secureKeyboard: $("#secure-keyboard-toggle"),
+    secureKeyboardWrap: $("#secure-keyboard-wrap"),
+    pinPad: $(".pin-pad"),
     powerOverlay: $("#power-overlay"),
     powerTitle: $("#power-title"),
     idleBar: $("#idle-bar"),
@@ -110,6 +112,10 @@
     expandedNotifs: new Set(),
     dismissedToasts: new Set(),
     unlockCloseTimer: null,
+    secureKeyboard: false,
+    secureDigits: null,
+    footStatus: "",
+    footStatusTimer: null,
   };
 
   // The clock and glance cards become direct unlock-drag surfaces only while
@@ -398,6 +404,9 @@
   // admin passwords (including letters) working from the physical keyboard.
   const PIN_SLOT_COUNT = 6;
   const PIN_MAX_LENGTH = 64;
+  const SECURE_KEYPAD_SCALE = 0.25;
+  const SECURE_KEYPAD_BOTTOM = 24;
+  const STANDARD_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
   const unlockGesture = {
     track: null,
@@ -416,7 +425,21 @@
     if (!state.requestPending && !el.btnShowUnlock.disabled) {
       el.btnShowUnlockLabel.textContent = state.unlock.enabled ? "输入密码解锁" : "请求解锁";
     }
-    el.footHint.textContent = L.locked && !state.unlock.enabled ? "屏幕已锁定 · 可向老师申请解锁" : "";
+    el.footHint.textContent = state.footStatus ||
+      (L.locked && !state.unlock.enabled ? "屏幕已锁定 · 可向老师申请解锁" : "");
+  }
+  function setFootStatus(text, timeoutMs = 6000) {
+    clearTimeout(state.footStatusTimer);
+    state.footStatus = text || "";
+    if (!state.footStatus) {
+      refreshFooterUnlockButton();
+      return;
+    }
+    el.footHint.textContent = state.footStatus;
+    state.footStatusTimer = setTimeout(() => {
+      state.footStatus = "";
+      refreshFooterUnlockButton();
+    }, timeoutMs);
   }
   function updateUnlockUI() {
     const L = state.lock;
@@ -603,6 +626,70 @@
     renderPinDotsStatic(0);
     resetRequestUnlockButton();
   }
+
+  // Secure keyboard: only the keypad's transform changes, so the dots,
+  // message and request button keep their layout. The 3x4 pad shrinks to
+  // 25 % and sits at the horizontal centre near the bottom edge.
+  function shuffledDigits() {
+    const order = STANDARD_DIGITS.slice();
+    for (let attempt = 0; attempt < 8; attempt++) {
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = order[i];
+        order[i] = order[j];
+        order[j] = tmp;
+      }
+      if (order.join("") !== STANDARD_DIGITS.join("")) break;
+    }
+    return order;
+  }
+  function applyDigitOrder(secure) {
+    const order = secure ? state.secureDigits || [] : STANDARD_DIGITS;
+    el.pinKeys.forEach((key, index) => {
+      const digit = order[index] || STANDARD_DIGITS[index];
+      key.textContent = digit;
+      key.dataset.digit = digit;
+    });
+  }
+  function updateSecureKeypadGeometry() {
+    if (!el.unlockForm || !el.pinPad || !el.bouncerContent) return;
+    const pad = el.pinPad;
+    const content = el.bouncerContent;
+    // offsetLeft/Top are static layout positions and ignore the bouncer
+    // translate/scale transition; subtract scrollTop in case the content scrolls.
+    const centerX = content.offsetLeft + pad.offsetLeft + pad.offsetWidth / 2;
+    const centerY = content.offsetTop + pad.offsetTop - (content.scrollTop || 0) + pad.offsetHeight / 2;
+    const targetX = window.innerWidth / 2;
+    const targetY = window.innerHeight - SECURE_KEYPAD_BOTTOM - (pad.offsetHeight * SECURE_KEYPAD_SCALE) / 2;
+    el.unlockForm.style.setProperty("--secure-pad-x", `${(targetX - centerX).toFixed(2)}px`);
+    el.unlockForm.style.setProperty("--secure-pad-y", `${(targetY - centerY).toFixed(2)}px`);
+  }
+  function applySecureKeyboard(active, options = {}) {
+    const secure = Boolean(active);
+    state.secureKeyboard = secure;
+    if (el.secureKeyboard) el.secureKeyboard.selected = secure;
+    if (!secure) state.secureDigits = null;
+    else if (options.reshuffle || !state.secureDigits) state.secureDigits = shuffledDigits();
+    if (secure) updateSecureKeypadGeometry();
+    if (el.unlockForm) el.unlockForm.classList.toggle("secure-keyboard", secure);
+    applyDigitOrder(secure);
+  }
+  function syncSecureKeyboardOnOpen() {
+    if (state.secureKeyboard) applySecureKeyboard(true, { reshuffle: true });
+    else {
+      if (el.secureKeyboard) el.secureKeyboard.selected = false;
+      applyDigitOrder(false);
+    }
+  }
+  function setSecureKeyboard(active) {
+    const secure = Boolean(active);
+    if (secure === state.secureKeyboard) {
+      if (el.secureKeyboard) el.secureKeyboard.selected = secure;
+      return;
+    }
+    applySecureKeyboard(secure, { reshuffle: secure });
+    focusUnlockInput();
+  }
   function openUnlockForm() {
     if (!canUsePassword()) return;
     if (unlockGesture.track || unlockGesture.animating) return;
@@ -616,6 +703,7 @@
     void el.unlockForm.offsetWidth;
     el.root.classList.add("bouncer-open");
     resetUnlockFormContent();
+    syncSecureKeyboardOnOpen();
     requestAnimationFrame(() => {
       if (state.unlockFormOpen) el.unlockForm.classList.add("open");
     });
@@ -702,7 +790,7 @@
     if (state.requestReasonOpen || unlockGesture.track || unlockGesture.animating) return false;
     if (el.powerOverlay && !el.powerOverlay.classList.contains("hidden")) return false;
     if (!(target instanceof Element)) return false;
-    if (target.closest(".bouncer, .request-reason, .toast-stack, .idle-bar, .notif-card, [data-no-unlock-swipe]")) return false;
+    if (target.closest(".bouncer, .request-reason, .idle-bar, .notif-card, [data-no-unlock-swipe]")) return false;
     if (target.closest("input, textarea, select, label, md-dialog, md-menu, md-switch, md-slider, md-outlined-text-field, md-chip-set, md-filter-chip")) return false;
     const button = target.closest("button, a");
     if (button) {
@@ -717,6 +805,7 @@
     el.unlockForm.classList.remove("hidden", "open");
     el.unlockForm.classList.add("dragging");
     resetUnlockFormContent();
+    syncSecureKeyboardOnOpen();
   }
   function updateUnlockDragVisual(track, clientY) {
     const p = Math.min(1, Math.max(0, -(clientY - track.startY) / track.openDist));
@@ -913,7 +1002,6 @@
     if (!state.unlockFormOpen) return;
     if (res && res.ok) {
       closeUnlockForm();
-      showMiniToast({ app: "iLock", title: "已解锁", body: "老师允许你在指定时间内自由使用这台电脑。" }, "msg");
     } else {
       setUnlockMsg((res && res.error) || "密码不正确", "error");
       resetUnlockPin(true);
@@ -993,7 +1081,6 @@
     }
     el.btnShowUnlock.disabled = true;
     el.btnShowUnlockLabel.textContent = "已请求解锁";
-    showMiniToast({ app: "iLock", title: "已向老师发送解锁申请", body: res.message || "请稍候，老师可以直接为你解锁。" }, "msg");
     clearTimeout(state.requestTimer);
     state.requestTimer = setTimeout(() => {
       el.btnShowUnlock.disabled = false;
@@ -1038,7 +1125,7 @@
     if (!state.lock.locked) return;
     el.btnShowUnlock.disabled = false;
     el.btnShowUnlockLabel.textContent = state.unlock.enabled ? "输入密码解锁" : "请求解锁";
-    showMiniToast({ app: "iLock", title: text, body: "" }, "urgent");
+    setFootStatus(text, 6000);
   }
 
   // ------------------------------------------------------------ notification helpers
@@ -1348,25 +1435,6 @@
     updateNotificationVisibility();
   }
 
-  // ------------------------------------------------------------ transient lock toasts
-  function showMiniToast({ app, title, body, time }, kind) {
-    if (!state.lock.locked) return;
-    const node = document.createElement("div");
-    node.className = "mini-toast " + (kind || "");
-    const meta = document.createElement("div"); meta.className = "mt-app";
-    const a = document.createElement("span"); a.textContent = app || "iLock";
-    const tm = document.createElement("span"); tm.textContent = time || "";
-    meta.append(a, tm);
-    const t = document.createElement("div"); t.className = "mt-title"; t.textContent = title || "";
-    const b = document.createElement("div"); b.className = "mt-body"; b.textContent = body || "";
-    node.append(meta, t, b);
-    el.toastStack.append(node);
-    const remove = () => { node.classList.add("leaving"); setTimeout(() => node.remove(), 260); };
-    node.addEventListener("click", remove);
-    setTimeout(remove, 6500);
-    while (el.toastStack.children.length > 3) el.toastStack.firstElementChild.remove();
-  }
-
   // ------------------------------------------------------------ idle mode
   // When unlocked the main process hides this window entirely (the student
   // sees their normal desktop). Settings are reached from the tray icon or
@@ -1419,6 +1487,20 @@
   for (const key of el.pinKeys) {
     key.addEventListener("click", () => addPinDigit(key.dataset.digit));
   }
+  if (el.secureKeyboard) {
+    el.secureKeyboard.addEventListener("change", () => {
+      setSecureKeyboard(Boolean(el.secureKeyboard.selected));
+    });
+  }
+  if (el.secureKeyboardWrap) {
+    el.secureKeyboardWrap.addEventListener("click", (event) => {
+      if (event.target && event.target.closest && event.target.closest("md-switch")) return;
+      setSecureKeyboard(!state.secureKeyboard);
+    });
+  }
+  window.addEventListener("resize", () => {
+    if (state.unlockFormOpen && state.secureKeyboard) updateSecureKeypadGeometry();
+  });
   if (el.bouncerContent) {
     el.bouncerContent.addEventListener("click", (e) => {
       if (e.target && e.target.closest && e.target.closest("button")) return;
@@ -1545,20 +1627,10 @@
     state.messages.push({ id: msg.id, ts: msg.ts, title: msg.title, body: msg.body || "", level: msg.level || "info", receivedAt: Date.now(), read: false });
     state.messages = state.messages.slice(-50);
     renderMessages();
-    const time = fmtClock(msg.ts || new Date().toISOString());
-    showMiniToast({ app: "老师消息", title: msg.title, body: msg.body || "", time }, msg.level === "urgent" ? "urgent" : "msg");
   });
   api.toasts.onUpdated((list) => {
-    const prev = state.toasts;
     state.toasts = Array.isArray(list) ? list : [];
     renderToasts();
-    if (prev.length && state.toasts.length) {
-      const known = new Set(prev.map((t) => t.id));
-      const fresh = state.toasts.filter((t) => !known.has(t.id));
-      for (const t of fresh.slice(0, 2)) {
-        showMiniToast({ app: t.app || "系统通知", title: t.title, body: t.body || "", time: fmtClock(new Date(t.ts).toISOString()) });
-      }
-    }
   });
   api.window.onPowerAction(({ action }) => {
     el.powerTitle.textContent = action === "restart" ? "正在重启…" : "正在关机…";
@@ -1647,6 +1719,10 @@
       }, 1000);
     } catch (e) {
       console.error("init failed", e);
+    } finally {
+      // Let the first snapshot settle without a layout transition, then
+      // animate later single-column <-> split-shade changes.
+      setTimeout(() => el.root.classList.add("layout-ready"), 180);
     }
   }
   let lastNextRender = 0;

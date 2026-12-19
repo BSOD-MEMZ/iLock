@@ -95,6 +95,7 @@ when its last reported window state had no settings/message windows.
 | method | params | result |
 | --- | --- | --- |
 | `unlock.attempt` | `{password}` | `{ok, error?, unlockUntil?}` |
+| `unlock.verify` | `{password}` | `{ok, error?}` — read-only check for the settings Connection tab |
 | `unlock.request` | `{reason?}` | `{ok, error?, message?}` |
 | `unlock.accident` | `{}` | `{ok}` |
 | `unlock.status` | `{}` | `{enabled, durationMinutes, connected, pinLength}` |
@@ -106,7 +107,7 @@ when its last reported window state had no settings/message windows.
 | `toasts.list` | `{}` | array |
 | `toasts.clear` | `{}` | `{ok:true}` |
 | `connection.reconnect` | `{}` | `{ok:true}` (error if no server URL) |
-| `connection.set-server` | `{serverUrl, enrollmentKey?}` | `{ok, serverUrl, credentialsReset, bootstrapUpdated}` — updates proxy config and reconnects immediately |
+| `connection.set-server` | `{serverUrl}` | `{ok, serverUrl, credentialsReset, bootstrapUpdated}` — updates proxy config and reconnects immediately; a changed URL clears device credentials so the next hello registers again |
 | `system.shutdown` | `{}` | `{ok, error?}` |
 | `system.restart` | `{}` | `{ok, error?}` |
 
@@ -115,6 +116,17 @@ timeout). On success the agent immediately treats the device as unlocked and
 pushes a `lock` event. `unlock.request` maps to the server's `unlock:request`.
 All server credentials and protocol logic stay in the agent; the UI never opens a
 WebSocket.
+
+`unlock.verify` is the read-only variant used by the settings Connection tab
+before it reveals any connection settings. The agent sends
+`{"type":"unlock:verify","requestId":"…","password":"…"}` and waits up to 8 s for
+`{"type":"unlock:verify:result","requestId":"…","ok":true}` or
+`{"ok":false,"error":"…"}`. It returns `{ok:true}` or `{ok:false, error}` and
+never changes lock state, local unlock, overrides, events or admin
+notifications. Failures are `"无法连接服务器，请稍后再试"` when offline,
+`"服务器响应超时"` after 8 s, `"连接已断开，请稍后再试"` when the link drops while
+pending, `"正在验证中，请稍候"` for a concurrent call, or the server's error
+text (for example `"密码不正确"`, `"管理员尚未设置学生解锁密码"`).
 
 ## Tray menu
 
@@ -170,12 +182,17 @@ Electron is never started by an administrator opening the monitor view.
 `%APPDATA%\iLockClient`:
 
 - `state.json`: preserve and update `serverUrl`, `deviceId`, `deviceSecret`,
-  `enrollmentKey`, `deviceName`, `lastScheduleCache`, `messageCache`,
-  `localUnlock` — keep unknown keys when rewriting.
+  `deviceName`, `lastScheduleCache`, `messageCache`, `localUnlock` — keep
+  unknown keys when rewriting. A legacy `enrollmentKey` is ignored and removed
+  on startup; a changed `serverUrl` clears `deviceId`/`deviceSecret`.
 - `prefs.json`: the complete preferences object (opaque to the agent except
   `alwaysOnTop` and `keepFocus`).
 - `device.json`: stable `machineId`.
 - `client.log`.
 
-`bootstrap.json` (next to `iLockAgent.exe`) supplies `serverUrl` and
-`enrollmentKey`; the agent must not overwrite it.
+`bootstrap.json` (next to `iLockAgent.exe`) supplies `serverUrl` and an optional
+`deviceName`. A legacy `enrollmentKey` is ignored; `connection.set-server`
+best-effort updates `serverUrl` in an existing bootstrap file (dropping the
+obsolete key) while preserving other fields. Registrations need no key: the
+server matches devices by credentials or `machineId` and issues a new secret
+when needed. `ILOCK_ENROLLMENT_KEY` is no longer read.

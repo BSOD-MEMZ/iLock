@@ -151,9 +151,10 @@ body.light .st-preview .wallpaper-dim { background: rgba(255, 255, 255, .34); }
 .st-field > span { display: block; margin-bottom: 6px; color: var(--md-sys-color-on-surface-variant); font-size: 12px; line-height: 16px; font-weight: 500; }
 .st-field md-outlined-text-field { width: 100%; }
 .conn-form { display: flex; flex-direction: column; gap: 12px; }
-#conn-result { min-height: 16px; }
+.conn-content { display: flex; flex-direction: column; gap: 16px; }
+#conn-result, #conn-gate-error { min-height: 16px; }
 #conn-result.ok { color: var(--md-sys-color-primary); }
-#conn-result.error { color: var(--md-sys-color-error); }
+#conn-result.error, #conn-gate-error.error { color: var(--md-sys-color-error); }
 .st-input { flex: 1; min-width: 220px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }

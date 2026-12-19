@@ -54,6 +54,7 @@
   const PAGE_ICON = {
     prev: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M0 0H2V12H0V0ZM3.5 6L12 12V0L3.5 6ZM6.97 6L10 8.14V3.86L6.97 6Z" fill="currentColor" fill-rule="evenodd"/></svg>',
     next: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M0 12L8.5 6L0 0V12ZM2 3.86L5.03 6L2 8.14V3.86ZM12 0H10V12H12V0Z" fill="currentColor" fill-rule="evenodd"/></svg>',
+    close: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" fill="currentColor"/></svg>',
     // ic_music_note.xml (24 dp)
     note: '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" fill="currentColor"/></svg>',
     // ic_media_home_devices.xml (24 dp, drawn at 12 dp in the seamless chip)
@@ -73,6 +74,8 @@
     touchActive: false,
     drag: null,
     paletteCache: new Map(),
+    hiddenCards: new Map(),   // session id -> title/artist/album key hidden by the user
+    lastState: null,
   };
 
   function icon(name, label) {
@@ -142,6 +145,12 @@
     bottom.className = "media-bottom";
     const prev = icon("prev", "上一首");
     const next = icon("next", "下一首");
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "media-close";
+    close.setAttribute("aria-label", "隐藏媒体卡片");
+    close.title = "隐藏媒体卡片";
+    close.innerHTML = PAGE_ICON.close;
 
     const progress = document.createElement("div");
     progress.className = "media-progress";
@@ -167,7 +176,7 @@
     const total = document.createElement("span");
     total.className = "media-time media-time-total";
     total.setAttribute("aria-hidden", "true");
-    bottom.append(prev, progress, next, elapsed, total);
+    bottom.append(prev, progress, next, close, elapsed, total);
 
     card.append(art, scrim, ripples, app, output, info, play, bottom);
 
@@ -185,6 +194,7 @@
       play,
       prev,
       next,
+      close,
       progress,
       activeClip: lines.querySelector(".mp-active"),
       thumb: lines.querySelector(".mp-thumb"),
@@ -744,6 +754,26 @@
     ref.el.remove();
   }
 
+  function hideKey(session) {
+    return `${session.id}\u0000${session.title || ""}\u0000${session.artist || ""}\u0000${session.album || ""}`;
+  }
+
+  function pruneHiddenCards(sessions) {
+    if (!state.hiddenCards.size) return;
+    const byId = new Map(sessions.map((session) => [session.id, session]));
+    for (const [id, key] of state.hiddenCards) {
+      const current = byId.get(id);
+      if (!current || hideKey(current) !== key) state.hiddenCards.delete(id);
+    }
+  }
+
+  function hideCard(ref) {
+    if (!ref || !ref.session) return;
+    state.hiddenCards.set(ref.session.id, hideKey(ref.session));
+    state.userSelected = false;
+    applyState(state.lastState || { sessions: [], currentId: null });
+  }
+
   function bindCard(ref) {
     ref.play.addEventListener("click", () => {
       if (ref.play.disabled || !ref.session) return;
@@ -768,6 +798,7 @@
       spawnCardRipple(ref, ref.next);
       command(ref, "next");
     });
+    ref.close.addEventListener("click", () => hideCard(ref));
     bindProgress(ref);
   }
 
@@ -876,7 +907,10 @@
 
   function applyState(next) {
     const raw = next && Array.isArray(next.sessions) ? next.sessions : [];
-    const sessions = raw.filter((s) => s && s.id && (s.title || s.artist || s.playing || s.playbackStatus === "paused")).slice(0, 8);
+    state.lastState = next;
+    const candidates = raw.filter((s) => s && s.id && (s.title || s.artist || s.playing || s.playbackStatus === "paused"));
+    pruneHiddenCards(candidates);
+    const sessions = candidates.filter((s) => !state.hiddenCards.has(s.id)).slice(0, 8);
     const previousIds = state.sessions.map((s) => s.id);
     const previousCurrent = state.currentId;
     state.sessions = sessions;

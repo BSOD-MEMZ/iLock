@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import secrets
 from typing import Any
 
 from .security import hash_password
@@ -12,7 +11,6 @@ DEFAULT_UNLOCK_PASSWORD = "123456"
 
 DEFAULTS: dict[str, Any] = {
     "timezone": "Asia/Shanghai",
-    "enrollment_key": "",
     "unlock_password_hash": "",
     "unlock_duration_minutes": 15,
     "offline_timeout_seconds": 25,
@@ -45,15 +43,16 @@ class Config:
 
     def __init__(self, db):
         self.db = db
+        # Enrollment keys were removed: clients now join without one. Drop any
+        # stale key left behind by an older version so it is never reused.
+        self.db.execute("DELETE FROM settings WHERE key = 'enrollment_key'")
         self._ensure_defaults()
 
     def _ensure_defaults(self) -> None:
         for key, value in DEFAULTS.items():
             row = self.db.query_one("SELECT value FROM settings WHERE key = ?", (key,))
             if row is None:
-                if key == "enrollment_key":
-                    value = secrets.token_urlsafe(18)
-                elif key == "unlock_password_hash":
+                if key == "unlock_password_hash":
                     # First-run default: students may unlock with 123456.
                     value = hash_password(DEFAULT_UNLOCK_PASSWORD)
                 self.db.execute(

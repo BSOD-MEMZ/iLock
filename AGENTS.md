@@ -33,3 +33,9 @@
 - 学生端共享逻辑：`cd client; npm test`
 - 服务端：`cd server; .\.venv\Scripts\python.exe -m pytest`
 - 界面截图：`cd tools/ui; npm run shots -- --only=admin,settings`（需要 Edge 和运行中的服务端）
+
+## 打包交付
+
+- 每次改完学生端，交付前必须打包，不能只交源码：`cd client; npm run pack`。命令会重新编译原生代理、生成 `client/dist/iLockClient-win32-x64.zip`，并发布到 `server/static/downloads/iLockClient-win32-x64.zip`。
+- 如果 `client/dist` 被正在运行的客户端占用，使用临时输出目录并明确告知用户实际 zip 路径：`$env:ILOCK_PACK_OUT="$env:TEMP\ilock-pack"; npm run pack`。
+- 汇报完成前核对 zip 存在且时间戳为本次构建；需要用户测试时先给出包路径。

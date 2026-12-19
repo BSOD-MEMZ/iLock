@@ -6,9 +6,10 @@
 // Paths and JSON persistence helpers. All data lives in
 // %APPDATA%\iLockClient except bootstrap.json (next to the executable).
 
+// Legacy bootstrap.json files may still carry an `enrollmentKey`; it is
+// ignored because devices register automatically.
 struct BootstrapConfig {
   std::string serverUrl;
-  std::string enrollmentKey;
   std::string deviceName;
 };
 

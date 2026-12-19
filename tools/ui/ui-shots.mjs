@@ -141,6 +141,7 @@ function bridgeInit(data) {
       unlockStatus: async () => ({ enabled: true, durationMinutes: 15 }),
       onState: () => {},
       attemptUnlock: async (pw) => (pw === '2468' ? { ok: true } : { ok: false, error: '密码不正确，请重试' }),
+      verifyPassword: async (pw) => (pw === '2468' ? { ok: true } : { ok: false, error: '密码不正确' }),
       requestUnlock: async (reason) => ({ ok: true, message: reason ? `已通知老师：${reason}` : '已通知老师，请稍候' }),
       onRequestDecision: () => {},
     },
@@ -161,7 +162,7 @@ function bridgeInit(data) {
     connection: {
       onState: () => {},
       reconnect: async () => ({ ok: true }),
-      setServer: async (url, key) => ({ ok: true, serverUrl: String(url || ''), credentialsReset: false, bootstrapUpdated: null }),
+      setServer: async (url) => ({ ok: true, serverUrl: String(url || ''), credentialsReset: false, bootstrapUpdated: null }),
     },
     window: { setCursorEvents: () => {}, closeSettings: () => {}, onPowerAction: () => {} },
     settings: { request: () => {} },
@@ -303,6 +304,15 @@ try {
       },
     });
     await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-secure-keyboard', width: 1920, height: 1080, data: pageData(),
+      after: async (page) => {
+        await page.locator('#btn-show-unlock').click();
+        await page.waitForTimeout(360);
+        await page.locator('#secure-keyboard-toggle').click();
+        await page.waitForTimeout(420);
+      },
+    });
+    await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-request', width: 1920, height: 1080, data: pageData(),
       after: async (page) => {
         await page.locator('#btn-show-unlock').click();
@@ -326,6 +336,17 @@ try {
     await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-media-only', width: 1920, height: 1080,
       data: pageData({ empty: true, mediaState: mediaFixture }),
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-media-closed', width: 1920, height: 1080,
+      data: pageData({ empty: true, mediaState: mediaFixture }),
+      after: async (page) => {
+        for (let i = 0; i < 3; i++) {
+          await page.locator('.media-close').first().click();
+          await page.waitForTimeout(160);
+        }
+        await page.waitForTimeout(700);
+      },
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-media-second', width: 1920, height: 1080,
@@ -376,6 +397,23 @@ try {
     await renderStatic(browser, {
       file: 'client/src/renderer/settings.html', name: 'settings-widgets', width: 1000, height: 760, data: pageData(),
       after: async (page) => { await page.locator('.st-tab[data-panel="widgets"]').click(); await page.waitForTimeout(300); },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/settings.html', name: 'settings-connection-gate', width: 1000, height: 760, data: pageData(),
+      after: async (page) => {
+        await page.locator('.st-tab[data-panel="connection"]').click();
+        await page.waitForTimeout(350);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/settings.html', name: 'settings-connection', width: 1000, height: 760, data: pageData(),
+      after: async (page) => {
+        await page.locator('.st-tab[data-panel="connection"]').click();
+        await page.waitForTimeout(250);
+        await page.locator('#conn-password input').fill('2468');
+        await page.locator('#conn-verify').click();
+        await page.waitForTimeout(350);
+      },
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-forest', width: 1920, height: 1080,

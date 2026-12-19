@@ -576,10 +576,10 @@ body.light .bouncer-backdrop { background: rgba(255, 255, 255, .56); }
   transform-origin: 50% 50%; transition: transform 240ms cubic-bezier(.2, 0, 0, 1); will-change: transform;
 }
 /* Secure keyboard: the pad keeps its layout footprint so nothing else moves;
- * the visible pad shrinks to 25 % and slides to the horizontal-centre bottom. */
+ * the visible pad shrinks to 30 % and slides to the horizontal-centre bottom. */
 .bouncer.secure-keyboard .bouncer-content { overflow: visible; }
 .bouncer.secure-keyboard .pin-pad {
-  transform: translate(var(--secure-pad-x, 0px), var(--secure-pad-y, 0px)) scale(.25);
+  transform: translate(var(--secure-pad-x, 0px), var(--secure-pad-y, 0px)) scale(.30);
 }
 .pin-key {
   width: 72px; height: 72px; padding: 0; display: grid; place-items: center;
@@ -607,9 +607,9 @@ body.light .bouncer-backdrop { background: rgba(255, 255, 255, .56); }
 .emergency-button:disabled { opacity: .7; }
 .secure-keyboard-toggle {
   position: absolute; z-index: 2; right: clamp(16px, 2vw, 28px); bottom: clamp(16px, 2.5vh, 28px);
-  display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 14px;
-  border-radius: var(--md-sys-shape-corner-full); background: var(--notif-surface); color: var(--lock-text);
-  box-shadow: var(--md-sys-elevation-level2); cursor: pointer; user-select: none;
+  display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0;
+  background: transparent; color: var(--lock-text);
+  cursor: pointer; user-select: none;
   font-size: 13px; line-height: 18px; font-weight: 500;
   transition: opacity 180ms linear;
 }

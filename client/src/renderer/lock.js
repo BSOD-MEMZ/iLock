@@ -404,7 +404,7 @@
   // admin passwords (including letters) working from the physical keyboard.
   const PIN_SLOT_COUNT = 6;
   const PIN_MAX_LENGTH = 64;
-  const SECURE_KEYPAD_SCALE = 0.25;
+  const SECURE_KEYPAD_SCALE = 0.30;
   const SECURE_KEYPAD_BOTTOM = 24;
   const STANDARD_DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
@@ -629,7 +629,7 @@
 
   // Secure keyboard: only the keypad's transform changes, so the dots,
   // message and request button keep their layout. The 3x4 pad shrinks to
-  // 25 % and sits at the horizontal centre near the bottom edge.
+  // 30 % and sits at the horizontal centre near the bottom edge.
   function shuffledDigits() {
     const order = STANDARD_DIGITS.slice();
     for (let attempt = 0; attempt < 8; attempt++) {

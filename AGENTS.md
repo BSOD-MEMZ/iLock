@@ -39,3 +39,8 @@
 - 每次改完学生端，交付前必须打包，不能只交源码：`cd client; npm run pack`。命令会重新编译原生代理、生成 `client/dist/iLockClient-win32-x64.zip`，并发布到 `server/static/downloads/iLockClient-win32-x64.zip`。
 - 如果 `client/dist` 被正在运行的客户端占用，使用临时输出目录并明确告知用户实际 zip 路径：`$env:ILOCK_PACK_OUT="$env:TEMP\ilock-pack"; npm run pack`。
 - 汇报完成前核对 zip 存在且时间戳为本次构建；需要用户测试时先给出包路径。
+
+## 运行进程
+
+- 可以随时结束并重启正在运行的 `iLockAgent`、`iLockClient`、服务端 `python -m ilock_server` 进程，用于让改动生效或跑测试，无需先询问用户。
+- 改完服务端要重启服务端；改完学生端要打包、替换正在运行的客户端目录并重启代理/客户端；重启后确认端口和进程已恢复。

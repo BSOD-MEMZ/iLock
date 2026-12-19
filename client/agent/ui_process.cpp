@@ -3,6 +3,7 @@
 #include "log.h"
 #include "util.h"
 
+#include <algorithm>
 #include <cstring>
 #include <cwchar>
 #include <filesystem>
@@ -67,8 +68,35 @@ bool UiProcess::Spawn() {
   STARTUPINFOW si{};
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi{};
-  const BOOL ok = CreateProcessW(exePath_.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
-                                 0, nullptr, workingDir.empty() ? nullptr : workingDir.c_str(), &si, &pi);
+
+  // Electron's launcher binary runs as plain Node when ELECTRON_RUN_AS_NODE
+  // is inherited (for example when the agent was started from VS Code or an
+  // automation shell). The executable then exits before the UI can connect to
+  // our pipe, leaving lock/settings windows missing. Always strip that
+  // variable from the child's environment.
+  std::vector<wchar_t> envBlock;
+  if (LPWCH rawEnv = GetEnvironmentStringsW()) {
+    std::vector<std::wstring> entries;
+    for (LPWCH p = rawEnv; *p; p += wcslen(p) + 1) {
+      std::wstring entry(p);
+      if (entry.rfind(L"ELECTRON_RUN_AS_NODE=", 0) == 0) continue;
+      entries.push_back(std::move(entry));
+    }
+    FreeEnvironmentStringsW(rawEnv);
+    std::sort(entries.begin(), entries.end(),
+              [](const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+    for (const auto& entry : entries) {
+      envBlock.insert(envBlock.end(), entry.begin(), entry.end());
+      envBlock.push_back(L'\0');
+    }
+    envBlock.push_back(L'\0');
+  }
+
+  const BOOL ok = CreateProcessW(
+      exePath_.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
+      envBlock.empty() ? 0 : CREATE_UNICODE_ENVIRONMENT,
+      envBlock.empty() ? nullptr : envBlock.data(),
+      workingDir.empty() ? nullptr : workingDir.c_str(), &si, &pi);
   if (!ok) {
     Log::Info("ui: CreateProcess failed, error=" + std::to_string(GetLastError()));
     return false;

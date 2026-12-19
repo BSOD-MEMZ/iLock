@@ -40,15 +40,6 @@
             <div class="lock-reason" id="widget-lock-info"></div>
           </div>
 
-          <!-- Android 15 / LineageOS 22 keyguard media player. The carousel
-               pages through every active SMTC session. -->
-          <section class="media-carousel hidden" id="widget-media" aria-label="正在播放">
-            <div class="media-viewport" id="media-viewport">
-              <div class="media-track" id="media-track"></div>
-            </div>
-            <div class="media-pages hidden" id="media-pages" role="group" aria-label="媒体切换"></div>
-          </section>
-
           <div class="lock-glance" aria-label="课堂信息">
             <md-elevated-card class="notice" id="widget-notice">
               <span class="notice-text" id="lock-notice"></span>
@@ -65,6 +56,15 @@
         </section>
 
         <section class="lock-notifications" id="cards" aria-label="通知">
+          <!-- Android 15 / LineageOS 22 media player. It stays at the top of the
+               notification column even when there are no notifications, so the
+               keyguard split shade remains two-column while a session exists. -->
+          <section class="media-carousel hidden" id="widget-media" aria-label="正在播放">
+            <div class="media-viewport" id="media-viewport">
+              <div class="media-track" id="media-track"></div>
+            </div>
+            <div class="media-pages hidden" id="media-pages" role="group" aria-label="媒体切换"></div>
+          </section>
           <div class="notif-list">
             <section class="notif-group" id="widget-messages" aria-label="老师消息">
               <div class="notif-group-body" id="messages-body"></div>

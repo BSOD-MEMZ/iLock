@@ -8,8 +8,12 @@
  * is copied out of the asar archive into the userData directory before launch
  * because Windows cannot execute scripts from inside an archive.
  *
- * Artwork is deduplicated by content hash and written as small JPEG files; the
- * renderer only ever receives a file URL, never the image data itself.
+ * Artwork is deduplicated by content hash and written as JPEG files.  SMTC
+ * exposes only the thumbnail stream the player itself publishes (for example
+ * Cloud Music publishes 108 px), so the bridge keeps the image's original
+ * resolution up to the lock-screen limit rather than shrinking everything to
+ * a fixed thumbnail.  The renderer only ever receives a file URL, never the
+ * image data itself.
  */
 const { spawn } = require("child_process");
 const fs = require("fs");
@@ -18,6 +22,8 @@ const { pathToFileURL } = require("url");
 const { extractSeedFromBitmap } = require("./vendor/monet-node.cjs");
 
 const HELPER_SOURCE = path.join(__dirname, "smtc.ps1");
+const ART_MAX_SIDE = 1400;
+const ART_JPEG_QUALITY = 95;
 const APP_NAME_RULES = [
   [/cloudmusic|netease/i, "网易云音乐"],
   [/qqmusic/i, "QQ音乐"],
@@ -331,13 +337,13 @@ class SmtcMedia {
       let img = image.createFromBuffer(data);
       if (!img || img.isEmpty()) return null;
       const size = img.getSize();
-      const maxSide = 512;
-      if (Math.max(size.width, size.height) > maxSide) {
-        const scale = maxSide / Math.max(size.width, size.height);
+      const maxSide = Math.max(size.width, size.height);
+      if (maxSide > ART_MAX_SIDE) {
+        const scale = ART_MAX_SIDE / maxSide;
         img = img.resize({
           width: Math.max(1, Math.round(size.width * scale)),
           height: Math.max(1, Math.round(size.height * scale)),
-          quality: "good",
+          quality: "best",
         });
       }
       // A small copy is enough to score the artwork palette.
@@ -353,7 +359,7 @@ class SmtcMedia {
         seed = extractSeedFromBitmap(thumb.toBitmap(), tsize.width, tsize.height, process.platform === "darwin" ? "rgba" : "bgra");
       } catch (e) {}
       const target = path.join(dir, `${hash}.jpg`);
-      fs.writeFileSync(target, img.toJPEG(88));
+      fs.writeFileSync(target, img.toJPEG(ART_JPEG_QUALITY));
       return { url: pathToFileURL(target).href, seed: seed || null };
     } catch (e) {
       this._log("artwork decode failed:", e.message || e);

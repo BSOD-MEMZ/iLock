@@ -11,7 +11,9 @@
  *   - Keyguard PIN/password bouncer (KeyguardPINView / KeyguardPasswordView)
  *     with the Material Web field and a round 3x4 numeric pad.
  * When there are no notifications, AOSP's KeyguardClockInteractor centres the
- * large clock across the whole width; the same rule is implemented here.
+ * large clock across the whole width; the same rule is implemented here,
+ * except that an active media session keeps the split shade two-column and
+ * places the player at the top of the notification column.
  * Chrome only appears where a desktop needs an affordance (settings button,
  * click-to-unlock); everything else follows the SystemUI layout.
  * ========================================================================== */
@@ -205,144 +207,172 @@ md-elevated-card.card { padding: 14px 18px 16px; }
 .empty-note { padding: 2px 0; color: var(--lock-text-3); font-size: 13px; }
 
 /* ------------------------------------------- now playing (LineageOS 22.2)
- * Geometry and colours follow SystemUI's expanded MediaControlPanel
- * (res/layout/media_session_view.xml + res/xml/media_session_expanded.xml):
- *   184 dp card, 28 dp corners, 2 dp squiggly seek bar, 48 dp controls,
- *   16sp title / 14sp artist, 4 dp vertical previous / next icons, and the
- *   16 x 8 dp AOSP page indicator when more than one SMTC session exists.
+ * Reference: packages/SystemUI media controls (LineageOS lineage-22.2).
+ *   res/layout/media_session_view.xml + res/xml/media_session_expanded.xml:
+ *   184 px card, 28 px corners, 16 px padding, 48 px play/pause, 12 px skip
+ *   icons, title 16sp / artist 14sp, 2 px squiggly progress (20 px wavelength,
+ *   1.5 px amplitude, 8 px/s phase), 16 px output pill and page indicator.
  * The card always uses the dark, artwork-derived scheme; it must not inherit
- * the light wallpaper theme's text colour.
+ * the light wallpaper theme's text colour.  It sits at the top of the
+ * notification column so the keyguard remains a split shade.
+ * Motion mirrors SystemUI:
+ *   - play <-> pause glyph morph: 333 ms cubic-bezier(.2, 0, 0, 1)
+ *   - metadata exit: -32 px / 167 ms emphasized-accelerate, alpha out during
+ *     the last 83 ms; enter: +32 px / 600 ms emphasized-decelerate, alpha in
+ *     over 167 ms
+ *   - skip buttons: scale .9 in 50 ms while pressed, back to 1 in 250 ms
+ *   - card ripple: 1500 ms, fill fades out by 60 %, ring fades 30 % to 100 %
  */
-.media-carousel {
-  flex: none; align-self: center; width: min(560px, 100%);
-  margin-top: clamp(14px, 2.8vh, 26px);
-}
+.media-carousel { flex: none; width: 100%; margin: 0 0 8px; }
 .media-viewport { position: relative; }
 .media-track {
   display: flex; overflow-x: auto; overflow-y: hidden; width: 100%;
   scroll-snap-type: x mandatory; overscroll-behavior: contain;
-  scrollbar-width: none; touch-action: pan-x; border-radius: var(--md-sys-shape-corner-extra-large);
+  scrollbar-width: none; touch-action: pan-x; border-radius: 28px;
 }
 .media-track::-webkit-scrollbar { display: none; }
 .media-track.dragging { scroll-snap-type: none; cursor: grabbing; }
 .media-card {
   position: relative; flex: 0 0 100%; width: 100%; min-width: 100%; height: 184px;
   overflow: hidden; isolation: isolate; text-align: left; color: #fff;
-  border-radius: var(--md-sys-shape-corner-extra-large);
-  background:
-    linear-gradient(140deg,
-      color-mix(in srgb, var(--media-tint, #303542) 76%, #000),
-      color-mix(in srgb, var(--media-tint-2, #171a21) 52%, #05070b));
+  border-radius: 28px; background: var(--media-fallback, #1d1b20);
   scroll-snap-align: start; scroll-snap-stop: always;
   -webkit-tap-highlight-color: transparent;
-  --media-accent: color-mix(in srgb, var(--accent) 42%, white);
+  --media-accent: #eaddff;
+  --media-on-accent: #1d1b20;
+  --media-text: #ffffff;
+  --media-text-2: rgba(255, 255, 255, .78);
+  --media-text-3: rgba(255, 255, 255, .46);
+  --media-pill-bg: #eaddff;
+  --media-pill-text: #1d1b20;
+  --media-bg-start: #49454f;
+  --media-bg-end: #1d1b20;
+  --media-fallback: #1d1b20;
 }
 .media-art { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 .media-art-img {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center; opacity: 0;
-  transition: opacity 333ms ease; pointer-events: none; user-select: none;
+  transition: opacity 333ms linear; pointer-events: none; user-select: none;
   transform: translateZ(0);
 }
 .media-art-img.show { opacity: 1; }
+/* qs_media_scrim + media_session_expanded: radial gradient from 25 % of the
+ * background-start colour in the centre to opaque background-end at edges. */
 .media-scrim {
   position: absolute; inset: 0; z-index: 1; pointer-events: none;
-  background:
-    radial-gradient(125% 120% at 50% 32%, rgba(0, 0, 0, .08) 0%, rgba(0, 0, 0, .42) 60%, rgba(0, 0, 0, .78) 100%),
-    linear-gradient(180deg,
-      color-mix(in srgb, var(--media-tint, #000) 16%, rgba(0, 0, 0, .36)) 0%,
-      rgba(0, 0, 0, .08) 32%,
-      color-mix(in srgb, var(--media-tint-2, #000) 32%, rgba(0, 0, 0, .58)) 68%,
-      color-mix(in srgb, var(--media-tint-2, #000) 44%, #000) 100%);
+  background: radial-gradient(ellipse farthest-corner at 50% 50%,
+    color-mix(in srgb, var(--media-bg-start) 25%, transparent) 0%,
+    var(--media-bg-end) 100%);
+}
+.media-ripples { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+.media-ripple { position: absolute; border-radius: 50%; background: var(--media-accent); opacity: 0; pointer-events: none; }
+.media-ripple.ring {
+  -webkit-mask-image: radial-gradient(circle closest-side, transparent 0 79.5%, #000 80% 100%, transparent 100%);
+  mask-image: radial-gradient(circle closest-side, transparent 0 79.5%, #000 80% 100%, transparent 100%);
 }
 .media-app {
-  position: absolute; z-index: 2; left: 16px; top: 16px; width: 24px; height: 24px;
-  display: grid; place-items: center; pointer-events: none;
+  position: absolute; z-index: 3; left: 16px; top: 16px; width: 24px; height: 24px;
+  display: grid; place-items: center; pointer-events: none; color: var(--media-accent);
+  transition: color 333ms ease-in-out;
 }
-.media-app-tile {
-  width: 24px; height: 24px; display: grid; place-items: center; border-radius: 8px;
-  background: color-mix(in srgb, var(--media-accent) 22%, rgba(0, 0, 0, .38));
-  color: color-mix(in srgb, var(--media-accent) 72%, #fff);
-}
-.media-app-tile svg { display: block; }
+.media-app svg { display: block; }
 .media-output {
-  position: absolute; z-index: 2; top: 16px; right: 16px; height: 24px;
-  display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 8px;
-  border-radius: var(--md-sys-shape-corner-full); pointer-events: none; white-space: nowrap;
-  background: color-mix(in srgb, var(--media-accent) 18%, rgba(0, 0, 0, .32));
-  color: rgba(255, 255, 255, .92); font-size: 12px; line-height: 16px; font-weight: 500;
+  position: absolute; z-index: 3; top: 16px; right: 16px; box-sizing: border-box; height: 24px;
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 24px;
+  pointer-events: none; white-space: nowrap; background: var(--media-pill-bg); color: var(--media-pill-text);
+  font-size: 12px; line-height: 16px; font-weight: 500;
+  transition: background-color 333ms ease-in-out, color 333ms ease-in-out;
 }
-.media-output svg { display: block; flex: none; }
+.media-output svg { display: block; flex: none; width: 12px; height: 12px; }
 .media-info {
-  position: absolute; z-index: 2; left: 16px; right: 80px; bottom: 64px;
+  position: absolute; z-index: 3; left: 16px; right: 80px; bottom: 80px;
   display: flex; flex-direction: column; align-items: flex-start; min-width: 0;
   pointer-events: none;
 }
 .media-title {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: #fff; font-size: 16px; line-height: 22px; font-weight: 500;
+  color: var(--media-text); font-size: 16px; line-height: 22px; font-weight: 500;
+  transition: color 333ms ease-in-out;
 }
 .media-artist {
-  max-width: 100%; margin-top: var(--media-artist-gap, 2px);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: rgba(255, 255, 255, .76); font-size: 14px; line-height: 20px; font-weight: 400;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--media-text-2); font-size: 14px; line-height: 20px; font-weight: 400;
+  transition: color 333ms ease-in-out;
 }
 .media-artist.hidden { display: none !important; }
 .media-play {
-  position: absolute; z-index: 3; right: 16px; bottom: 64px; width: 48px; height: 48px;
+  position: absolute; z-index: 4; right: 16px; bottom: 80px; width: 48px; height: 48px;
   display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
-  background: var(--media-accent); color: var(--media-on-accent, #101418); cursor: pointer; touch-action: manipulation;
+  background: var(--media-accent); color: var(--media-on-accent); cursor: pointer; touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 150ms var(--md-sys-motion-easing-standard), opacity 150ms linear, background-color 180ms linear;
+  transition: background-color 333ms ease-in-out, color 333ms ease-in-out;
 }
-.media-play:hover:not(:disabled) { background: color-mix(in srgb, var(--media-accent) 88%, #000); }
-.media-play:active:not(:disabled) { transform: scale(.92); }
 .media-play:disabled { opacity: .38; cursor: default; }
-.media-play .mp-ic { grid-area: 1 / 1; transition: opacity 180ms ease-out, transform 200ms var(--md-sys-motion-easing-emphasized); }
-.media-play .mp-ic-play { opacity: 1; transform: scale(1); }
-.media-play .mp-ic-pause { opacity: 0; transform: scale(.72); }
-.media-card.is-playing .media-play .mp-ic-play { opacity: 0; transform: scale(.72); }
-.media-card.is-playing .media-play .mp-ic-pause { opacity: 1; transform: scale(1); }
+.media-play .mp-morph { grid-area: 1 / 1; width: 24px; height: 24px; display: block; overflow: visible; }
+.media-play .mp-bar { fill: currentColor; transition: d 333ms cubic-bezier(.2, 0, 0, 1); }
+.media-play .mp-bar-a { d: path("M-6 7 C-6,7 -2,3.94 -2,3.94 C-2,3.94 -2,-4.37 -2,-4.37 C-2,-4.37 -6,-7 -6,-7 C-6,-7 -6,7 -6,7"); }
+.media-play .mp-bar-b { d: path("M-5.62 7 C-5.62,7 -4.75,7 -4.75,7 C-4.75,7 6,-0.12 6,-0.12 C6,-0.12 -4.44,-7 -4.44,-7 C-4.44,-7 -5.62,-7 -5.62,-7 C-5.62,-7 -5.62,7 -5.62,7"); }
+.media-card.is-playing .media-play .mp-bar-a { d: path("M-6 7 C-6,7 -2,7 -2,7 C-2,7 -2,-7 -2,-7 C-2,-7 -6,-7 -6,-7 C-6,-7 -6,7 -6,7"); }
+.media-card.is-playing .media-play .mp-bar-b { d: path("M2 7 C2,7 6,7 6,7 C6,7 6,-0.12 6,-0.12 C6,-0.12 6,-7 6,-7 C6,-7 2,-7 2,-7 C2,-7 2,7 2,7"); }
+.media-play::after, .media-skip::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  transition: opacity 200ms linear;
+}
+.media-play::after { background: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, .18) 0%, rgba(0, 0, 0, .08) 45%, transparent 72%); }
+.media-skip::after { background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .22) 0%, rgba(255, 255, 255, .10) 45%, transparent 72%); }
+.media-play:hover::after, .media-play:focus-visible::after, .media-play:active::after,
+.media-skip:hover::after, .media-skip:focus-visible::after, .media-skip:active::after { opacity: 1; }
+.media-play:active::after, .media-skip:active::after { transition-duration: 0ms; }
 .media-play:focus-visible, .media-skip:focus-visible, .media-progress:focus-visible, .media-page:focus-visible {
   outline: 2px solid #fff; outline-offset: 2px;
 }
 .media-bottom {
-  position: absolute; z-index: 3; left: 4px; right: 4px; bottom: 0; height: 48px;
+  position: absolute; z-index: 3; left: 4px; right: 4px; bottom: 16px; height: 48px;
   display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center;
 }
 .media-skip {
-  width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%;
-  display: grid; place-items: center; background: transparent; color: rgba(255, 255, 255, .94);
+  position: relative; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: transparent; color: var(--media-text);
   cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
-  transition: transform 150ms var(--md-sys-motion-easing-standard), opacity 150ms linear, background-color 150ms linear;
+  transition: transform 250ms linear;
 }
 .media-skip.prev { grid-column: 1; grid-row: 1; }
 .media-skip.next { grid-column: 3; grid-row: 1; }
-.media-skip:hover:not(:disabled), .media-skip:focus-visible { background: rgba(255, 255, 255, .10); color: #fff; }
-.media-skip:active:not(:disabled) { transform: scale(.9); }
+.media-skip:active:not(:disabled) { transform: scale(.9); transition-duration: 50ms; }
 .media-skip:disabled { opacity: .38; cursor: default; }
 .media-progress {
   grid-column: 2; grid-row: 1; align-self: stretch; position: relative;
-  display: flex; align-items: center; min-width: 0; height: 48px; margin: 0 2px;
-  padding: 0; outline: none; cursor: pointer; touch-action: none;
-  -webkit-tap-highlight-color: transparent;
+  display: flex; align-items: center; min-width: 0; height: 48px; margin: 0; padding: 0;
+  outline: none; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent;
 }
 .media-progress.not-seekable { cursor: default; }
 .mp-lines { position: relative; width: 100%; height: 8px; min-width: 0; }
-.mp-base, .mp-fill {
-  position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px;
-  border-radius: 2px; pointer-events: none;
+.mp-base {
+  position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; border-radius: 2px;
+  background: var(--media-text-3); opacity: .30; pointer-events: none;
 }
-.mp-base { background: rgba(255, 255, 255, .38); transition: opacity 180ms linear; }
+.mp-active {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  clip-path: inset(0 100% 0 0); transition: clip-path 420ms linear;
+}
+/* Paused/scrubbing: flat active line.  Playing: the flat line hands over to
+ * the wave, whose heightFraction expands from 0 to 1 after a 60 ms delay. */
 .mp-fill {
-  background: #fff; transform-origin: left center; transform: scaleX(var(--p, 0));
-  transition: transform 420ms linear, opacity 180ms linear;
+  position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px;
+  border-radius: 2px; background: var(--media-text); opacity: 1;
+  transition: opacity 140ms linear;
 }
-.media-card.is-playing .mp-base, .media-card.is-playing .mp-fill { opacity: 0; }
-.mp-waves { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 180ms linear; }
-.media-card.is-playing .mp-waves { opacity: 1; }
-.mp-wave-clip { position: absolute; inset: 0; overflow: hidden; }
-.mp-active-clip { clip-path: inset(0 100% 0 0); transition: clip-path 420ms linear; will-change: clip-path; }
+.media-card.is-playing:not(.scrubbing) .mp-fill {
+  opacity: 0; transition: opacity 160ms linear 60ms;
+}
+.mp-wave-amp {
+  position: absolute; inset: 0; transform: scaleY(0); transform-origin: center;
+  transition: transform 550ms cubic-bezier(0, 0, .2, 1);
+}
+.media-card.is-playing:not(.scrubbing) .mp-wave-amp {
+  transform: scaleY(1); transition: transform 800ms cubic-bezier(.05, .7, .1, 1) 60ms;
+}
 .mp-wave-run {
   position: absolute; left: 0; top: 0; width: calc(100% + 20px); height: 100%;
   animation: mpWaveShift 2.5s linear infinite; animation-play-state: paused; will-change: transform;
@@ -350,29 +380,29 @@ md-elevated-card.card { padding: 14px 18px 16px; }
 .media-card.is-playing .mp-wave-run { animation-play-state: running; }
 .media-card.scrubbing .mp-wave-run { animation-play-state: paused; }
 .mp-wave {
-  position: absolute; inset: 0; background: rgba(255, 255, 255, .38);
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='8' viewBox='0 0 20 8'%3E%3Cpath d='M0 4 C2.5 1.2 7.5 1.2 10 4 S17.5 6.8 20 4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='8' viewBox='0 0 20 8'%3E%3Cpath d='M0 4 C2.5 1.2 7.5 1.2 10 4 S17.5 6.8 20 4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  position: absolute; inset: 0; background: var(--media-text);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='8' viewBox='0 0 20 8'%3E%3Cpath d='M0 4 C2.5 2 7.5 2 10 4 S17.5 6 20 4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='8' viewBox='0 0 20 8'%3E%3Cpath d='M0 4 C2.5 2 7.5 2 10 4 S17.5 6 20 4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
   -webkit-mask-repeat: repeat-x; mask-repeat: repeat-x;
   -webkit-mask-size: 20px 8px; mask-size: 20px 8px;
 }
-.mp-active-clip .mp-wave { background: #fff; }
 .mp-thumb {
   position: absolute; left: 0; top: 50%; width: 4px; height: 16px; border-radius: 2px;
-  background: #fff; opacity: 0; pointer-events: none;
+  background: var(--media-text); opacity: 0; pointer-events: none;
   transform: translate3d(-2px, -50%, 0);
   transition: transform 420ms linear, opacity 150ms linear; will-change: transform;
 }
 .media-card.seekable .mp-thumb { opacity: 1; }
-.media-card.scrubbing .mp-active-clip, .media-card.scrubbing .mp-thumb, .media-card.scrubbing .mp-fill { transition: none; }
-.media-card.scrubbing .mp-wave-run { animation-play-state: paused; }
+.media-card.scrubbing .mp-active, .media-card.scrubbing .mp-thumb { transition: none; }
 .media-card.scrubbing .media-skip { opacity: 0; visibility: hidden; }
 .media-card.scrubbing .media-time { opacity: 1; }
-.media-card.no-progress .media-progress { display: none; }
+/* Sessions without a timeline keep the track but show no active indicator. */
+.media-card.no-progress .mp-active, .media-card.no-progress .mp-thumb { opacity: 0; }
+.media-card.no-progress .mp-wave-run { animation-play-state: paused; }
 .media-card.no-progress .media-time { display: none; }
 .media-time {
   position: absolute; top: 0; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center;
-  z-index: 2; opacity: 0; pointer-events: none; color: #fff; font-size: 12px; line-height: 16px;
+  z-index: 2; opacity: 0; pointer-events: none; color: var(--media-text); font-size: 12px; line-height: 16px;
   font-variant-numeric: tabular-nums; transition: opacity 150ms linear;
 }
 .media-time-elapsed { left: 0; }
@@ -386,30 +416,19 @@ md-elevated-card.card { padding: 14px 18px 16px; }
   background: transparent; cursor: pointer; border-radius: 50%; -webkit-tap-highlight-color: transparent;
 }
 .media-page-dot {
-  width: 6px; height: 6px; border-radius: 999px; background: var(--lock-text); opacity: .46;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .45);
-  transform: scaleX(1); transition: transform 220ms var(--md-sys-motion-easing-emphasized), opacity 220ms linear;
+  width: 6px; height: 6px; border-radius: 999px; background: #cac4d0; opacity: .42;
+  transform: scaleX(1); transition: transform 250ms var(--md-sys-motion-easing-emphasized), opacity 250ms linear;
   will-change: transform;
 }
 .media-page.active .media-page-dot { transform: scaleX(2.6667); opacity: 1; }
 .media-page:hover .media-page-dot { opacity: .72; }
 .media-page.active:hover .media-page-dot { opacity: 1; }
 .media-page:focus-visible { outline-color: var(--lock-text); }
-
-/* Keep the now-playing card directly under the clock (AOSP places the media
- * host in KeyguardStatusView below the clock) while the classroom glance cards
- * stay anchored at the bottom of the split-shade pane. */
-.lock-root.has-media .lock-primary { justify-content: flex-start; }
-.lock-root.has-media .clock-wrap { flex: 0 0 auto; }
-.lock-root.has-media .lock-glance { margin-top: auto; }
 /* When the left pane has no vertical scroll range, take the clock and glance
  * cards out of Chromium's scroll gesture recognizer so an upward touch always
  * reaches the bouncer instead of racing a native pan. */
 .lock-root.primary-fits .clock-wrap,
 .lock-root.primary-fits .lock-glance { touch-action: none; }
-.lock-root:not(.has-notifications) .media-carousel { width: min(720px, 100%); }
-.lock-root.has-media:not(.has-notifications) .lock-primary { justify-content: flex-start; }
-.lock-root.has-media:not(.has-notifications) .lock-glance { margin-top: clamp(16px, 3vh, 28px); }
 .lock-root.bouncer-open .mp-wave-run, .lock-root.unlock-dragging .mp-wave-run { animation-play-state: paused; }
 
 /* ----------------------------------------- notification stack (right half) */
@@ -682,6 +701,10 @@ md-elevated-card.power-card {
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; gap: 12px;
 }
 .lock-root:not(.has-notifications) .lock-glance md-elevated-card { text-align: left; }
+/* A running media session keeps the split shade two-column even when there
+ * are no notifications; its player is the first item in the right column. */
+.lock-root.has-media .lock-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.lock-root.has-media .lock-notifications { display: flex; }
 
 /* -------------------------------------------------------------- responsive */
 @media (max-width: 1100px), (orientation: portrait) {
@@ -694,9 +717,6 @@ md-elevated-card.power-card {
   .lock-reason { text-align: center; }
   .lock-glance { margin-left: 0; width: min(560px, 100%); margin-top: 16px; }
   .lock-glance md-elevated-card { text-align: left; }
-  .media-carousel { width: min(560px, 100%); margin-top: 16px; }
-  .lock-root.has-media .lock-glance { margin-top: 16px; }
-  .lock-root:not(.has-notifications) .media-carousel { width: min(560px, 100%); }
   .lock-notifications { flex: none; overflow: visible; padding-top: 20px; }
   .notif-list { flex: none; overflow: visible; padding-right: 0; }
   .lock-root:not(.has-notifications) .lock-primary { padding-top: 24px; }
@@ -725,11 +745,9 @@ md-elevated-card.power-card {
   .lock-glance { margin-top: 14px; }
   .pin-pad { gap: 8px 18px; }
 }
-@media (max-height: 820px) and (min-width: 1101px) {
-  .lock-root.has-media .clock-wrap { --clock-size: clamp(96px, 16.5vh, 138px); }
-  .lock-root.has-media .lock-reason { margin-top: 14px; }
-  .lock-root.has-media .media-carousel { margin-top: clamp(10px, 2vh, 16px); }
-}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .media-card .mp-wave-amp { transform: scaleY(0) !important; }
+  .media-card .mp-fill { opacity: 1 !important; }
+  .media-card.no-progress .mp-active { opacity: 0; }
 }

@@ -2,18 +2,27 @@
 /**
  * Lock-screen "Now playing" carousel.
  *
- * Visual structure follows LineageOS 22.2 / Android 15 MediaControlPanel:
- *   - 184 dp card with 28 dp corners, full-bleed artwork and MediaPlayer scrim
- *   - MD3 music-note app glyph, 16sp title / 14sp artist, 12dp skip icons
- *   - 48 dp accent play/pause button above prev / squiggly seek bar / next
- *   - a static "这台电脑" output chip (SMTC has no output-switch equivalent)
+ * Reference: LineageOS 22.2 media controls (packages/SystemUI):
+ *   res/layout/media_session_view.xml + res/xml/media_session_expanded.xml,
+ *   ui/controller/MediaControlPanel.java, ui/view/MediaViewHolder.kt,
+ *   ui/binder/MediaControlViewBinder.kt, ui/binder/SeekBarObserver.kt,
+ *   ui/drawable/SquigglyProgress.kt, and the play/pause & metadata animators.
+ *   - 184 px card with 28 px corners, full-bleed artwork and radial scrim
+ *   - 24 px app glyph tinted accentPrimary, 16sp title / 14sp artist
+ *   - 48 px accent play/pause button above prev / squiggly seek bar / next
+ *   - a static "这台电脑" chip using qs_media_seamless_background geometry
  *   - multiple SMTC sessions become pages with the SystemUI page indicator
- *   - card colours come from the album artwork's Monet scheme
+ *   - card colours come from the artwork's dark Monet scheme
+ *
+ * Play/pause morphs both glyph paths over 333 ms (cubic-bezier(.2,0,0,1)).
+ * Metadata slides out/left and in/right with the AOSP animator timings.  The
+ * card-wide ripple mirrors MultiRippleView: 1500 ms, accentPrimary at
+ * 100/255 alpha, filled circle fading by 60 %, ring fading 30-100 %.
  *
  * All timeline fields are optional.  A session without a reported duration
- * hides the progress bar; a session with a duration but no seek capability
- * keeps the squiggly bar and thumb but rejects drags.  Drag handling follows
- * the pointer directly and only touches transform / clip-path while moving.
+ * keeps an empty track with no active indicator; a session with a duration
+ * but no seek capability keeps the track and rejects drags.  Drag handling
+ * follows the pointer directly and only touches transform / clip-path.
  */
 (() => {
   const api = window.ILock;
@@ -26,13 +35,29 @@
 
   const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const monet = window.ILockMonet;
+  const EASE = {
+    standard: "cubic-bezier(0.2, 0, 0, 1)",
+    emphasizedAccelerate: "cubic-bezier(0.3, 0, 0.8, 0.15)",
+    emphasizedDecelerate: "cubic-bezier(0.05, 0.7, 0.1, 1)",
+    // Android's default AccelerateDecelerateInterpolator is a cosine curve;
+    // ease-in-out is the closest cubic-bezier match.
+    accelerateDecelerate: "cubic-bezier(0.42, 0, 0.58, 1)",
+  };
+  // Exact LineageOS 22.2 ic_media_play / ic_media_pause animated-vector
+  // paths.  The two bar paths are morphed by the CSS `d` transition.
+  const MORPH_SVG =                          // ic_media_play / ic_media_pause
+    '<svg class="mp-morph" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">' +
+    '<g transform="translate(12 12.125)">' +
+    '<path class="mp-bar mp-bar-a" d="M-6 7 C-6,7 -2,3.94 -2,3.94 C-2,3.94 -2,-4.37 -2,-4.37 C-2,-4.37 -6,-7 -6,-7 C-6,-7 -6,7 -6,7"/>' +
+    '<path class="mp-bar mp-bar-b" d="M-5.62 7 C-5.62,7 -4.75,7 -4.75,7 C-4.75,7 6,-0.12 6,-0.12 C6,-0.12 -4.44,-7 -4.44,-7 C-4.44,-7 -5.62,-7 -5.62,-7 C-5.62,-7 -5.62,7 -5.62,7"/>' +
+    '</g></svg>';
   const PAGE_ICON = {
-    play: '<svg class="mp-ic mp-ic-play" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><g transform="translate(12 12.125)"><path d="M-5.62 7 C-4.75 7 -4.44 6.37 -4.44 6.37 L6 -0.12 C6.7 -0.55 6.7 -0.7 6 -1.03 L-4.44 -7 C-4.75 -7 -4.9 -7 -5.62 -7 C-6.2 -7 -6 -6.4 -6 -6.4 L-6 6.4 C-6 6.4 -6.2 7 -5.62 7 Z" fill="currentColor"/></g></svg>',
-    pause: '<svg class="mp-ic mp-ic-pause" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><g transform="translate(12 12.125)"><path d="M-6 7 L-2 7 L-2 -7 L-6 -7 Z M2 7 L6 7 L6 -7 L2 -7 Z" fill="currentColor"/></g></svg>',
     prev: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M0 0H2V12H0V0ZM3.5 6L12 12V0L3.5 6ZM6.97 6L10 8.14V3.86L6.97 6Z" fill="currentColor" fill-rule="evenodd"/></svg>',
     next: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M0 12L8.5 6L0 0V12ZM2 3.86L5.03 6L2 8.14V3.86ZM12 0H10V12H12V0Z" fill="currentColor" fill-rule="evenodd"/></svg>',
-    note: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" fill="currentColor"/></svg>',
-    devices: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M20 4H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h4v2h3v-4H4V6h16v1h2V6a2 2 0 0 0-2-2z" fill="currentColor"/><path d="M21 8h-7a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1zm-3.5 1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm0 10.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg>',
+    // ic_music_note.xml (24 dp)
+    note: '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" fill="currentColor"/></svg>',
+    // ic_media_home_devices.xml (24 dp, drawn at 12 dp in the seamless chip)
+    devices: '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M20,4H4c-1.1,0 -2,0.9 -2,2v11c0,1.1 0.9,2 2,2h4v2h3v-4H4V6h16v1h2V6c0,-1.1 -0.9,-2 -2,-2z" fill="currentColor"/><path d="M17.5,16.5m-2.33,0a2.33,2.33 0,1 1,4.66 0a2.33,2.33 0,1 1,-4.66 0" fill="currentColor"/><path d="M21,8h-7c-0.55,0 -1,0.45 -1,1v11c0,0.55 0.45,1 1,1h7c0.55,0 1,-0.45 1,-1L22,9c0,-0.55 -0.45,-1 -1,-1zM17.5,9c0.83,0 1.5,0.67 1.5,1.5s-0.67,1.5 -1.5,1.5 -1.5,-0.67 -1.5,-1.5 0.67,-1.5 1.5,-1.5zM17.5,20c-1.93,0 -3.5,-1.57 -3.5,-3.5s1.57,-3.5 3.5,-3.5 3.5,1.57 3.5,3.5 -1.57,3.5 -3.5,3.5z" fill="currentColor"/></svg>',
   };
 
   const state = {
@@ -82,16 +107,18 @@
     scrim.className = "media-scrim";
     scrim.setAttribute("aria-hidden", "true");
 
+    const ripples = document.createElement("div");
+    ripples.className = "media-ripples";
+    ripples.setAttribute("aria-hidden", "true");
+
     const app = document.createElement("div");
     app.className = "media-app";
     app.setAttribute("aria-hidden", "true");
-    const appTile = document.createElement("span");
-    appTile.className = "media-app-tile";
-    app.append(appTile);
+    app.innerHTML = PAGE_ICON.note;
 
     // SMTC does not expose the source app's icon or an output-switch action.
-    // Keep the AOSP slot with a generic music-note glyph, and show the device
-    // name as a static chip in the seamless-output position.
+    // Keep the AOSP slot with its ic_music_note fallback and the seamless
+    // output chip styling, without pretending the chip can switch outputs.
     const output = document.createElement("span");
     output.className = "media-output";
     output.innerHTML = `${PAGE_ICON.devices}<span>这台电脑</span>`;
@@ -109,7 +136,7 @@
     play.className = "media-play";
     play.setAttribute("aria-label", "播放");
     play.title = "播放";
-    play.innerHTML = PAGE_ICON.play + PAGE_ICON.pause;
+    play.innerHTML = MORPH_SVG;
 
     const bottom = document.createElement("div");
     bottom.className = "media-bottom";
@@ -126,10 +153,9 @@
     lines.className = "mp-lines";
     lines.innerHTML = [
       '<span class="mp-base"></span>',
+      '<span class="mp-active" aria-hidden="true">',
       '<span class="mp-fill"></span>',
-      '<span class="mp-waves" aria-hidden="true">',
-      '<span class="mp-wave-clip"><span class="mp-wave-run"><span class="mp-wave"></span></span></span>',
-      '<span class="mp-wave-clip mp-active-clip"><span class="mp-wave-run"><span class="mp-wave"></span></span></span>',
+      '<span class="mp-wave-amp"><span class="mp-wave-run"><span class="mp-wave"></span></span></span>',
       "</span>",
       '<span class="mp-thumb" aria-hidden="true"></span>',
     ].join("");
@@ -143,7 +169,7 @@
     total.setAttribute("aria-hidden", "true");
     bottom.append(prev, progress, next, elapsed, total);
 
-    card.append(art, scrim, app, output, info, play, bottom);
+    card.append(art, scrim, ripples, app, output, info, play, bottom);
 
     const ref = {
       el: card,
@@ -152,15 +178,15 @@
       artShown: null,
       artUrl: null,
       artToken: 0,
-      appTile,
+      ripples,
+      info,
       title,
       artist,
       play,
       prev,
       next,
       progress,
-      activeClip: lines.querySelector(".mp-active-clip"),
-      fill: lines.querySelector(".mp-fill"),
+      activeClip: lines.querySelector(".mp-active"),
       thumb: lines.querySelector(".mp-thumb"),
       elapsed,
       total,
@@ -177,6 +203,10 @@
       optimisticUntil: 0,
       optimisticTimer: 0,
       localSeek: null,
+      metaReady: false,
+      metaAnimating: false,
+      metaAnims: null,
+      pendingMeta: null,
     };
     bindCard(ref);
     return ref;
@@ -191,17 +221,30 @@
     return `${m}:${String(s).padStart(2, "0")}`;
   }
 
+  // AOSP MediaColorSchemes.kt for a dark content scheme: accent1.s100 is the
+  // play button / app glyph, neutral1.s50 the title, neutral2.s200 the
+  // artist, neutral2.s400 the inactive track, accent2.s800 the chip text and
+  // accent2.s700 -> accent1.s700 the radial scrim.  The SystemUI Monet module
+  // is not part of the renderer bundle, so use the closest tones exposed by
+  // ILockMonet (primaryFixed/onSurfaceVariant/outline/surfaceContainer*).
   function paletteFor(seed) {
     if (!seed || !monet || typeof monet.schemeFromSeed !== "function") return null;
     if (state.paletteCache.has(seed)) return state.paletteCache.get(seed);
     try {
       const scheme = monet.schemeFromSeed(seed, true);
       if (!scheme || !scheme.colors) return null;
+      const c = scheme.colors;
       const palette = {
-        accent: scheme.colors.primary,
-        onAccent: scheme.colors.onPrimary,
-        tint: scheme.colors.primaryContainer,
-        tint2: scheme.colors.secondaryContainer,
+        accent: c.primaryFixed || c.primary,
+        onAccent: c.surfaceContainerLowest || c.onPrimary,
+        pillBg: c.primaryFixed || c.primary,
+        pillText: c.surfaceContainerHighest || c.surfaceContainerHigh,
+        text: "#ffffff",
+        text2: c.onSurfaceVariant,
+        text3: c.outline,
+        bgStart: c.secondaryContainer,
+        bgEnd: c.primaryContainer,
+        fallback: c.primaryContainer,
       };
       if (state.paletteCache.size > 32) state.paletteCache.delete(state.paletteCache.keys().next().value);
       state.paletteCache.set(seed, palette);
@@ -213,17 +256,30 @@
 
   function applyCardPalette(ref, session) {
     const palette = paletteFor(session.artSeed);
-    if (palette) {
-      ref.el.style.setProperty("--media-accent", palette.accent);
-      ref.el.style.setProperty("--media-on-accent", palette.onAccent);
-      ref.el.style.setProperty("--media-tint", palette.tint);
-      ref.el.style.setProperty("--media-tint-2", palette.tint2);
-    } else {
-      ref.el.style.removeProperty("--media-accent");
-      ref.el.style.removeProperty("--media-on-accent");
-      ref.el.style.removeProperty("--media-tint");
-      ref.el.style.removeProperty("--media-tint-2");
+    const style = ref.el.style;
+    if (!palette) {
+      style.removeProperty("--media-accent");
+      style.removeProperty("--media-on-accent");
+      style.removeProperty("--media-pill-bg");
+      style.removeProperty("--media-pill-text");
+      style.removeProperty("--media-text");
+      style.removeProperty("--media-text-2");
+      style.removeProperty("--media-text-3");
+      style.removeProperty("--media-bg-start");
+      style.removeProperty("--media-bg-end");
+      style.removeProperty("--media-fallback");
+      return;
     }
+    style.setProperty("--media-accent", palette.accent);
+    style.setProperty("--media-on-accent", palette.onAccent);
+    style.setProperty("--media-pill-bg", palette.pillBg);
+    style.setProperty("--media-pill-text", palette.pillText);
+    style.setProperty("--media-text", palette.text);
+    style.setProperty("--media-text-2", palette.text2);
+    style.setProperty("--media-text-3", palette.text3);
+    style.setProperty("--media-bg-start", palette.bgStart);
+    style.setProperty("--media-bg-end", palette.bgEnd);
+    style.setProperty("--media-fallback", palette.fallback);
   }
 
   function setArt(ref, url) {
@@ -231,7 +287,6 @@
     if (ref.artUrl === next) return;
     const token = ++ref.artToken;
     ref.artUrl = next;
-    const shown = ref.artShown === ref.artA ? ref.artA : ref.artB;
     if (!next) {
       ref.artA.classList.remove("show");
       ref.artB.classList.remove("show");
@@ -274,6 +329,115 @@
     ref.localSeek = null;
   }
 
+  // MediaControlPanel binds the title/artist with media_metadata_exit and
+  // media_metadata_enter:
+  //   exit  : translationX 0 -> -32 px (167 ms, EMPHASIZED_ACCELERATE),
+  //           transitionAlpha 1 -> 0 (83 ms, delay 83 ms)
+  //   enter : translationX +32 px -> 0 (600 ms, EMPHASIZED_DECELERATE),
+  //           transitionAlpha 0 -> 1 (167 ms)
+  // The animator only overrides the interpolator of the translation child;
+  // alpha keeps the platform accelerate-decelerate default.
+  function writeMetaText(ref, title, artist) {
+    ref.title.textContent = title;
+    ref.artist.textContent = artist;
+    ref.artist.classList.toggle("hidden", !artist);
+  }
+
+  function cancelMetaAnims(ref) {
+    if (Array.isArray(ref.metaAnims)) {
+      for (const anim of ref.metaAnims) {
+        try { anim.cancel(); } catch (e) {}
+      }
+    }
+    ref.metaAnims = null;
+  }
+
+  function startMetaEnter(ref) {
+    const info = ref.info;
+    const enter = [
+      info.animate(
+        [{ transform: "translateX(32px)" }, { transform: "translateX(0px)" }],
+        { duration: 600, easing: EASE.emphasizedDecelerate, fill: "forwards" }
+      ),
+      info.animate(
+        [{ opacity: 0 }, { opacity: 1 }],
+        { duration: 167, easing: EASE.accelerateDecelerate, fill: "forwards" }
+      ),
+    ];
+    ref.metaAnims = enter;
+    Promise.allSettled(enter.map((anim) => anim.finished)).then(() => {
+      if (ref.metaAnims === enter) cancelMetaAnims(ref);
+      if (!ref.el.isConnected) return;
+      if (ref.pendingMeta) {
+        // A newer target arrived while entering; AOSP runs another exit.
+        startMetaExit(ref);
+      } else {
+        ref.metaAnimating = false;
+      }
+    });
+  }
+
+  function startMetaExit(ref) {
+    if (!ref.pendingMeta) {
+      ref.metaAnimating = false;
+      return;
+    }
+    const info = ref.info;
+    ref.metaAnimating = true;
+    const exit = [
+      info.animate(
+        [{ transform: "translateX(0px)" }, { transform: "translateX(-32px)" }],
+        { duration: 167, easing: EASE.emphasizedAccelerate, fill: "forwards" }
+      ),
+      info.animate(
+        [{ opacity: 1 }, { opacity: 0 }],
+        { duration: 83, delay: 83, easing: EASE.accelerateDecelerate, fill: "forwards" }
+      ),
+    ];
+    ref.metaAnims = exit;
+    Promise.allSettled(exit.map((anim) => anim.finished)).then(() => {
+      if (ref.metaAnims !== exit) return;
+      if (!ref.el.isConnected) {
+        ref.metaAnimating = false;
+        return;
+      }
+      const target = ref.pendingMeta;
+      ref.pendingMeta = null;
+      if (target) writeMetaText(ref, target.title, target.artist);
+      cancelMetaAnims(ref);
+      startMetaEnter(ref);
+    });
+  }
+
+  function setMeta(ref, title, artist) {
+    if (!ref.metaReady) {
+      writeMetaText(ref, title, artist);
+      ref.metaReady = true;
+      return;
+    }
+    if (ref.title.textContent === title && ref.artist.textContent === artist) {
+      // The latest state matches what is already visible; drop any queued
+      // target from an in-flight exit/enter so it cannot land later.
+      ref.pendingMeta = null;
+      return;
+    }
+    if (reduceMotion) {
+      ref.pendingMeta = null;
+      ref.metaAnimating = false;
+      cancelMetaAnims(ref);
+      writeMetaText(ref, title, artist);
+      return;
+    }
+    ref.pendingMeta = { title, artist };
+    if (!ref.metaAnimating) startMetaExit(ref);
+  }
+
+  function clearMeta(ref) {
+    ref.pendingMeta = null;
+    ref.metaAnimating = false;
+    cancelMetaAnims(ref);
+  }
+
   function applyCard(ref, session) {
     ref.session = session;
     if (ref.optimisticPlaying !== null &&
@@ -286,15 +450,11 @@
     }
     const title = session.title || session.appName || "";
     const artist = session.artist || "";
-    ref.title.textContent = title || "正在播放";
-    ref.artist.textContent = artist;
-    ref.artist.classList.toggle("hidden", !artist);
-    ref.el.style.setProperty("--media-artist-gap", artist ? "2px" : "0px");
-    ref.appTile.innerHTML = PAGE_ICON.note;
+    const shownTitle = title || "正在播放";
+    setMeta(ref, shownTitle, artist);
 
-    const a11yTitle = title || "正在播放";
+    const a11yTitle = shownTitle;
     ref.el.setAttribute("aria-label", artist ? `正在播放：${a11yTitle}，${artist}` : `正在播放：${a11yTitle}`);
-    ref.appTile.setAttribute("aria-hidden", "true");
 
     ref.playing = visualPlaying(ref);
     ref.el.classList.toggle("is-playing", ref.playing);
@@ -339,9 +499,15 @@
     if (!ref.session) return;
     const tl = ref.session.timeline || {};
     if (!ref.hasProgress || !(tl.endMs > tl.startMs)) {
+      // Keep the track visible, but no active indicator and no time labels.
+      ref.progress.style.setProperty("--p", "0");
+      ref.activeClip.style.clipPath = "inset(0 100% 0 0)";
+      ref.elapsed.textContent = "";
+      ref.total.textContent = "";
       ref.progress.setAttribute("aria-valuemin", "0");
       ref.progress.setAttribute("aria-valuemax", "0");
       ref.progress.setAttribute("aria-valuenow", "0");
+      ref.progress.removeAttribute("aria-valuetext");
       return;
     }
     const pos = Math.min(tl.endMs, Math.max(tl.startMs, currentPosition(ref)));
@@ -519,11 +685,71 @@
     return Promise.resolve(api.media.command(payload)).catch(() => ({ ok: false }));
   }
 
+  // MultiRippleController.play(createTouchRippleAnimation(...)): a 1500 ms
+  // accentPrimary circle centred on the pressed action.  The inner fill starts
+  // opaque and fades out by 60 %; the R..1.25R ring fades in during the first
+  // 10 % and out from 30 % to 100 %.  Radius growth uses the standard curve.
+  // Opacity is 100/255, matching RippleAnimationConfig.opacity.
+  function spawnCardRipple(ref, button) {
+    if (reduceMotion || !button) return;
+    const cardRect = ref.el.getBoundingClientRect();
+    const buttonRect = button.getBoundingClientRect();
+    const cx = buttonRect.left + buttonRect.width / 2 - cardRect.left;
+    const cy = buttonRect.top + buttonRect.height / 2 - cardRect.top;
+    const cardWidth = Math.max(1, ref.el.clientWidth);
+    while (ref.ripples.childElementCount >= 20) ref.ripples.firstElementChild.remove();
+    const alpha = 100 / 255;
+    const duration = 1500;
+    const grow = (node) => node.animate(
+      [{ transform: "scale(0)" }, { transform: "scale(1)" }],
+      { duration, easing: EASE.standard, fill: "forwards" }
+    );
+    const fade = (node, keyframes) => node.animate(keyframes, {
+      duration, easing: "linear", fill: "forwards",
+    });
+    const append = (className, size) => {
+      const node = document.createElement("span");
+      node.className = "media-ripple" + (className ? " " + className : "");
+      node.style.width = node.style.height = `${size}px`;
+      node.style.left = `${cx - size / 2}px`;
+      node.style.top = `${cy - size / 2}px`;
+      ref.ripples.append(node);
+      return node;
+    };
+    const fill = append("", cardWidth * 2);
+    const ring = append("ring", cardWidth * 2.5);
+    grow(fill);
+    const fillFade = fade(fill, [
+      { opacity: alpha, offset: 0 },
+      { opacity: 0, offset: 0.6 },
+      { opacity: 0, offset: 1 },
+    ]);
+    grow(ring);
+    const ringFade = fade(ring, [
+      { opacity: 0, offset: 0 },
+      { opacity: alpha, offset: 0.1 },
+      { opacity: alpha, offset: 0.3 },
+      { opacity: 0, offset: 1 },
+    ]);
+    Promise.allSettled([fillFade.finished, ringFade.finished]).then(() => {
+      fill.remove();
+      ring.remove();
+    });
+  }
+
+  function disposeCard(ref) {
+    clearTimeout(ref.optimisticTimer);
+    clearTimeout(ref._seekTimer);
+    clearMeta(ref);
+    ref.el.remove();
+  }
+
   function bindCard(ref) {
     ref.play.addEventListener("click", () => {
       if (ref.play.disabled || !ref.session) return;
       const desired = !visualPlaying(ref);
       const action = ref.session.controls.toggle ? "toggle" : (desired ? "play" : "pause");
+      spawnCardRipple(ref, ref.play);
       applyOptimisticPlay(ref, desired);
       command(ref, action).then((reply) => {
         if (!reply || !reply.ok) {
@@ -534,10 +760,12 @@
     });
     ref.prev.addEventListener("click", () => {
       if (ref.prev.disabled) return;
+      spawnCardRipple(ref, ref.prev);
       command(ref, "previous");
     });
     ref.next.addEventListener("click", () => {
       if (ref.next.disabled) return;
+      spawnCardRipple(ref, ref.next);
       command(ref, "next");
     });
     bindProgress(ref);
@@ -641,9 +869,7 @@
     const live = new Set(sessions.map((s) => s.id));
     for (const [id, ref] of state.cards) {
       if (live.has(id)) continue;
-      clearTimeout(ref.optimisticTimer);
-      clearTimeout(ref._seekTimer);
-      ref.el.remove();
+      disposeCard(ref);
       state.cards.delete(id);
     }
   }
@@ -658,9 +884,7 @@
 
     if (!sessions.length) {
       for (const [id, ref] of state.cards) {
-        clearTimeout(ref.optimisticTimer);
-        clearTimeout(ref._seekTimer);
-        ref.el.remove();
+        disposeCard(ref);
         state.cards.delete(id);
       }
       state.activeId = null;

@@ -40,7 +40,8 @@ test("SMTC fallbacks keep timeline presence and seek capability independent", ()
       IsNextEnabled: true, IsPreviousEnabled: true, IsPlaybackPositionEnabled: false,
     },
   };
-  // Some players expose no duration at all: the progress bar must disappear.
+  // Some players expose no duration at all: the media card still shows an
+  // empty track, but no active indicator.
   const noTimeline = normalizeSession({
     ...base,
     timeline: { HasProgress: false, StartMs: 0, EndMs: 0, PositionMs: 0, Seekable: false },

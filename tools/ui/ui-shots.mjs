@@ -324,11 +324,15 @@ try {
       data: pageData({ mediaState: mediaFixture }),
     });
     await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-media-only', width: 1920, height: 1080,
+      data: pageData({ empty: true, mediaState: mediaFixture }),
+    });
+    await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-media-second', width: 1920, height: 1080,
       data: pageData({ mediaState: mediaFixture }),
       after: async (page) => {
         await page.locator('.media-page').nth(1).click();
-        await page.waitForTimeout(450);
+        await page.waitForTimeout(1000);
       },
     });
     await renderStatic(browser, {
@@ -340,7 +344,7 @@ try {
       data: pageData({ mediaState: mediaFixture }),
       after: async (page) => {
         await page.locator('.media-page').nth(2).click();
-        await page.waitForTimeout(450);
+        await page.waitForTimeout(1000);
       },
     });
     await renderStatic(browser, {

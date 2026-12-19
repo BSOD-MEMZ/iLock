@@ -134,7 +134,7 @@
     if (!main || typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(updatePrimaryFitState);
     observer.observe(main);
-    for (const node of main.querySelectorAll(".lock-primary, .lock-notifications, .clock-wrap, .media-carousel, .lock-glance")) {
+    for (const node of main.querySelectorAll(".lock-primary, .lock-notifications, .clock-wrap, .lock-glance")) {
       observer.observe(node);
     }
     updatePrimaryFitState();

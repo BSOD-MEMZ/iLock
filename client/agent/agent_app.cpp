@@ -1,3 +1,6 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include "agent_app.h"
 
 #include "agent_messages.h"
@@ -6,6 +9,9 @@
 #include "resource.h"
 #include "schedule.h"
 #include "util.h"
+
+#include <iphlpapi.h>
+#include <netioapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +30,12 @@ std::wstring ConnLabelFor(const std::string& state) {
 }
 
 std::string DefaultSchoolName() { return "iLock 课堂"; }
+
+VOID CALLBACK OnIpInterfaceChanged(PVOID context, PMIB_IPINTERFACE_ROW /*row*/,
+                                   MIB_NOTIFICATION_TYPE /*type*/) {
+  HWND hwnd = static_cast<HWND>(context);
+  if (hwnd != nullptr) PostMessageW(hwnd, WM_APP_NETWORK_CHANGED, 0, 0);
+}
 
 }  // namespace
 
@@ -147,6 +159,38 @@ void AgentApp::LoadLocalUnlock() {
   localUnlock_.synced = ju::Bool(saved, "synced", false);
 }
 
+void AgentApp::LoadMessageCache() {
+  messages_ = nlohmann::json::array();
+  if (!state_.contains("messageCache") || !state_["messageCache"].is_array()) return;
+  for (const auto& item : state_["messageCache"]) {
+    if (!item.is_object()) continue;
+    messages_.push_back(item);
+    if (messages_.size() >= 50) break;
+  }
+}
+
+void AgentApp::PersistMessages() {
+  state_["messageCache"] = messages_;
+  SaveState();
+}
+
+void AgentApp::StartNetworkWatcher() {
+  if (networkWatcher_ != nullptr || hwnd_ == nullptr) return;
+  HANDLE handle = nullptr;
+  const DWORD rc = NotifyIpInterfaceChange(AF_UNSPEC, OnIpInterfaceChanged, hwnd_, FALSE, &handle);
+  if (rc == NO_ERROR && handle != nullptr) {
+    networkWatcher_ = handle;
+  } else {
+    Log::Info("NotifyIpInterfaceChange failed: " + std::to_string(rc));
+  }
+}
+
+void AgentApp::StopNetworkWatcher() {
+  if (networkWatcher_ == nullptr) return;
+  CancelMibChangeNotify2(networkWatcher_);
+  networkWatcher_ = nullptr;
+}
+
 void AgentApp::CreateConnection() {
   connection_ = std::make_unique<Connection>(
       serverUrl_, hello_,
@@ -217,6 +261,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   ensureKey("deviceName", "");
   ensureKey("lastScheduleCache", nullptr);
   ensureKey("localUnlock", nullptr);
+  ensureKey("messageCache", nlohmann::json::array());
   ensureKey("unlockedUntil", 0);
 
   machineId_ = Config::GetOrCreateMachineId(paths_.dataDir);
@@ -224,11 +269,13 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   ResolveLaunchConfig(boot);
   LoadScheduleCache();
   LoadLocalUnlock();
+  LoadMessageCache();
   SaveState();
 
   if (!CreateMainWindow(instance)) return false;
   taskbarCreatedMessage_ = RegisterWindowMessageW(L"TaskbarCreated");
   SetupTray();
+  StartNetworkWatcher();
 
   hello_ = std::make_shared<HelloStore>();
   UpdateHelloStore();
@@ -254,6 +301,9 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   }
 
   UpdateLockState();
+  // Repairs a taskbar left hidden by a previous crash; when the agent starts
+  // locked, UpdateLockState's OnBecameLocked already hid it.
+  if (!lockState_.locked) SetTaskbarHidden(false, true);
   if (requestSettings || (serverUrl_.empty() && !lockState_.locked)) OpenSettings();
   UpdateTrayStatus();
   Log::Info("agent initialized; uiExe=" + WideToUtf8(paths_.uiExe.wstring()));
@@ -312,6 +362,7 @@ nlohmann::json AgentApp::BuildHelloJson() {
   hello["username"] = host_.username;
   hello["os"] = windowsVersion_;
   hello["version"] = kAgentVersion;
+  hello["messageAck"] = true;
   if (deviceId.empty() && !enrollmentKey_.empty()) hello["enrollmentKey"] = enrollmentKey_;
   hello["info"] = BuildInfoObject(hwnd_, host_);
   return hello;
@@ -367,6 +418,9 @@ nlohmann::json AgentApp::PublicLockJson(const LockState& state) const {
   out["nextLocked"] = state.nextLocked.is_boolean() ? state.nextLocked : nlohmann::json(nullptr);
   out["licenseNotice"] = serverConfig_.lockNotice;
   out["schoolName"] = serverConfig_.schoolName.empty() ? DefaultSchoolName() : serverConfig_.schoolName;
+  out["lockPersonalization"] = serverConfig_.lockPersonalization;
+  out["globalWallpaper"] = serverConfig_.globalWallpaper;
+  out["serverConfigSynced"] = serverConfigSynced_;
   out["scheduleActive"] = state.locked && state.source == "schedule";
   return out;
 }
@@ -610,6 +664,22 @@ void AgentApp::ApplyServerConfig(const nlohmann::json& cfg, bool updateLock) {
   next.lockNotice = ju::String(cfg, "lockNotice", "");
   const std::string school = ju::String(cfg, "schoolName", "");
   next.schoolName = school.empty() ? DefaultSchoolName() : school;
+  next.lockPersonalization = ju::Bool(cfg, "lockPersonalization", false);
+  next.globalWallpaper = nullptr;
+  if (cfg.contains("globalWallpaper") && cfg["globalWallpaper"].is_object()) {
+    const auto& gw = cfg["globalWallpaper"];
+    const std::string url = ju::String(gw, "url", "");
+    const std::string version = ju::String(gw, "version", "");
+    const std::string filename = ju::String(gw, "filename", "");
+    if (!url.empty() && !version.empty()) {
+      nlohmann::json wallpaper = nlohmann::json::object();
+      wallpaper["url"] = url;
+      wallpaper["version"] = version;
+      wallpaper["filename"] = filename;
+      wallpaper["name"] = ju::String(gw, "name", filename);
+      next.globalWallpaper = std::move(wallpaper);
+    }
+  }
   next.unlockEnabled = ju::Bool(cfg, "unlockEnabled", false);
   double duration = ju::Number(cfg, "unlockDurationMinutes", 15.0);
   if (!std::isfinite(duration) || duration == 0.0) duration = 15.0;
@@ -632,6 +702,7 @@ void AgentApp::ApplyServerConfig(const nlohmann::json& cfg, bool updateLock) {
   }
 
   serverConfig_ = std::move(next);
+  serverConfigSynced_ = true;
   nlohmann::json cache = nlohmann::json::object();
   cache["schedules"] = serverConfig_.schedules;
   cache["timezone"] = serverConfig_.timezone;
@@ -726,6 +797,8 @@ void AgentApp::HandleServerMessage(const nlohmann::json& msg) {
     HandleUnlockResult(msg);
   } else if (type == "unlock:request:result") {
     HandleUnlockRequestResult(msg);
+  } else if (type == "unlock:request:decision") {
+    HandleUnlockRequestDecision(msg);
   } else if (type == "unlock:accident:result") {
     OnAccidentResult(msg);
   } else if (type == "error") {
@@ -755,11 +828,32 @@ void AgentApp::HandleIncomingMessage(const nlohmann::json& msg) {
   item["read"] = false;
   item["dismissed"] = false;
 
-  messages_.push_back(item);
-  while (messages_.size() > 50) messages_.erase(messages_.begin());
-  PushMessages();
+  bool duplicate = false;
+  if (item["id"].is_number_integer()) {
+    for (const auto& existing : messages_) {
+      if (existing.is_object() && existing.contains("id") && existing["id"] == item["id"]) {
+        duplicate = true;
+        break;
+      }
+    }
+  }
+  if (!duplicate) {
+    messages_.push_back(item);
+    while (messages_.size() > 50) messages_.erase(messages_.begin());
+    PersistMessages();
+    PushMessages();
+  }
 
-  if (!lockState_.locked) {
+  // Acknowledge even a duplicate: an earlier acknowledgement may have been
+  // lost with the previous (poor) network connection.
+  if (item["id"].is_number_integer() && connection_ && IsConnectedNow()) {
+    nlohmann::json ack = nlohmann::json::object();
+    ack["type"] = "message:ack";
+    ack["ids"] = nlohmann::json::array({item["id"]});
+    connection_->send(ack);
+  }
+
+  if (!duplicate && !lockState_.locked) {
     nlohmann::json popup = nlohmann::json::object();
     popup["id"] = item["id"];
     popup["ts"] = item["ts"];
@@ -768,6 +862,11 @@ void AgentApp::HandleIncomingMessage(const nlohmann::json& msg) {
     popup["level"] = item["level"];
     OpenMessagePopup(popup);
   }
+}
+
+void AgentApp::HandleUnlockRequestDecision(const nlohmann::json& msg) {
+  if (!uiReady_) return;
+  SendUiEvent("unlock-request:decision", msg);
 }
 
 void AgentApp::HandleRemoteCommand(const nlohmann::json& msg) {
@@ -1039,6 +1138,7 @@ void AgentApp::OnReportRetryTimer() {
 }
 
 void AgentApp::OnBecameLocked() {
+  SetTaskbarHidden(true);
   CancelUiExitTimers();
   pendingMessages_.clear();
   pendingLockOpen_ = true;
@@ -1046,6 +1146,7 @@ void AgentApp::OnBecameLocked() {
 }
 
 void AgentApp::OnBecameUnlocked() {
+  SetTaskbarHidden(false);
   pendingLockOpen_ = false;
   if (uiReady_) {
     SendUi(nlohmann::json{{"type", "close"}, {"target", "lock"}});
@@ -1102,6 +1203,7 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       if (tray_ && !tray_->IsAdded()) {
         if (tray_->Add()) UpdateTrayStatus();
       }
+      if (lockState_.locked) SetTaskbarHidden(true);
       UpdateHelloStore();
       UpdateLockState();
       EvaluateUiNeeds();
@@ -1159,6 +1261,10 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       KillTimer(hwnd_, TIMER_AUTH_RECONNECT);
       ReconnectConnection();
       break;
+    case TIMER_NETWORK_RECONNECT:
+      KillTimer(hwnd_, TIMER_NETWORK_RECONNECT);
+      if (connState_ != Connection::State::Connected && !serverUrl_.empty()) ReconnectConnection();
+      break;
     default:
       break;
   }
@@ -1186,6 +1292,8 @@ void AgentApp::Shutdown(bool sendUiQuit) {
       Sleep(300);
     }
   }
+  SetTaskbarHidden(false, true);
+  StopNetworkWatcher();
   if (pipe_) pipe_->Stop();
   if (streamer_) streamer_->Shutdown();
   if (connection_) connection_->shutdown();
@@ -1215,6 +1323,7 @@ LRESULT AgentApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
       tray_->Add();
       UpdateTrayStatus();
     }
+    if (lockState_.locked) SetTaskbarHidden(true);
     return 0;
   }
   if (msg == WM_APP_TRAY) {
@@ -1264,6 +1373,15 @@ LRESULT AgentApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     if (message != nullptr) {
       if (!quitting_) OnPowerResultMessage(message);
       delete message;
+    }
+    return 0;
+  }
+  if (msg == WM_APP_NETWORK_CHANGED) {
+    // Network interfaces can come up while the reconnect backoff is sleeping.
+    // Coalesce the burst of NotifyIpInterfaceChange callbacks, then retry now.
+    if (!quitting_ && connState_ != Connection::State::Connected && hwnd_ != nullptr) {
+      KillTimer(hwnd_, TIMER_NETWORK_RECONNECT);
+      SetTimer(hwnd_, TIMER_NETWORK_RECONNECT, 200, nullptr);
     }
     return 0;
   }

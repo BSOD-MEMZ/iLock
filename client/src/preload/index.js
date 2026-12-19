@@ -26,9 +26,10 @@ const api = {
     state: () => ipcRenderer.invoke("lock:state"),
     accidentUnlock: () => ipcRenderer.invoke("unlock:accident"),
     attemptUnlock: (password) => ipcRenderer.invoke("unlock:attempt", String(password || "")),
-    requestUnlock: () => ipcRenderer.invoke("unlock:request"),
+    requestUnlock: (reason) => ipcRenderer.invoke("unlock:request", String(reason || "")),
     unlockStatus: () => ipcRenderer.invoke("unlock:status"),
     onState: (handler) => subscribe("lock:state", handler),
+    onRequestDecision: (handler) => subscribe("unlock-request:decision", handler),
   },
   prefs: {
     get: () => ipcRenderer.invoke("prefs:get"),
@@ -36,6 +37,10 @@ const api = {
     reset: () => ipcRenderer.invoke("prefs:reset"),
     onUpdated: (handler) => subscribe("prefs:updated", handler),
     setCustomText: (text) => ipcRenderer.invoke("custom-text:set", text),
+  },
+  policy: {
+    get: () => ipcRenderer.invoke("policy:get"),
+    onUpdated: (handler) => subscribe("policy:updated", handler),
   },
   messages: {
     list: () => ipcRenderer.invoke("messages:list"),

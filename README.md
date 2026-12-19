@@ -36,13 +36,15 @@
 | 锁定计划 | 可创建多个计划（星期 + 时间段，支持跨午夜），可绑定到指定学生机；计划在服务端计算并推送，客户端缓存并在离线时按时执行 |
 | 远程控制 | 锁定 / 解锁（可设临时解锁时长）、远程关机、远程重启、禁用设备、删除设备记录 |
 | 学生密码解锁 | 管理员设置 4~64 位纯数字解锁密码；学生在锁屏界面通过 LineageOS 风格 PIN 键盘/密码输入后临时解锁，并自动通知管理员 |
-| 请求解锁 | 锁屏 PIN 界面底部的「紧急呼叫」位替换为「请求解锁」；按下后服务端生成高优先级 `unlock_request` 事件并通知管理员，管理员可在通知中心一键「允许解锁」 |
+| 请求解锁 | 锁屏 PIN 界面底部的「紧急呼叫」位替换为「请求解锁」；学生可填写解锁理由（对下答案 / 回个消息 / 放个课件 / 还没下课，也可自定义，允许留空）；服务端生成高优先级 `unlock_request` 事件，管理员面板在所有页面和弹窗上方常驻显示审批 snackbar（允许 / 拒绝 / 查看详情），也可在通知中心处理 |
 | 网站警报 | 服务端维护域名规则并在旧版学生端静默检测浏览器历史、DNS 缓存与窗口标题；命中后上报，**不拦截访问、不提示学生**。当前 C++ 最小客户端首版尚未接入该后台检测，见「已知限制」 |
-| 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常等事件记录；高危事件实时弹窗提醒 |
+| 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常等事件记录；高危事件实时弹窗提醒；解锁申请可通过浏览器桌面通知在 Windows 弹出（需页面保持打开，详见「已知限制」） |
+| 老师消息 | 管理员可向单台/全部学生机发送消息：锁定时进入锁屏通知堆栈，未锁定时弹出独立通知窗；该弹窗**始终置顶**（screen-saver 层），不会被学生当前窗口盖住；离线学生机的消息由服务端排队，上线后立即补发，学生端也会持久化最近 50 条 |
+| 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 分页 |
 | 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控 |
 | 原生学生端 | `iLockAgent.exe` 是唯一常驻进程：原生 C++17，无 GUI，负责托盘、WebSocket、离线计划与锁屏状态、设置同步、屏幕采集，以及按需启动/销毁 Electron UI；`iLockClient.exe` 仅在需要窗口时运行 |
-| 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 tablet split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 不透明通知卡、无 blur、无栏目标题/分组标题）、无通知时大时钟居中；通知支持滑动删除与展开/收起；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（无自造标题/图标/返回箭头、AOSP 形变 PIN 点与退格动画、Material You 键盘、紧急呼叫位替换为请求解锁）；锁屏 → bouncer 带过渡动画。全屏但不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；学生可自定义壁纸、组件、明暗主题、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
-| 系统通知展示 | 旧版通过读取 Windows 通知数据库（`wpndatabase.db`）捕获 Toast 并展示在锁屏界面上；当前 C++ 最小客户端首版尚未接入，见「已知限制」 |
+| 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 tablet split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 不透明通知卡、无 blur、无栏目标题/分组标题）、无通知时大时钟居中；通知支持滑动删除与展开/收起；底部为锁图标与解锁入口。解锁使用 Android 15 PIN bouncer（无自造标题/图标/返回箭头、AOSP 形变 PIN 点与退格动画、Material You 键盘、紧急呼叫位替换为请求解锁）；锁屏 → bouncer 带过渡动画。锁屏为覆盖主显示器的无边框窗口，不强制置顶（学生可自行开启置顶，避免挡住 ClassIsland 等软件）；锁定期间原生代理会隐藏 Windows 任务栏，所以非置顶时也不会露出任务栏；学生可自定义壁纸、组件、明暗主题、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
+| 系统通知展示 | 锁屏/设置窗口启动时，由 Electron UI 进程只读读取当前用户的 Windows 通知中心数据库（`wpndatabase.db`），解析 `Type='toast'` 通知并展示在锁屏「系统通知」堆栈与右上角小提示中；运行期间定时刷新。原生代理不参与此能力 |
 
 ## 目录结构
 
@@ -74,7 +76,7 @@ ilock/
 │  ├─ tests/                   node --test 单元测试
 │  ├─ scripts/pack.js          构建原生代理 + 离线打包（生成 dist/ 并发布 zip 到服务端）
 │  └─ package.json
-└─ tools/                      应用图标母版与生成脚本（tools/icons）、Material Web / Compose M3E 离线构建（tools/m3e）、UI 截图验证脚本（tools/ui，开发用）
+└─ tools/                      应用图标母版与生成脚本（tools/icons）、壁纸母版（tools/wallpaper）、Material Web / Compose M3E 离线构建（tools/m3e）、UI 截图验证脚本（tools/ui，开发用）
 ```
 
 ## 快速开始
@@ -152,7 +154,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 ### 4. 使用
 
 1. 登录管理面板（默认账号在控制台 / `initial_admin.txt`）。
-2. 在「系统设置」里先修改管理员密码（默认 `123456`）、检查**学生解锁密码**（默认 `123456`，必须为 4~64 位纯数字）和数据时区；在右上角「用户中心」可修改管理员用户名与头像。
+2. 在「系统设置」里检查**学生解锁密码**（默认 `123456`，必须为 4~64 位纯数字）和数据时区；在「锁屏与个性化」页可上传全局壁纸、开启「锁定学生个性化功能」。系统设置按 基础 / 锁屏与个性化 / 实时画面 分页；在右上角「用户中心」可修改管理员用户名、头像与登录密码。
 3. 在「锁定计划」里新建计划，例如「周一至周五 17:00 - 18:20」。
 4. 在「网站警报」里粘贴域名列表（每行一个，可直接贴网址，自动规范化）。注意：首版 C++ 最小客户端尚未接入该后台检测，见「已知限制」。
 5. 在「设备监控」中点击学生机卡片：右侧出现实时画面与设备属性；顶部工具栏可以全选、
@@ -173,7 +175,8 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
   - 离线判定时间（秒，默认 25）
   - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度（默认 480，最高 640）与 JPEG 质量（默认 42，最高 50）；学生端还会强制把每帧缩放到高度不超过 500px 再发送
   - 锁屏寄语、学校名称、服务器对外地址
-- 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。
+- 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`policy.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。`state.json` 里的 `lastScheduleCache` 保存离线计划、`messageCache` 保存最近 50 条老师消息；`policy.json` 缓存最近一次服务端下发的全局壁纸/个性化策略，供离线启动时回退使用；`wallpapers/global-<version>.*` 是下载后的全局壁纸。
+- 全局壁纸文件保存在服务端 `server/data/global-wallpaper.*`，公开下载地址为 `/api/global-wallpaper`；管理员在「系统设置 → 锁屏与个性化」上传/移除。
 
 ## 设计说明
 
@@ -184,7 +187,8 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
 - **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录。安装脚本同时校验并停止/替换两个进程，同时清理旧版 `iLockClient` 的登录启动项。
 - **包与 UI 通信**：`iLockClient.exe` 始终通过固定管道连接；初次连接发送 `ui-hello`，代理按 `info → conn → lock → config → prefs → messages → toasts` 顺序发送快照，再发送排队的 `open lock / settings / message` 命令。UI 的 `prefs.set` 会写回代理，托盘开关与设置窗口共享同一份状态；设置窗口的「连接」页通过 `connection.set-server` 更新代理的服务器地址并立即重连。
-- **首版暂未迁移**：旧版常驻 Electron 里的「读取 Windows 通知数据库展示系统 Toast」和「浏览器历史 / DNS 缓存 / 前台窗口网站警报」没有搬进 C++ 代理；这两项后台能力当前不可用，网页警报服务端规则与接口仍保留。详见「已知限制」。
+- **离线与重连**：学生端离线时使用 `lastScheduleCache` 继续按时锁屏，并使用 `messageCache` 展示最近的老师消息；服务端为每台设备记录消息投递队列，离线（或发送后未确认）的消息在重连 `welcome` 之后立即补发。代理注册网络接口变化通知，网络恢复时跳过重连退避立即连接，`welcome/config` 中的最新计划与策略随即生效。
+- **系统 Toast 捕获**：旧版常驻 Electron 里的「读取 Windows 通知数据库展示系统 Toast」没有搬进 C++ 代理，而是留在按需启动的 Electron UI 进程：每次锁屏/设置窗口启动时只读打开 `wpndatabase.db`（必要时读取 db/WAL/SHM 的私有快照），把当前通知中心里仍有效的 Toast 展示在锁屏上，并每 5 秒轮询；代理无需运行该后台能力。旧版 Electron 的「浏览器历史 / DNS 缓存 / 前台窗口网站警报」仍**未迁移**，网页警报服务端规则与接口保留。详见「已知限制」。
 
 ### 界面设计
 
@@ -196,9 +200,9 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - 锁屏按 LineageOS 22.2（Android 15）的 `SplitShadeKeyguardBlueprint` / `KeyguardStatusView` 实现：50% 竖向 guideline 左时钟右通知；双行大时钟在左半屏水平/垂直居中，日期靠左上（`ClockSection` 的 wrap_content + 上下约束行为）；没有通知时大时钟按 `KeyguardClockInteractor` 的 `clockShouldBeCentered` 规则居中到全屏。通知卡是 28dp 圆角 Material You `surfaceContainerHigh` **不透明**表面，无边框、无毛玻璃、无栏目标题、无分组标题；支持像 SystemUI 一样左右滑动移除，点击卡片（右侧有展开箭头）平滑展开/收起最多三行的正文；窄屏（及竖屏）堆叠为单列并可滚动。
 - 解锁界面复刻 Android 15 bouncer：没有 SystemUI 里不存在的标题、锁图标、提示文案或返回箭头。6 个 30dp 空心 PIN 位；输入数字时使用 AOSP 完整的 6 个 `pin_dot_shape_*_avd`（含 AVD 原生 clover / silhouette 双层的凹形路径中间帧，67ms 停留 + 283ms morph 至实心点）；退格使用 `pin_dot_delete_avd`（满圆收缩的同时空心环放大并淡入，动画结束帧本身即空心环，不再换一次节点，因此不会闪空环）。键盘按 `NumPadAnimator` 从整圆（圆角半径 1/2）按压缩成圆角方块（半径 1/4），颜色从 surfaceContainerHigh 过渡到 primaryFixed/onPrimaryFixed，松开 417ms 回弹。密码总长最多 64 位，超过 6 位时 PIN 点横向滚动。锁屏与 bouncer 之间使用 300ms 交叉淡出/淡入，bouncer 内容从 12px 下方轻微缩放滑入；出错时只显示消息区。
 - PIN 位下方是隐藏的原生密码输入框与物理键盘输入；管理员设置的 4~64 位纯数字密码可输入，按 Enter 提交，服务端与输入框都会过滤非数字字符。原来的 `keyguard_eca` 紧急呼叫按钮位置改成「请求解锁」（tertiaryFixed 圆角胶囊）；服务端事件类型为 `unlock_request`，通知中心可直接「允许解锁」。按 Enter 打开 bouncer，Esc 或点击遮罩关闭；版本不再在 bouncer 顶部放置自造标题/图标。
-- 莫奈取色：学生端始终使用与壁纸联动的莫奈取色（不再提供固定强调色选项）。内置渐变壁纸在 `presets.js` 中带有 `seed`，自定义图片由按需启动的 Electron UI 进程给出种子色，再由官方 `@material/material-color-utilities` 的 `SchemeTonalSpot` 生成明暗两套 Material You 色板（`tools/m3e/monet.js` 与 `monet-node.cjs`）。自定义图片在该 UI 进程通过 `nativeImage` 缩放到 128px 后用 `QuantizerCelebi + Score` 提取种子，不依赖网络。被选中的色板会注入锁屏 Bouncer、通知表面、时间/状态强调色，以及设置内的实时预览。更换壁纸时自动刷新整套配色。
+- 莫奈取色：学生端始终使用与壁纸联动的莫奈取色（不再提供固定强调色选项）。内置图片壁纸随 `src/renderer/wallpapers/` 打包，`presets.js` 中带有从图片提取的 `seed`（可用 `tools/wallpaper/` 下的母版重新提取），自定义图片由按需启动的 Electron UI 进程给出种子色，再由官方 `@material/material-color-utilities` 的 `SchemeTonalSpot` 生成明暗两套 Material You 色板（`tools/m3e/monet.js` 与 `monet-node.cjs`）。自定义图片在该 UI 进程通过 `nativeImage` 缩放到 128px 后用 `QuantizerCelebi + Score` 提取种子，不依赖网络。被选中的色板会注入锁屏 Bouncer、通知表面、时间/状态强调色，以及设置内的实时预览。更换壁纸时自动刷新整套配色。
 - 学生端设置的实时预览同步展示新的双行时钟、分栏/居中规则、通知卡与课堂小组件；时钟秒数、12/24 小时制、小组件开关仍完全受设置控制。学生端不再提供毛玻璃强度：锁屏通知、锁屏小组件、heads-up popup 与其实时预览全部使用 AOSP 的不透明表面（旧版本保存的 `glass` 值会被忽略/保留但不再生效）。学生不能选择固定主色：主题色固定使用默认的莫奈取色（随壁纸自动重算），只保留明暗主题选择。
-- **图标**：管理面板、锁屏、学生端设置与老师消息弹窗的图标统一改为离线打包的 **Material Symbols Rounded**（可变图标字体，`tools/m3e/compose-m3e.css` 的 `.mi` / `.mi-*`）。锁屏状态栏使用 LineageOS 22.2 的真实状态栏图标：WiFi 采用 `core/res/res/drawable/ic_wifi_signal_1..4.xml` 的四级扇形矢量，以太网采用 `stat_sys_ethernet_fully.xml`；信号来自 Windows 连接配置（1~5 格映射到四级），无 Internet 时隐藏图标，不再显示绿点，也不显示左上角运营商/学校文字。界面中不再保留手绘的 Feather 风格 SVG。图标子集当前包含 34 个字形，全部在 `tools/m3e/fonts/material-symbols-rounded.woff2` 中离线提供。
+- **图标**：管理面板、锁屏、学生端设置与老师消息弹窗的图标统一改为离线打包的 **Material Symbols Rounded**（可变图标字体，`tools/m3e/compose-m3e.css` 的 `.mi` / `.mi-*`）。锁屏状态栏使用 LineageOS 22.2 的真实状态栏图标：WiFi 采用 `core/res/res/drawable/ic_wifi_signal_1..4.xml` 的四级扇形矢量，以太网采用 `stat_sys_ethernet_fully.xml`；信号来自 Windows 连接配置（1~5 格映射到四级），无 Internet 时隐藏图标，不再显示绿点，也不显示左上角运营商/学校文字。界面中不再保留手绘的 Feather 风格 SVG。图标子集当前包含 34 个字形，全部在 `tools/m3e/fonts/material-symbols-rounded.woff2` 中离线提供；构建脚本会把该 32 KB 字体以 `data:` URL 内嵌进生成的 `compose-m3e.css`，因此即使单独的字库请求丢失，图标也不会退化成方框。学生端渲染页面的 CSP 已显式允许 `font-src 'self' data:`。
 - **字体**：整套界面改用 Android / Pixel 字体栈，全部离线内嵌：Roboto（正文，Apache-2.0）、Noto Sans SC（中文，101 个 `unicode-range` 分片，SIL OFL）、Roboto Mono（IP/时间等等宽值，SIL OFL）、Google Sans Flex（品牌标题与展示字，可变轴 `opsz` / `wght` / `ROND`，SIL OFL）。中文不再回落到 Windows 的 Microsoft YaHei 等本机字体（仅在缺少对应分片时作为最后兜底）。
 - **锁屏大时钟**：使用 Pixel 的 Google Sans Flex，`font-variation-settings: "ROND" 100`（最大圆角）、字重 500，并让 `opsz` 随字号自动变化；学生端设置预览使用同一字体设置。
 - **应用图标**：重新设计为 Google 自家产品风格——Google Blue 渐变圆角方形、白色 Material 实心锁与四色 Google 锁孔；母版在 `tools/icons/icon.svg`，生成脚本为 `tools/make_icon.py`（需要 `pillow` 与 `resvg-py`），会同时更新 `tools/icons/`、学生端渲染进程与服务器静态目录，并供 `pack.js` 嵌入可执行文件。
@@ -217,6 +221,13 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 7. 客户端会定期上报自己的锁定状态；如果与期望不一致（超过宽限期），服务端会产生
    `lock_tamper` 高危事件。注意：这只是尽力而为的检测，无法阻止学生通过任务管理器结束进程。
 
+### 解锁申请与管理员提醒
+
+- 锁屏的「请求解锁」先打开理由面板：4 个预设（对下答案 / 回个消息 / 放个课件 / 还没下课）会填入可编辑的文本框，也允许留空直接发送。代理把理由随 `unlock:request` 转发给服务端。
+- 服务端把申请保存为高优先级 `unlock_request` 事件，`data` 中带 `requestId / reason / deviceName / status`（`pending / allowed / denied`）。管理面板通过 `GET /api/unlock-requests` 和 WebSocket 的 `event_updated` 保持待审批列表，`POST /api/unlock-requests/{eventId}` 以 `allow` 或 `deny` 审批；允许时复用正常的解锁指令与审计，拒绝时向学生端下发决定并在锁屏提示。
+- 管理员面板在 `#unlock-request-root` 渲染常驻 snackbar（允许 / 拒绝 / 查看详情），不随页面切换消失；若此时打开了设置等模态框，snackbar 会被移入该模态框的 top layer 内容槽，确保可见且按钮可点。
+- 管理员焦点不在面板（页面隐藏或窗口失焦）时，可用浏览器 Notification API 在 Windows 弹出系统通知；命令栏的显示器图标用于开启/关闭，权限与开关状态保存在浏览器内。点击通知会回到面板并打开申请详情。
+
 ### 实时画面（不是 VNC）
 
 - 管理面板只在**监控页可见且管理员订阅**时才向学生端发送 `screen:start`；
@@ -226,27 +237,41 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - 这样设计是把 WebSocket 通道当传输层，画面渲染和管理都在管理员浏览器里完成，
   学生端不提供任何可被学生直接利用的远程控制通道。
 
-### 旧版后台监测（首版未迁移）
+### 系统通知捕获（Electron UI 进程）
 
-旧版常驻 Electron 还包含两项后台服务，当前 C++ 最小客户端尚未迁移：
+`iLockAgent.exe` 不承担通知数据库读取；它在打开锁屏或设置窗口时按需启动的
+`iLockClient.exe` 会在启动时读取当前用户的 Windows 通知中心：
 
-- **网站警报**：每 10 秒扫描 Chromium 系浏览器（Edge / Chrome / Brave / 360 / QQ 浏览器等）的
-  `History` 数据库、Firefox 的 `places.sqlite`、Windows DNS 缓存以及当前前台窗口标题/进程名；
-  命中规则后通过 WebSocket 上报 `web:report`。它不会修改 hosts/防火墙/DNS，不拦截访问，
-  也不在学生端显示任何监测界面。服务端规则与上报去重逻辑仍可用，缺的是学生端采集。
-- **系统通知捕获**：只读打开 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`，
-  读取 `Notification` 表中 `Type='toast'` 的记录，解析 Toast XML 与来源应用，展示在锁屏
-  「系统通知」卡片/右上角小提示中。
+- 只读打开 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`，
+  `Notification` 与 `NotificationHandler` 联查，取 `Type='toast'` 且尚未过期、最近 7 天内的记录；
+- 解析 Toast XML 的标题/正文/来源应用，按到达时间倒序展示在锁屏「系统通知」卡片区域，
+  新通知会同步进入锁屏堆栈（并可触发右上角小提示）；
+- 每 5 秒刷新一次；若 WpnService 拒绝共享连接，则复制 db/WAL/SHM 到临时目录读取私有快照；
+- 只读不写：不会清除、修改 Windows 通知中心里的记录。
 
-代理已保留 `toasts` 快照/RPC 和 `webMonitor` 配置的数据结构，后续可作为周期任务接入；
-首版目前这两项功能不可用，也没有把 Node 的 `node:sqlite` 打包进原生代理。
+学生端设置中「最近系统通知」也读取同一份列表。旧版 Electron 的「浏览器历史 / DNS 缓存 /
+前台窗口网站警报」仍未迁移；服务端规则与上报接口仍保留，缺的是学生端采集。
+
+### 旧版后台监测（网站警报未迁移）
+
+旧版常驻 Electron 还包含后台网站警报服务，当前 C++ 最小客户端尚未迁移：每 10 秒扫描
+Chromium 系浏览器（Edge / Chrome / Brave / 360 / QQ 浏览器等）的 `History` 数据库、
+Firefox 的 `places.sqlite`、Windows DNS 缓存以及当前前台窗口标题/进程名；命中规则后通过
+WebSocket 上报 `web:report`。它不会修改 hosts/防火墙/DNS，不拦截访问，也不在学生端显示任何
+监测界面。服务端规则与上报去重逻辑仍可用，缺的是学生端采集。
+
+原生代理已保留 `webMonitor` 配置的数据结构，后续可作为周期任务接入；`toasts` 快照/RPC
+仍保留在协议中，但 Electron 侧已改用本地通知数据库读取。
 
 ### 锁屏界面与防作弊边界
 
-- 锁屏是一个无边框全屏 Electron 窗口，默认**不置顶**（可在设置中开启「锁定界面置顶」），
-  这样 ClassIsland 等本身置顶的软件仍能浮在锁屏上方。
+- 锁屏是一个尺寸严格等于主显示器 `bounds` 的无边框 Electron 窗口（不是 Windows 原生全屏），
+  默认**不置顶**（可在设置中开启「锁定界面置顶」），这样 ClassIsland 等本身置顶的软件仍能浮在锁屏上方。
+- 锁定期间由原生代理隐藏 Windows 任务栏（`Shell_TrayWnd` 与各显示器的 `Shell_SecondaryTrayWnd`），
+  解锁或代理退出时恢复；因此非置顶锁屏也能盖住任务栏，打开设置窗口时任务栏同样保持隐藏。
+  代理会记住自己隐藏过的任务栏窗口，启动时也会修复上一次崩溃遗留的隐藏状态。
 - 从后台弹出时为了绕过 Windows 前台锁定限制，会短暂设为 topmost，700ms 后恢复用户偏好，
-  并重新占据全屏（同时盖住任务栏）。
+  并重新把窗口贴合到主显示器 `bounds`。
 - 锁定期间会用 `globalShortcut` 尽力吞掉 `Alt+F4`、`Alt+Tab`、`Win+D`、`F11` 等快捷键，
   并阻止页面导航/刷新；`Escape` 保留给快捷键关闭 bouncer/焦点操作。但这**不是**安全边界：学生仍可通过任务管理器结束进程。
   若需要更强的管控，请在 Windows 侧配合组策略/AppLocker 或把学生端注册为系统服务。
@@ -255,11 +280,16 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 
 ### 学生端设置
 
-- **外观**：8 个内置壁纸 + 自定义图片（本地文件会被复制到数据目录，离线可用）、主题
-  （跟随壁纸/深色/浅色）、固定莫奈取色、壁纸虚化与压暗（通知/小组件表面不再有毛玻璃强度设置）。
+- **外观**：5 个内置图片壁纸（来自 `tools/wallpaper/`，`main.webp` 为默认）+ 自定义图片
+  （本地文件会被复制到数据目录，离线可用）、主题（跟随壁纸/深色/浅色）、固定莫奈取色、
+  壁纸虚化与压暗（通知/小组件表面不再有毛玻璃强度设置）。修改壁纸、主题、虚化/压暗和自定义
+  图片地址后，预览与已打开的锁屏会立即刷新；自定义图片地址在输入停顿约 600ms 后自动应用。
+- **管理员策略**：服务端可下发全局壁纸，学生端锁屏强制使用（学生自己的壁纸选择仍保留在本地，
+  移除全局壁纸后恢复）；「锁定学生个性化功能」开启后，外观与锁屏组件控件变为只读，主进程也会
+  拒绝这些字段的写入，但置顶/焦点等行为设置仍可调整。
 - **锁屏组件**：大时钟、日期、锁屏寄语、锁定原因、锁定计划卡片、老师消息卡片、
   系统通知卡片均可开关；24 小时制、显示秒数、自定义短句。
-- **锁屏行为**：置顶显示、尽量保持焦点、查看解锁说明、快捷关机/重启。
+- **锁屏行为**：置顶显示、尽量保持焦点、解锁状态、快捷关机/重启。
 - **运行状态**：连接与设备信息、最近老师消息与系统通知。
 - **连接**：可手动填写服务器地址（例如直接启动打包目录、临时切换服务端），并可填写可选的安装密钥。没有配置服务器地址时，设置窗口会自动打开这一页；代理通过 `connection.set-server` 立即切换连接并把新地址写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）。正常安装仍由安装脚本下发服务器地址。设置窗口不再提供「应用」页。
 
@@ -285,6 +315,8 @@ node tests/server_config_test.js
 # 打包学生端（会重新编译 agent，并把两个 exe 一起放进 dist 与 server/static/downloads）
 cd ..
 npm run pack
+# 如果 client/dist 正在运行导致目录被占用，可临时换输出目录：
+$env:ILOCK_PACK_OUT="$env:TEMP\ilock-pack"; npm run pack
 
 # 界面截图验证（需要 Edge + 一个运行中的服务端）
 cd tools/ui
@@ -305,11 +337,17 @@ python tools/make_icon.py
 事件已读、安装脚本、篡改检测等）。
 
 - 右侧栏仅在「设备监控」中显示；切换到其它页面时侧栏自动隐藏。
+- 系统设置弹窗顶部有 基础 / 锁屏与个性化 / 实时画面 三个 tab；上传/移除全局壁纸是即时生效的独立操作，「锁定学生个性化功能」随「保存设置」提交。服务端会把全局壁纸与个性化策略随 `config`/`lock` 推送给学生端，并在每次锁屏/设置窗口启动时由 Electron 读取。
+
+## OTA 更新（方案建议，尚未实现）
+
+计划中的 OTA 方案建议把 Netlify 作为**签名发布源**，由服务端定时拉取并校验清单、在版本目录之间原子切换并用健康检查回滚，再通过局域网把学生端包分发给学生机；不要让每个学生端直接访问 Netlify。完整设计、签名格式、服务端启动器/版本目录、学生端更新器以及 Windows 权限处理见 [docs/ota.md](docs/ota.md)。
 
 ## 已知限制
 
+- 管理面板的 Windows 桌面通知使用浏览器 Notification API，需要管理面板保持打开，并运行在**安全上下文**（`http://127.0.0.1` / `http://localhost` 或 HTTPS）。通过 `http://局域网IP` 打开时浏览器不会授予通知权限，此时仍会在页面内显示常驻 snackbar；需要桌面通知时请给管理面板配置 HTTPS 反向代理，或直接在服务器本机用 localhost 打开。
 - 学生端只支持 Windows 10/11 x64。
-- 当前 C++ 最小客户端首版**尚未迁移**网页警报（浏览器历史 / DNS 缓存 / 前台窗口标题）和系统 Toast 捕获，因此锁屏上的「系统通知」卡片不会出现，网站警报也不会产生新的学生端上报。服务端相应接口与旧版功能说明仍保留。
+- 当前 C++ 最小客户端首版**尚未迁移**网页警报（浏览器历史 / DNS 缓存 / 前台窗口标题），因此网站警报不会产生新的学生端上报。服务端相应接口与旧版功能说明仍保留。系统 Toast 捕获已由按需 Electron UI 接入（见「系统通知捕获」）。
 - 首版屏幕采集只覆盖主显示器；面向锁定/安全桌面或多显示器的采集尚未验证。
 - 打包后的 `iLockAgent.exe` 与 `iLockClient.exe` 必须放在同一目录；代理按相对路径启动 UI，安装脚本负责这个布局。
 - 服务端默认使用 HTTP（没有内置 TLS）；跨不可信网络请加反向代理。

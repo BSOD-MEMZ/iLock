@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: file: https:; media-src 'self' data: blob: file:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self' data:; img-src 'self' data: blob: file: https:; media-src 'self' data: blob: file:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'">
   <title>iLock</title>
   <link rel="stylesheet" href="vendor/compose-m3e.css">
   <link rel="stylesheet" href="lock.css">
@@ -42,7 +42,6 @@
 
           <div class="lock-glance" aria-label="课堂信息">
             <md-elevated-card class="notice" id="widget-notice">
-              <span class="notice-label">锁屏寄语</span>
               <span class="notice-text" id="lock-notice"></span>
             </md-elevated-card>
 
@@ -117,13 +116,31 @@
       </div>
     </section>
 
+    <section class="request-reason hidden" id="request-reason-dialog" role="dialog" aria-modal="true" aria-labelledby="request-reason-title">
+      <div class="request-reason-backdrop" id="request-reason-backdrop"></div>
+      <div class="request-reason-sheet">
+        <h2 id="request-reason-title">请求解锁</h2>
+        <md-chip-set class="request-reason-chips" id="request-reason-chips" aria-label="常用理由">
+          <md-filter-chip label="对下答案" data-reason="对下答案"></md-filter-chip>
+          <md-filter-chip label="回个消息" data-reason="回个消息"></md-filter-chip>
+          <md-filter-chip label="放个课件" data-reason="放个课件"></md-filter-chip>
+          <md-filter-chip label="还没下课" data-reason="还没下课"></md-filter-chip>
+        </md-chip-set>
+        <md-outlined-text-field id="request-reason-input" type="textarea" rows="2" maxlength="160" label="解锁理由"></md-outlined-text-field>
+        <p class="request-reason-error hidden" id="request-reason-error"></p>
+        <div class="request-reason-actions">
+          <md-text-button id="request-reason-cancel" type="button">取消</md-text-button>
+          <md-filled-button id="request-reason-send" type="button">发送申请</md-filled-button>
+        </div>
+      </div>
+    </section>
+
     <div class="power-overlay hidden" id="power-overlay">
       <md-elevated-card class="power-card">
         <span class="contained-loader" role="status" aria-label="正在执行电源操作">
           <md-circular-progress indeterminate></md-circular-progress>
         </span>
         <div class="power-title" id="power-title">正在关机…</div>
-        <div class="power-sub">教学设备即将进入关机状态，请耐心等待。</div>
       </md-elevated-card>
     </div>
 

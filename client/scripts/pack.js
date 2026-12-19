@@ -12,7 +12,11 @@ const { load: loadResEdit } = require("resedit/cjs");
 
 const ROOT = path.join(__dirname, "..");
 const PKG = require(path.join(ROOT, "package.json"));
-const OUT = path.join(ROOT, "dist");
+// Allow packaging to a scratch directory when `dist/` is currently running
+// (Windows locks the files of the installed client). Publishing still goes to
+// the server download directory unless explicitly disabled.
+const OUT = path.resolve(process.env.ILOCK_PACK_OUT || path.join(ROOT, "dist"));
+const PUBLISH = process.env.ILOCK_PACK_PUBLISH !== "0";
 const APP_DIR = path.join(OUT, "iLockClient-win32-x64");
 const ELECTRON_DIST = path.join(ROOT, "node_modules", "electron", "dist");
 
@@ -114,10 +118,14 @@ async function main() {
   const mb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
   console.log("zip:", zipPath, mb + " MB");
   // Copy to the server's download directory when it exists.
-  const serverDl = path.join(ROOT, "..", "server", "static", "downloads");
-  fs.mkdirSync(serverDl, { recursive: true });
-  fs.copyFileSync(zipPath, path.join(serverDl, "iLockClient-win32-x64.zip"));
-  console.log("published to", serverDl);
+  if (PUBLISH) {
+    const serverDl = path.join(ROOT, "..", "server", "static", "downloads");
+    fs.mkdirSync(serverDl, { recursive: true });
+    fs.copyFileSync(zipPath, path.join(serverDl, "iLockClient-win32-x64.zip"));
+    console.log("published to", serverDl);
+  } else {
+    console.log("publish skipped (ILOCK_PACK_PUBLISH=0)");
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

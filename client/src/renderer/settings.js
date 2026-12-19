@@ -8,6 +8,7 @@
   const $$ = (s) => Array.from(document.querySelectorAll(s));
 
   let prefs = presets.normalizePrefs({});
+  let policy = { personalizationLocked: false, globalWallpaper: null };
   let info = {};
   let lockState = {};
   let connected = false;
@@ -27,6 +28,32 @@
   let currentTheme = null;
   let currentThemeKey = "";
   let themeSeq = 0;
+
+  function effectivePrefs() {
+    return presets.applyPolicy(prefs, policy);
+  }
+  function personalizationLocked() {
+    return Boolean(policy && policy.personalizationLocked);
+  }
+  function hasGlobalWallpaper() {
+    return Boolean(policy && policy.globalWallpaper && policy.globalWallpaper.version);
+  }
+  function globalWallpaper() {
+    return hasGlobalWallpaper() && policy.globalWallpaper.fileUrl ? policy.globalWallpaper : null;
+  }
+  function canEditPersonalization() {
+    return !personalizationLocked();
+  }
+  function canChangeWallpaper() {
+    return canEditPersonalization() && !hasGlobalWallpaper();
+  }
+  function setDisabled(node, disabled) {
+    if (!node) return;
+    try { node.disabled = Boolean(disabled); } catch (e) {}
+    if (disabled) node.setAttribute("disabled", "");
+    else node.removeAttribute("disabled");
+    node.classList.toggle("is-disabled", Boolean(disabled));
+  }
 
   // ------------------------------------------------------------ save
   let saveTimer = null;
@@ -52,8 +79,8 @@
     inner.style.width = "480px";
     box.style.height = Math.round(270 * scale) + "px";
   }
-  function themeKey() {
-    return `${prefs.wallpaper}|${prefs.wallpaperRev || 0}|${prefs.accent}|${prefs.theme}`;
+  function themeKey(p) {
+    return `${p.wallpaper}|${p.wallpaperRev || 0}|${p.accent}|${p.theme}`;
   }
   function previewColorVars(theme) {
     const canvas = $(".preview-canvas");
@@ -71,12 +98,12 @@
     canvas.dataset.monetSource = theme.source;
     canvas.dataset.seed = theme.seed;
   }
-  async function resolvePreviewTheme() {
-    const key = themeKey();
+  async function resolvePreviewTheme(p) {
+    const key = themeKey(p);
     if (currentTheme && currentThemeKey === key) return currentTheme;
     const seq = ++themeSeq;
     let theme;
-    try { theme = await A.resolveTheme(prefs, presets); }
+    try { theme = await A.resolveTheme(p, presets); }
     catch (e) { return currentTheme; }
     if (seq !== themeSeq) return currentTheme;
     currentTheme = theme;
@@ -94,18 +121,19 @@
   async function applyPreview() {
     fitPreview();
     const root = document.body;
-    A.applyWallpaper(root, prefs, presets);
-    const theme = await resolvePreviewTheme();
+    const effective = effectivePrefs();
+    A.applyWallpaper(root, effective, presets);
+    const theme = await resolvePreviewTheme(effective);
     previewColorVars(theme);
     applyWindowScheme(theme);
-    applyPreviewContent();
+    applyPreviewContent(effective);
   }
-  function applyPreviewContent() {
+  function applyPreviewContent(p) {
     const now = new Date();
-    const parts = A.clockParts(now, prefs);
+    const parts = A.clockParts(now, p);
     const clock = $("#pv-clock");
     if (clock) {
-      clock.style.display = prefs.widgets.clock ? "" : "none";
+      clock.style.display = p.widgets.clock ? "" : "none";
       clock.innerHTML = "";
       const hourLine = document.createElement("span");
       hourLine.className = "pv-clock-line";
@@ -126,24 +154,24 @@
         minuteLine.append(seconds);
       }
       clock.append(hourLine, minuteLine);
-      clock.setAttribute("aria-label", A.formatTime(now, prefs));
+      clock.setAttribute("aria-label", A.formatTime(now, p));
     }
     const pvDate = $("#pv-date");
     if (pvDate) {
-      pvDate.style.display = prefs.widgets.date ? "" : "none";
+      pvDate.style.display = p.widgets.date ? "" : "none";
       pvDate.textContent = A.formatDate(now);
     }
     const notice = $("#pv-notice");
-    const showNotice = prefs.widgets.notice && serverLockNotice();
+    const showNotice = p.widgets.notice && serverLockNotice();
     notice.textContent = stateNotice();
     notice.style.display = showNotice ? "" : "none";
 
     const nextCard = $("#pv-card-next");
-    if (nextCard) nextCard.style.display = prefs.widgets.nextChange ? "" : "none";
+    if (nextCard) nextCard.style.display = p.widgets.nextChange ? "" : "none";
     const msgCard = $("#pv-card-msg");
-    if (msgCard) msgCard.style.display = prefs.widgets.messages ? "" : "none";
+    if (msgCard) msgCard.style.display = p.widgets.messages ? "" : "none";
     const sysCard = $("#pv-card-sys");
-    if (sysCard) sysCard.style.display = prefs.widgets.notifications ? "" : "none";
+    if (sysCard) sysCard.style.display = p.widgets.notifications ? "" : "none";
     A.renderNextCard($("#pv-next"), lockState && lockState.locked ? lockState : null, { preview: true });
   }
   let serverCfgInfo = { schoolName: "iLock 课堂", licenseNotice: "" };
@@ -152,36 +180,86 @@
   function stateNotice() { return prefs.customText ? `${serverLockNotice()} · ${prefs.customText}` : serverLockNotice(); }
 
   // ------------------------------------------------------------ appearance controls
+  function renderPolicyBanner() {
+    const banner = $("#policy-banner");
+    if (banner) {
+      const text = personalizationLocked()
+        ? "个性化设置已由管理员锁定"
+        : hasGlobalWallpaper() ? "壁纸由管理员设置" : "";
+      banner.textContent = text;
+      banner.classList.toggle("hidden", !text);
+    }
+    const reset = $("#st-reset");
+    if (reset) {
+      setDisabled(reset, personalizationLocked());
+      if (personalizationLocked()) reset.title = "管理员已锁定个性化设置";
+      else reset.removeAttribute("title");
+    }
+  }
   function renderWallpapers() {
     const grid = $("#wp-grid");
+    if (!grid) return;
     grid.innerHTML = "";
+    const adminWallpaper = globalWallpaper();
+    const wallpaperDisabled = !canChangeWallpaper();
+    if (hasGlobalWallpaper()) {
+      const meta = policy.globalWallpaper;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.disabled = true;
+      b.className = "wp-item selected";
+      b.setAttribute("aria-label", meta.name || "全局壁纸");
+      if (adminWallpaper) {
+        const img = document.createElement("img");
+        img.src = adminWallpaper.fileUrl;
+        img.alt = "";
+        b.append(img);
+      }
+      grid.append(b);
+    }
     for (const wp of presets.WALLPAPERS) {
       const id = "preset:" + wp.id;
       const b = document.createElement("button");
-      b.className = "wp-item" + (prefs.wallpaper === id ? " selected" : "");
-      b.title = wp.name;
-      const sw = document.createElement("div"); sw.className = "swatch"; sw.style.background = wp.css;
-      const name = document.createElement("span"); name.className = "name"; name.textContent = wp.name;
-      b.append(sw, name);
+      b.type = "button";
+      b.className = "wp-item" + (!hasGlobalWallpaper() && prefs.wallpaper === id ? " selected" : "");
+      b.setAttribute("aria-label", wp.name);
+      b.disabled = wallpaperDisabled;
+      const img = document.createElement("img");
+      img.src = wp.image;
+      img.alt = "";
+      img.loading = "lazy";
+      b.append(img);
       b.addEventListener("click", () => chooseWallpaper(id));
       grid.append(b);
     }
     const custom = document.createElement("button");
-    const customActive = prefs.wallpaper.startsWith("custom:");
+    const customActive = !hasGlobalWallpaper() && prefs.wallpaper.startsWith("custom:");
+    custom.type = "button";
+    custom.disabled = wallpaperDisabled;
     custom.className = "wp-item custom" + (customActive ? " selected" : "");
     if (customActive) {
       const img = document.createElement("img");
       img.src = prefs.wallpaper.slice(7);
+      img.alt = "";
       custom.append(img);
     }
     const lbl = document.createElement("span"); lbl.textContent = "自定义图片";
     custom.append(lbl);
-    custom.addEventListener("click", () => { syncCustomVisibility(true); $("#wp-url").focus(); });
+    custom.addEventListener("click", () => {
+      if (!canChangeWallpaper()) return;
+      syncCustomVisibility(true);
+      $("#wp-url").focus();
+    });
     grid.append(custom);
+    setDisabled($("#wp-url"), wallpaperDisabled);
+    setDisabled($("#wp-pick"), wallpaperDisabled);
+    setDisabled($("#wp-apply"), wallpaperDisabled);
     syncCustomVisibility();
+    renderPolicyBanner();
   }
   // A wallpaper change re-evaluates Monet for built-in and custom images.
   function chooseWallpaper(value) {
+    if (!canChangeWallpaper()) return;
     A.clearThemeCache();
     currentTheme = null;
     currentThemeKey = "";
@@ -193,8 +271,9 @@
   }
   function syncCustomVisibility(focus = false) {
     const box = $("#custom-wp");
+    if (!box) return;
     const active = prefs.wallpaper.startsWith("custom:");
-    box.classList.toggle("hidden", !active && !focus);
+    box.classList.toggle("hidden", !canChangeWallpaper() || (!active && !focus));
     if (active) {
       const url = prefs.wallpaper.slice(7);
       if (url.startsWith("http") || url.startsWith("file")) $("#wp-url").value = url;
@@ -203,12 +282,17 @@
   function renderThemeAndAccents() {
     // The primary colour is fixed to the wallpaper's Monet palette; only the
     // light/dark theme choice remains configurable.
-    $$("#theme-seg md-outlined-segmented-button").forEach((b) => { b.selected = b.dataset.v === prefs.theme; });
+    $$("#theme-seg md-outlined-segmented-button").forEach((b) => {
+      b.selected = b.dataset.v === prefs.theme;
+      setDisabled(b, !canEditPersonalization());
+    });
+    setDisabled($("#theme-seg"), !canEditPersonalization());
   }
   function setSlider(id, outId, value, fmt) {
     const s = $("#" + id); const o = $("#" + outId);
     s.value = Number(value);
     o.textContent = fmt(value);
+    setDisabled(s, !canEditPersonalization());
   }
   function renderSliders() {
     setSlider("s-blur", "o-blur", prefs.wallpaperBlur, (v) => v + "px");
@@ -226,7 +310,9 @@
       const sw = document.createElement("md-switch");
       sw.selected = Boolean(prefs.widgets[key]);
       sw.setAttribute("aria-label", label);
+      setDisabled(sw, !canEditPersonalization());
       sw.addEventListener("change", () => {
+        if (!canEditPersonalization()) return;
         save({ widgets: Object.assign({}, prefs.widgets, { [key]: sw.selected }) }, true);
       });
       line.append(sp, sw); list.append(line);
@@ -235,6 +321,9 @@
     $("#t-clock24").selected = prefs.clock24;
     $("#t-seconds").selected = prefs.showSeconds;
     $("#custom-text").value = prefs.customText || "";
+    setDisabled($("#t-clock24"), !canEditPersonalization());
+    setDisabled($("#t-seconds"), !canEditPersonalization());
+    setDisabled($("#custom-text"), !canEditPersonalization());
   }
   function renderBehavior() {
     $("#t-always-on-top").selected = Boolean(prefs.alwaysOnTop);
@@ -358,6 +447,7 @@
     $$(".st-tab").forEach((t) => t.addEventListener("click", () => showPanel(t.dataset.panel)));
     $("#st-done").addEventListener("click", () => api.window.closeSettings());
     $("#st-reset").addEventListener("click", async () => {
+      if (personalizationLocked()) return;
       if (!confirm("确定恢复所有外观设置为默认值吗？")) return;
       prefs = presets.normalizePrefs(await api.prefs.reset());
       renderAll();
@@ -439,36 +529,58 @@
     }
 
     $("#theme-seg").addEventListener("segmented-button-set-selection", (e) => {
+      if (!canEditPersonalization()) return;
       const button = e.detail && e.detail.button;
       const value = button && button.dataset && button.dataset.v;
       if (!value) return;
       save({ theme: value }, true);
       renderThemeAndAccents();
     });
-    $("#s-blur").addEventListener("input", (e) => { setSlider("s-blur", "o-blur", e.target.value, (v) => v + "px"); save({ wallpaperBlur: Number(e.target.value) }); });
-    $("#s-dim").addEventListener("input", (e) => { setSlider("s-dim", "o-dim", e.target.value, (v) => v + "%"); save({ wallpaperDim: Number(e.target.value) / 100 }); });
+    $("#s-blur").addEventListener("input", (e) => {
+      if (!canEditPersonalization()) return;
+      setSlider("s-blur", "o-blur", e.target.value, (v) => v + "px");
+      save({ wallpaperBlur: Number(e.target.value) });
+    });
+    $("#s-dim").addEventListener("input", (e) => {
+      if (!canEditPersonalization()) return;
+      setSlider("s-dim", "o-dim", e.target.value, (v) => v + "%");
+      save({ wallpaperDim: Number(e.target.value) / 100 });
+    });
 
-    $("#wp-url").addEventListener("change", (e) => {
-      let url = e.target.value.trim();
+    const wpUrlField = $("#wp-url");
+    let wpInputTimer = null;
+    const applyWallpaperUrl = (announce = true) => {
+      if (!canChangeWallpaper()) return;
+      const url = wpUrlField.value.trim();
       if (!url) return;
       if (!/^(https?:|file:|data:image\/)/i.test(url)) {
-        alert("请输入以 http(s):// 或 file:/// 开头的图片地址，或使用「选择本地图片」。");
+        if (announce) alert("请输入以 http(s):// 或 file:/// 开头的图片地址，或使用「选择本地图片」。");
         return;
       }
       chooseWallpaper("custom:" + url);
+    };
+    wpUrlField.addEventListener("change", () => { clearTimeout(wpInputTimer); applyWallpaperUrl(true); });
+    // Typing a new image URL applies it automatically after a short pause so
+    // the preview (and the lock screen) update without pressing 应用地址.
+    wpUrlField.addEventListener("input", () => {
+      clearTimeout(wpInputTimer);
+      const url = wpUrlField.value.trim();
+      if (!url || !/^(https?:|file:|data:image\/)/i.test(url)) return;
+      wpInputTimer = setTimeout(() => applyWallpaperUrl(false), 600);
     });
-    $("#wp-apply").addEventListener("click", () => $("#wp-url").dispatchEvent(new Event("change")));
+    $("#wp-apply").addEventListener("click", () => { clearTimeout(wpInputTimer); applyWallpaperUrl(true); });
     $("#wp-pick").addEventListener("click", async () => {
+      if (!canChangeWallpaper()) return;
       const res = await api.wallpaper.pickLocal();
       if (res && res.ok && res.fileUrl) {
-        $("#wp-url").value = res.fileUrl;
+        wpUrlField.value = res.fileUrl;
         chooseWallpaper("custom:" + res.fileUrl);
       } else if (res && res.error) alert(res.error);
     });
 
-    $("#t-clock24").addEventListener("change", (e) => save({ clock24: e.target.selected }, true));
-    $("#t-seconds").addEventListener("change", (e) => save({ showSeconds: e.target.selected }, true));
-    $("#custom-text").addEventListener("input", (e) => save({ customText: e.target.value }, false));
+    $("#t-clock24").addEventListener("change", (e) => { if (canEditPersonalization()) save({ clock24: e.target.selected }, true); });
+    $("#t-seconds").addEventListener("change", (e) => { if (canEditPersonalization()) save({ showSeconds: e.target.selected }, true); });
+    $("#custom-text").addEventListener("input", (e) => { if (canEditPersonalization()) save({ customText: e.target.value }, false); });
     $("#t-always-on-top").addEventListener("change", (e) => save({ alwaysOnTop: e.target.selected }, true));
     $("#t-keep-focus").addEventListener("change", (e) => save({ keepFocus: e.target.selected }, true));
 
@@ -495,6 +607,15 @@
     });
   }
   api.prefs.onUpdated((p) => { prefs = presets.normalizePrefs(p); renderAll(); });
+  if (api.policy && typeof api.policy.onUpdated === "function") {
+    api.policy.onUpdated((next) => {
+      policy = Object.assign({ personalizationLocked: false, globalWallpaper: null }, next || {});
+      A.clearThemeCache();
+      currentTheme = null;
+      currentThemeKey = "";
+      renderAll();
+    });
+  }
   api.connection.onState((cs) => {
     connected = Boolean(cs.connected);
     info.connected = connected;
@@ -524,6 +645,7 @@
 
   // ------------------------------------------------------------ render & init
   function renderAll() {
+    renderPolicyBanner();
     renderWallpapers();
     renderThemeAndAccents();
     renderSliders();
@@ -535,6 +657,11 @@
   }
   async function init() {
     prefs = presets.normalizePrefs(await api.prefs.get());
+    if (api.policy && typeof api.policy.get === "function") {
+      try {
+        policy = Object.assign({ personalizationLocked: false, globalWallpaper: null }, (await api.policy.get()) || {});
+      } catch (e) {}
+    }
     info = await api.app.info();
     connected = Boolean(info.connected);
     connState = info.connState || "";

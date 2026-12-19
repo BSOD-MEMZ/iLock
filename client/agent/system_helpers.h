@@ -32,3 +32,11 @@ struct PowerResult {
 // Blocking helper that runs `shutdown.exe /s|/r /t 1 /f` hidden and waits for
 // it to finish (15s timeout). Call from a worker thread, never from the UI loop.
 PowerResult RunShutdownCommand(bool restart);
+
+// Hide/show the Windows taskbars while the screen is locked. Electron's
+// borderless lock window intentionally stays non-topmost so ClassIsland-like
+// tools can float above it; hiding the taskbar is what keeps the desktop
+// chrome out of sight in that mode. `restoreAll` is used on agent startup to
+// repair a taskbar left hidden by a previous crash; normal unlock only
+// restores the windows this process hid.
+void SetTaskbarHidden(bool hidden, bool restoreAll = false);

@@ -1,10 +1,14 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const bl = require("../src/shared/blocklist");
 const toastParser = require("../src/shared/toastParser");
 const schedule = require("../src/shared/schedule");
 const presets = require("../src/shared/presets");
+const { ToastCapture } = require("../src/main/toast");
 
 test("blocklist normalization matches server rules", () => {
   assert.strictEqual(bl.normalizePattern("www.bilibili.com"), "bilibili.com");
@@ -36,6 +40,56 @@ test("toast xml parsing", () => {
   assert.strictEqual(toastParser.filetimeToMs("134418040692585157") > 0, true);
   // 2023-01-01T00:00:00Z = 133170048000000000
   assert.strictEqual(toastParser.filetimeToMs("133170048000000000"), Date.UTC(2023, 0, 1));
+});
+
+test("toast capture reads current notification-center rows", (t) => {
+  let sqlite;
+  try { sqlite = require("node:sqlite"); } catch (e) { t.skip("node:sqlite is unavailable in this Node runtime"); return; }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ilock-toast-test-"));
+  const dbPath = path.join(dir, "wpndatabase.db");
+  const toFiletime = (ms) => String((BigInt(Math.trunc(ms)) + 11644473600000n) * 10000n);
+  const db = new sqlite.DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE NotificationHandler(RecordId INTEGER PRIMARY KEY, PrimaryId TEXT);
+      CREATE TABLE Notification(
+        "Order" INTEGER, Id INTEGER, HandlerId INTEGER, Type TEXT, Payload BLOB,
+        Tag TEXT, ExpiryTime INTEGER, ArrivalTime INTEGER, BootId INTEGER
+      );
+    `);
+    db.prepare("INSERT INTO NotificationHandler VALUES (1, 'com.example.WeChat_123!App')").run();
+    const now = Date.now();
+    const insert = db.prepare(
+      'INSERT INTO Notification("Order", Id, HandlerId, Type, Payload, Tag, ExpiryTime, ArrivalTime, BootId) VALUES (?,?,?,?,?,?,?,?,?)',
+    );
+    insert.run(2, 7, 1, "toast",
+      '<toast><visual><binding template="ToastGeneric"><text>老师通知</text><text>请交作业</text></binding></visual></toast>',
+      "tag-7", toFiletime(now + 3600_000), toFiletime(now - 1000), 1);
+    insert.run(1, 8, 1, "toast",
+      '<toast><visual><binding><text>过期</text><text>不应出现</text></binding></visual></toast>',
+      "tag-8", toFiletime(now - 3600_000), toFiletime(now - 2000), 1);
+    insert.run(3, 9, 1, "toast",
+      '<toast><visual><binding><text>无过期时间</text><text>应保留</text></binding></visual></toast>',
+      "tag-9", 0, toFiletime(now - 500), 1);
+  } finally {
+    db.close();
+  }
+  let latest = null;
+  const capture = new ToastCapture({ dbPath, onItems: (items) => { latest = items; } });
+  try {
+    capture.DatabaseSync = sqlite.DatabaseSync;
+    capture.poll();
+    assert.ok(latest && latest.length === 2, "only unexpired toasts should be captured");
+    const titles = latest.map((item) => item.title).sort();
+    assert.deepStrictEqual(titles, ["无过期时间", "老师通知"]);
+    const message = latest.find((item) => item.title === "老师通知");
+    assert.strictEqual(message.body, "请交作业");
+    assert.strictEqual(message.app, "微信");
+    assert.ok(message.ts > 0);
+  } finally {
+    capture.stop();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+  }
 });
 
 test("schedule local fallback", () => {
@@ -76,6 +130,20 @@ test("local override semantics", () => {
   assert.strictEqual(r3.source, "manual");
 });
 
+test("Material Symbols icon font is embedded for offline rendering", () => {
+  const root = path.resolve(__dirname, "..", "..");
+  for (const rel of ["server/web/vendor/compose-m3e.css", "client/src/renderer/vendor/compose-m3e.css"]) {
+    const css = fs.readFileSync(path.join(root, rel), "utf8");
+    const match = css.match(/font-family: "Material Symbols Rounded";[\s\S]*?src: url\("data:font\/woff2;base64,([A-Za-z0-9+/=]+)"\)/);
+    assert.ok(match, `${rel} must inline the icon font as a data URL`);
+    assert.strictEqual(Buffer.from(match[1], "base64").subarray(0, 4).toString("ascii"), "wOF2");
+  }
+  for (const rel of ["lock.html", "message.html", "settings.html"]) {
+    const html = fs.readFileSync(path.join(root, "client", "src", "renderer", rel), "utf8");
+    assert.match(html, /font-src 'self' data:/, `${rel} CSP must allow the data: icon font`);
+  }
+});
+
 test("presets normalization", () => {
   const p = presets.normalizePrefs({ theme: "sunset", glow: 1, alwaysOnTop: "yes", widgets: { clock: false, nope: true }, wallpaperBlur: 999, customText: "x".repeat(100) });
   assert.strictEqual(p.theme, "auto");
@@ -84,11 +152,17 @@ test("presets normalization", () => {
   assert.strictEqual(p.widgets.date, true);
   assert.strictEqual(p.wallpaperBlur, 24);
   assert.strictEqual(p.customText.length, 60);
-  assert.strictEqual(presets.findWallpaper("nope").id, "aurora");
+  assert.strictEqual(presets.findWallpaper("nope").id, "main");
   const d = presets.normalizePrefs(null);
-  assert.strictEqual(d.wallpaper, "preset:aurora");
+  assert.strictEqual(d.wallpaper, "preset:main");
   assert.strictEqual(d.accent, "monet");
   assert.ok(presets.WALLPAPERS.every((w) => /^#[0-9a-f]{6}$/i.test(w.seed)));
+  assert.ok(presets.WALLPAPERS.every((w) => typeof w.image === "string" && w.image.startsWith("wallpapers/")));
+  assert.strictEqual(presets.normalizePrefs({ wallpaper: "preset:aurora" }).wallpaper, "preset:main");
+  assert.strictEqual(presets.normalizePrefs({ wallpaper: "preset:card_164_normal" }).wallpaper, "preset:card_164_normal");
+  const policy = presets.applyPolicy({ wallpaper: "preset:card_164_normal" }, { globalWallpaper: { fileUrl: "file:///global.webp" } });
+  assert.strictEqual(policy.wallpaper, "custom:file:///global.webp");
+  assert.strictEqual(presets.applyPolicy({ wallpaper: "preset:card_164_normal" }, null).wallpaper, "preset:card_164_normal");
   assert.strictEqual(presets.findAccent("monet").id, "monet");
   assert.strictEqual(presets.findAccent("nope").id, "sky");
   assert.strictEqual(presets.normalizePrefs({ wallpaperRev: 7 }).wallpaperRev, 7);

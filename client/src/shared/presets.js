@@ -8,62 +8,45 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   if (typeof window !== "undefined") window.ILOCK_PRESETS = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  // Wallpaper presets ship as image files under renderer/wallpapers/ (copied
+  // from tools/wallpaper). The `seed` values were extracted from the images
+  // with the same Monet quantizer used for custom images, so selecting a
+  // preset also refreshes the Material You palette without runtime work.
   const WALLPAPERS = [
     {
-      id: "aurora",
-      name: "极光夜",
+      id: "main",
+      name: "银杏钟楼",
+      image: "wallpapers/main.webp",
       light: false,
-      seed: "#3b82f6",
-      css: "radial-gradient(1200px 800px at 15% 10%, rgba(64, 132, 255, .55), transparent 60%), radial-gradient(1000px 700px at 85% 20%, rgba(34, 211, 238, .38), transparent 55%), radial-gradient(900px 700px at 50% 110%, rgba(139, 92, 246, .45), transparent 60%), linear-gradient(160deg, #060b18 0%, #0a1630 50%, #081226 100%)",
+      seed: "#2483db",
     },
     {
-      id: "dawn",
-      name: "晨曦",
-      light: false,
-      seed: "#ff8a4c",
-      css: "radial-gradient(900px 700px at 20% 15%, rgba(251, 146, 60, .5), transparent 60%), radial-gradient(1000px 800px at 85% 85%, rgba(244, 114, 182, .4), transparent 55%), linear-gradient(160deg, #1a0f1f 0%, #2a1525 45%, #0e1226 100%)",
-    },
-    {
-      id: "ocean",
-      name: "深海",
-      light: false,
-      seed: "#1496cf",
-      css: "radial-gradient(1000px 700px at 80% 10%, rgba(56, 189, 248, .35), transparent 60%), radial-gradient(900px 700px at 10% 90%, rgba(20, 184, 166, .3), transparent 55%), linear-gradient(170deg, #03111f 0%, #062037 55%, #031525 100%)",
-    },
-    {
-      id: "forest",
-      name: "森野",
-      light: false,
-      seed: "#2fae67",
-      css: "radial-gradient(1000px 800px at 15% 20%, rgba(52, 211, 153, .38), transparent 60%), radial-gradient(900px 700px at 90% 80%, rgba(163, 230, 53, .22), transparent 55%), linear-gradient(160deg, #06150f 0%, #0b2318 50%, #06131a 100%)",
-    },
-    {
-      id: "ink",
-      name: "水墨",
+      id: "card_1506_normal",
+      name: "初雪",
+      image: "wallpapers/card_1506_normal.webp",
       light: true,
-      seed: "#6c7f99",
-      css: "radial-gradient(1200px 800px at 15% 15%, rgba(255, 255, 255, .9), transparent 55%), radial-gradient(1000px 800px at 85% 90%, rgba(148, 163, 184, .35), transparent 60%), linear-gradient(160deg, #eef2f8 0%, #dbe4f0 55%, #c8d5e6 100%)",
+      seed: "#a0e4f1",
     },
     {
-      id: "paper",
-      name: "暖纸",
+      id: "card_164_normal",
+      name: "花信",
+      image: "wallpapers/card_164_normal.webp",
       light: true,
-      seed: "#c69a3d",
-      css: "radial-gradient(1100px 800px at 85% 10%, rgba(253, 230, 138, .55), transparent 55%), radial-gradient(900px 700px at 10% 90%, rgba(251, 191, 36, .25), transparent 55%), linear-gradient(160deg, #f7f1e3 0%, #f1e6d2 60%, #e8dcc6 100%)",
+      seed: "#33be94",
     },
     {
-      id: "grid",
-      name: "蓝图",
+      id: "card_27_trained",
+      name: "舞台",
+      image: "wallpapers/card_27_trained.webp",
       light: false,
-      seed: "#2f66e0",
-      css: "repeating-linear-gradient(0deg, rgba(96, 165, 250, .07) 0 1px, transparent 1px 28px), repeating-linear-gradient(90deg, rgba(96, 165, 250, .07) 0 1px, transparent 1px 28px), radial-gradient(900px 700px at 50% 0%, rgba(37, 99, 235, .45), transparent 60%), linear-gradient(170deg, #071022 0%, #0a1a36 100%)",
+      seed: "#d02cca",
     },
     {
-      id: "sunset",
-      name: "晚霞",
+      id: "card_968_normal",
+      name: "星愿",
+      image: "wallpapers/card_968_normal.webp",
       light: false,
-      seed: "#e9598f",
-      css: "radial-gradient(1000px 800px at 20% 85%, rgba(251, 113, 133, .45), transparent 60%), radial-gradient(1000px 700px at 80% 10%, rgba(129, 140, 248, .4), transparent 55%), linear-gradient(160deg, #120d24 0%, #241333 50%, #1b0f24 100%)",
+      seed: "#8294ea",
     },
   ];
 
@@ -81,7 +64,7 @@
   const ACCENT_OPTIONS = [MONET_ACCENT, ...ACCENTS];
 
   const DEFAULT_PREFS = {
-    wallpaper: "preset:aurora",
+    wallpaper: "preset:main",
     wallpaperRev: 0,
     wallpaperBlur: 0,
     wallpaperDim: 0.28,
@@ -107,6 +90,9 @@
   function findWallpaper(id) {
     return WALLPAPERS.find((w) => w.id === id) || WALLPAPERS[0];
   }
+  function hasWallpaper(id) {
+    return WALLPAPERS.some((w) => w.id === id);
+  }
   function findAccent(id) {
     if (id === MONET_ACCENT.id) return MONET_ACCENT;
     return ACCENTS.find((a) => a.id === id) || ACCENTS[0];
@@ -115,7 +101,10 @@
   function normalizePrefs(input) {
     const src = input && typeof input === "object" ? input : {};
     const out = JSON.parse(JSON.stringify(DEFAULT_PREFS));
-    if (typeof src.wallpaper === "string" && (src.wallpaper.startsWith("preset:") || src.wallpaper.startsWith("custom:"))) out.wallpaper = src.wallpaper;
+    if (typeof src.wallpaper === "string") {
+      if (src.wallpaper.startsWith("custom:")) out.wallpaper = src.wallpaper;
+      else if (src.wallpaper.startsWith("preset:") && hasWallpaper(src.wallpaper.slice(7))) out.wallpaper = src.wallpaper;
+    }
     const num = (v, min, max, dflt) => (typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : dflt);
     out.wallpaperRev = typeof src.wallpaperRev === "number" && Number.isFinite(src.wallpaperRev)
       ? Math.max(0, Math.trunc(src.wallpaperRev)) : 0;
@@ -139,5 +128,26 @@
     return out;
   }
 
-  return { WALLPAPERS, ACCENTS, MONET_ACCENT, ACCENT_OPTIONS, DEFAULT_PREFS, findWallpaper, findAccent, normalizePrefs };
+  /**
+   * Apply an administrator policy on top of the student's saved preferences.
+   * A global wallpaper always wins while it is configured; the student's own
+   * choice is left untouched in prefs.json so it returns if the administrator
+   * clears the global wallpaper again. `lockPersonalization` is enforced by
+   * disabling the editing surfaces and by rejecting writes in the UI process;
+   * it does not silently rewrite the student's baked-in choices.
+   */
+  function applyPolicy(input, policy) {
+    const out = normalizePrefs(input);
+    const gw = policy && policy.globalWallpaper;
+    if (gw && typeof gw.fileUrl === "string" && gw.fileUrl) {
+      out.wallpaper = "custom:" + gw.fileUrl;
+      out.wallpaperRev = 0;
+    }
+    return out;
+  }
+
+  return {
+    WALLPAPERS, ACCENTS, MONET_ACCENT, ACCENT_OPTIONS, DEFAULT_PREFS,
+    findWallpaper, hasWallpaper, findAccent, normalizePrefs, applyPolicy,
+  };
 });

@@ -66,11 +66,21 @@
     idleSettings: $("#idle-settings"),
     widgetNextIcon: $("#next-icon"),
     pinKeys: Array.from(document.querySelectorAll(".pin-key[data-digit]")),
+    requestReasonDialog: $("#request-reason-dialog"),
+    requestReasonBackdrop: $("#request-reason-backdrop"),
+    requestReasonChips: $("#request-reason-chips"),
+    requestReasonInput: $("#request-reason-input"),
+    requestReasonError: $("#request-reason-error"),
+    requestReasonCancel: $("#request-reason-cancel"),
+    requestReasonSend: $("#request-reason-send"),
+    requestReasonChipsAll: Array.from(document.querySelectorAll("#request-reason-chips md-filter-chip")),
   };
 
   const state = {
     lock: { locked: false, source: "none", nextChangeAt: null, nextLocked: null, override: null, overrideUntil: null, scheduleEnd: null, scheduleName: null, licenseNotice: "", schoolName: "iLock 课堂", scheduleActive: false },
+    rawPrefs: presets.normalizePrefs({}),
     prefs: presets.normalizePrefs({}),
+    policy: { personalizationLocked: false, globalWallpaper: null },
     connected: false,
     connState: "unconfigured",
     serverUrl: "",
@@ -88,6 +98,9 @@
     pinShapes: [],
     requestPending: false,
     requestTimer: null,
+    requestReasonOpen: false,
+    requestReasonOrigin: "footer",
+    requestReasonCloseTimer: null,
     expandedNotifs: new Set(),
     dismissedToasts: new Set(),
     unlockCloseTimer: null,
@@ -95,7 +108,8 @@
 
   // ------------------------------------------------------------ appearance
   function applyPrefs(prefs) {
-    state.prefs = presets.normalizePrefs(prefs);
+    state.rawPrefs = presets.normalizePrefs(prefs);
+    state.prefs = presets.applyPolicy(state.rawPrefs, state.policy);
     const p = state.prefs;
     const wpEl = el.wallpaper;
     const wp = p.wallpaper;
@@ -103,7 +117,8 @@
     let imageUrl = "";
     if (wp.startsWith("preset:")) {
       const def = presets.findWallpaper(wp.slice(7));
-      background = def.css;
+      if (def.image) imageUrl = def.image;
+      else background = def.css || "";
     } else if (wp.startsWith("custom:")) {
       const url = wp.slice(7);
       if (/^(https?:|file:|data:image\/)/i.test(url)) imageUrl = url;
@@ -235,7 +250,7 @@
     } else {
       lockLayoutIdle();
     }
-    applyPrefs(state.prefs);
+    applyPrefs(state.rawPrefs);
   }
 
   function fmtFull(iso) {
@@ -560,6 +575,7 @@
   }
   function closeUnlockForm() {
     const wasOpen = state.unlockFormOpen;
+    if (state.requestReasonOpen) closeReasonDialog();
     state.unlockFormOpen = false;
     clearTimeout(state.unlockCloseTimer);
     if (el.unlockForm) {
@@ -627,58 +643,124 @@
   }
 
   // ------------------------------------------------ request unlock (ECA slot)
-  async function sendUnlockRequest() {
+  async function sendUnlockRequest(reason) {
     if (state.requestPending) return { ok: false, error: "正在发送申请，请稍候" };
     state.requestPending = true;
     try {
       if (!api.lock || typeof api.lock.requestUnlock !== "function") {
         return { ok: false, error: "当前客户端不支持请求解锁" };
       }
-      return await api.lock.requestUnlock();
+      return await api.lock.requestUnlock(reason || "");
     } catch (e) {
       return { ok: false, error: "请求发送失败，请稍后再试" };
     } finally {
       state.requestPending = false;
     }
   }
-  async function requestUnlockFromBouncer() {
-    if (state.requestPending) return;
-    el.btnRequestUnlock.disabled = true;
-    el.requestUnlockLabel.textContent = "正在请求…";
-    setUnlockMsg("", "info");
-    const res = await sendUnlockRequest();
-    if (res && res.ok) {
+  function setReasonSending(on) {
+    if (!el.requestReasonSend) return;
+    el.requestReasonSend.disabled = Boolean(on);
+    el.requestReasonSend.textContent = on ? "正在发送…" : "发送申请";
+  }
+  function setReasonError(text) {
+    if (!el.requestReasonError) return;
+    el.requestReasonError.textContent = text || "";
+    el.requestReasonError.classList.toggle("hidden", !text);
+  }
+  function syncReasonChips() {
+    const value = String((el.requestReasonInput && el.requestReasonInput.value) || "").trim();
+    for (const chip of el.requestReasonChipsAll) chip.selected = Boolean(value) && chip.dataset.reason === value;
+  }
+  function resetReasonDialog() {
+    clearTimeout(state.requestReasonCloseTimer);
+    if (el.requestReasonInput) el.requestReasonInput.value = "";
+    for (const chip of el.requestReasonChipsAll) chip.selected = false;
+    setReasonError("");
+    setReasonSending(false);
+  }
+  function openReasonDialog(origin) {
+    if (!el.requestReasonDialog) return;
+    state.requestReasonOrigin = origin === "bouncer" ? "bouncer" : "footer";
+    resetReasonDialog();
+    state.requestReasonOpen = true;
+    el.requestReasonDialog.classList.remove("hidden", "open");
+    void el.requestReasonDialog.offsetWidth;
+    requestAnimationFrame(() => {
+      if (state.requestReasonOpen) el.requestReasonDialog.classList.add("open");
+    });
+    setTimeout(() => {
+      if (!state.requestReasonOpen || !el.requestReasonInput) return;
+      try { el.requestReasonInput.focus({ preventScroll: true }); }
+      catch (e) { try { el.requestReasonInput.focus(); } catch (err) {} }
+    }, 80);
+  }
+  function closeReasonDialog() {
+    if (!el.requestReasonDialog) return;
+    state.requestReasonOpen = false;
+    el.requestReasonDialog.classList.remove("open");
+    clearTimeout(state.requestReasonCloseTimer);
+    state.requestReasonCloseTimer = setTimeout(() => {
+      if (!state.requestReasonOpen && el.requestReasonDialog) el.requestReasonDialog.classList.add("hidden");
+    }, 240);
+    if (state.unlockFormOpen) focusUnlockInput();
+  }
+  function applyRequestSent(origin, res) {
+    if (origin === "bouncer" && state.unlockFormOpen) {
       el.btnRequestUnlock.disabled = true;
       el.btnRequestUnlock.classList.add("sent");
       el.requestUnlockLabel.textContent = "已通知老师";
       setUnlockMsg(res.message || "已通知老师，请稍候", "ok");
-    } else {
-      el.btnRequestUnlock.disabled = false;
-      el.requestUnlockLabel.textContent = "请求解锁";
-      setUnlockMsg((res && res.error) || "请求发送失败，请稍后再试", "error");
+      focusUnlockInput();
+      return;
     }
-    focusUnlockInput();
-  }
-  async function requestUnlockFromFooter() {
-    if (state.requestPending) return;
     el.btnShowUnlock.disabled = true;
-    el.btnShowUnlockLabel.textContent = "正在请求…";
-    const res = await sendUnlockRequest();
-    if (res && res.ok) {
-      el.btnShowUnlockLabel.textContent = "已请求解锁";
-      showMiniToast({ app: "iLock", title: "已向老师发送解锁申请", body: res.message || "请稍候，老师可以直接为你解锁。" }, "msg");
-      clearTimeout(state.requestTimer);
-      state.requestTimer = setTimeout(() => {
-        el.btnShowUnlock.disabled = false;
-        if (state.lock.locked && !state.unlockFormOpen) {
-          el.btnShowUnlockLabel.textContent = state.unlock.enabled ? "输入密码解锁" : "请求解锁";
-        }
-      }, 15000);
-    } else {
+    el.btnShowUnlockLabel.textContent = "已请求解锁";
+    showMiniToast({ app: "iLock", title: "已向老师发送解锁申请", body: res.message || "请稍候，老师可以直接为你解锁。" }, "msg");
+    clearTimeout(state.requestTimer);
+    state.requestTimer = setTimeout(() => {
       el.btnShowUnlock.disabled = false;
-      el.btnShowUnlockLabel.textContent = state.unlock.enabled ? "输入密码解锁" : "请求解锁";
-      showMiniToast({ app: "iLock", title: "解锁申请未发送", body: (res && res.error) || "请稍后再试" }, "urgent");
+      if (state.lock.locked && !state.unlockFormOpen) {
+        el.btnShowUnlockLabel.textContent = state.unlock.enabled ? "输入密码解锁" : "请求解锁";
+      }
+    }, 15000);
+  }
+  async function submitReasonRequest() {
+    if (state.requestPending) return;
+    const reason = String((el.requestReasonInput && el.requestReasonInput.value) || "").trim().slice(0, 160);
+    setReasonSending(true);
+    setReasonError("");
+    const res = await sendUnlockRequest(reason);
+    setReasonSending(false);
+    if (res && res.ok) {
+      const origin = state.requestReasonOrigin;
+      closeReasonDialog();
+      applyRequestSent(origin, res);
+    } else {
+      setReasonError((res && res.error) || "请求发送失败，请稍后再试");
     }
+  }
+  function requestUnlockFromBouncer() {
+    if (state.requestPending) return;
+    openReasonDialog("bouncer");
+  }
+  function requestUnlockFromFooter() {
+    if (state.requestPending) return;
+    openReasonDialog("footer");
+  }
+  function handleRequestDecision(decision) {
+    if (!decision || decision.allowed) return;
+    const text = "老师暂未允许解锁";
+    if (state.unlockFormOpen) {
+      el.btnRequestUnlock.disabled = false;
+      el.btnRequestUnlock.classList.remove("sent");
+      el.requestUnlockLabel.textContent = "请求解锁";
+      setUnlockMsg(text, "error");
+      return;
+    }
+    if (!state.lock.locked) return;
+    el.btnShowUnlock.disabled = false;
+    el.btnShowUnlockLabel.textContent = state.unlock.enabled ? "输入密码解锁" : "请求解锁";
+    showMiniToast({ app: "iLock", title: text, body: "" }, "urgent");
   }
 
   // ------------------------------------------------------------ notification helpers
@@ -975,6 +1057,30 @@
     else requestUnlockFromFooter();
   });
   el.btnRequestUnlock.addEventListener("click", requestUnlockFromBouncer);
+  for (const chip of el.requestReasonChipsAll) {
+    chip.addEventListener("click", () => {
+      setTimeout(() => {
+        if (!el.requestReasonInput) return;
+        if (chip.selected) {
+          for (const other of el.requestReasonChipsAll) if (other !== chip) other.selected = false;
+          el.requestReasonInput.value = chip.dataset.reason || "";
+        } else if (el.requestReasonInput.value.trim() === (chip.dataset.reason || "")) {
+          el.requestReasonInput.value = "";
+        }
+        setReasonError("");
+        try { el.requestReasonInput.focus(); } catch (e) {}
+      }, 0);
+    });
+  }
+  if (el.requestReasonInput) {
+    el.requestReasonInput.addEventListener("input", () => {
+      syncReasonChips();
+      setReasonError("");
+    });
+  }
+  if (el.requestReasonCancel) el.requestReasonCancel.addEventListener("click", closeReasonDialog);
+  if (el.requestReasonBackdrop) el.requestReasonBackdrop.addEventListener("click", closeReasonDialog);
+  if (el.requestReasonSend) el.requestReasonSend.addEventListener("click", submitReasonRequest);
   el.unlockSubmit.addEventListener("click", submitUnlock);
   el.unlockDelete.addEventListener("click", deletePinDigit);
   el.unlockBackdrop.addEventListener("click", closeUnlockForm);
@@ -1001,7 +1107,7 @@
   function resetEdgeSequence() { edgeStep = 0; edgeLast = 0; edgeStarted = 0; }
   window.addEventListener("pointerdown", (event) => {
     if (!state.lock.locked || event.button !== 0) return;
-    if (state.unlockFormOpen) return;
+    if (state.unlockFormOpen || state.requestReasonOpen) return;
     const target = event.target;
     if (target && target.closest && target.closest("button, a, input, md-dialog, md-menu, md-outlined-text-field, md-switch, md-slider, label")) return;
     const zone = Math.min(72, Math.min(window.innerWidth, window.innerHeight) * 0.12);
@@ -1028,6 +1134,10 @@
     if (!state.lock.locked) return;
     if (e.defaultPrevented) return;
     const target = e.target;
+    if (state.requestReasonOpen) {
+      if (e.key === "Escape") { e.preventDefault(); closeReasonDialog(); }
+      return;
+    }
     if (state.unlockFormOpen) {
       if (target === el.unlockInput) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1049,7 +1159,16 @@
 
   // ------------------------------------------------------------ IPC bindings
   api.lock.onState((lock) => applyLockState(lock));
+  if (api.lock && typeof api.lock.onRequestDecision === "function") {
+    api.lock.onRequestDecision(handleRequestDecision);
+  }
   api.prefs.onUpdated((prefs) => applyPrefs(prefs));
+  if (api.policy && typeof api.policy.onUpdated === "function") {
+    api.policy.onUpdated((nextPolicy) => {
+      state.policy = Object.assign({ personalizationLocked: false, globalWallpaper: null }, nextPolicy || {});
+      applyPrefs(state.rawPrefs);
+    });
+  }
   api.connection.onState((cs) => {
     state.connected = Boolean(cs.connected);
     state.connState = cs.state || "disconnected";
@@ -1141,9 +1260,13 @@
   // ------------------------------------------------------------ init
   async function init() {
     try {
-      const [info, prefs, lock, messages, toasts, unlockStatus] = await Promise.all([
-        api.app.info(), api.prefs.get(), api.lock.state(), api.messages.list(), api.toasts.list(), api.lock.unlockStatus(),
+      const policyPromise = api.policy && typeof api.policy.get === "function"
+        ? api.policy.get()
+        : Promise.resolve(null);
+      const [info, prefs, lock, messages, toasts, unlockStatus, policy] = await Promise.all([
+        api.app.info(), api.prefs.get(), api.lock.state(), api.messages.list(), api.toasts.list(), api.lock.unlockStatus(), policyPromise,
       ]);
+      state.policy = Object.assign({ personalizationLocked: false, globalWallpaper: null }, policy || {});
       state.connected = Boolean(info && info.connected);
       state.serverUrl = (info && info.serverUrl) || "";
       state.unlock.enabled = Boolean(unlockStatus && unlockStatus.enabled);

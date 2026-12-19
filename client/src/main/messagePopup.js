@@ -4,11 +4,10 @@
 const path = require("path");
 
 class MessagePopup {
-  constructor({ preload, iconPath, onClosed, getAlwaysOnTop } = {}) {
+  constructor({ preload, iconPath, onClosed } = {}) {
     this.preload = preload;
     this.iconPath = iconPath;
     this.onClosed = onClosed;
-    this.getAlwaysOnTop = getAlwaysOnTop || (() => false);
     this.win = null;
     this.queue = [];
     this.current = null;
@@ -42,7 +41,7 @@ class MessagePopup {
     const win = new BrowserWindow({
       width, height, x: this._pos.x, y: this._pos.y,
       frame: false, transparent: true, resizable: false, minimizable: false, maximizable: false,
-      skipTaskbar: true, alwaysOnTop: Boolean(this.getAlwaysOnTop()), focusable: false, show: false,
+      skipTaskbar: true, alwaysOnTop: true, focusable: false, show: false,
       hasShadow: false, backgroundColor: "#00000000",
       webPreferences: {
         preload: this.preload,
@@ -52,12 +51,16 @@ class MessagePopup {
         additionalArguments: ["--ilock-page=message"],
       },
     });
-    if (this.getAlwaysOnTop()) { try { win.setAlwaysOnTop(true, "screen-saver"); } catch (e) {} }
-    try { win.setVisibleOnAllWorkspaces(true); } catch (e) {}
+    // Teacher messages must never disappear behind a student's other windows,
+    // regardless of the lock-screen "置顶" preference. Use the screen-saver
+    // level so the popup is visible over full-screen and topmost apps too.
+    try { win.setAlwaysOnTop(true, "screen-saver"); } catch (e) {}
+    try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) {}
     win.loadFile(path.join(__dirname, "..", "renderer", "message.html"));
     this.win = win;
     this.current = msg;
     win.once("ready-to-show", () => {
+      try { win.setAlwaysOnTop(true, "screen-saver"); win.moveTop(); } catch (e) {}
       win.showInactive();
       win.webContents.send("message:data", msg);
     });

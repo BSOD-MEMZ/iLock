@@ -19,11 +19,12 @@ const fs = require("fs");
 const os = require("os");
 const nodeNet = require("net");
 const crypto = require("crypto");
-const { fileURLToPath } = require("url");
+const { fileURLToPath, pathToFileURL } = require("url");
 
 const presets = require("../shared/presets");
 const { getNetworkStatus } = require("./network");
 const { MessagePopup } = require("./messagePopup");
+const { ToastCapture } = require("./toast");
 const system = require("./system");
 const { extractSeedFromBitmap } = require("./vendor/monet-node.cjs");
 const pkg = require("../../package.json");
@@ -40,12 +41,16 @@ const PRELOAD_PATH = path.join(__dirname, "..", "preload", "index.js");
 const LOCK_PAGE = path.join(RENDERER_DIR, "lock.html");
 const SETTINGS_PAGE = path.join(RENDERER_DIR, "settings.html");
 const DATA_DIR = path.join(app.getPath("appData"), "iLockClient");
+const POLICY_FILE = path.join(DATA_DIR, "policy.json");
 
 const state = {
   info: {},
   conn: { state: "unconfigured", connected: false, serverUrl: "", error: null },
   lock: { locked: false, source: "none" },
   config: { unlockEnabled: false, unlockDurationMinutes: 15, unlockPinLength: 0 },
+  // Administrator policy pushed through the agent. `prefs` stays the student's
+  // own saved prefs; renderers overlay a global wallpaper on top of them.
+  policy: { personalizationLocked: false, globalWallpaper: null },
   prefs: presets.normalizePrefs({}),
   messages: [],
   toasts: [],
@@ -55,12 +60,12 @@ let messagesInitialized = false;
 let lockWindow = null;
 let settingsWindow = null;
 let messagePopup = null;
+let toastCapture = null;
 let quitting = false;
 const monetSeedCache = new Map();
 
 let topmostRevertTimer = null;
 let settingsRaiseTimer = null;
-let coverTimer = null;
 let lockBlurTimer = null;
 let powerBlockerId = null;
 let noWindowTimer = null;
@@ -158,10 +163,15 @@ function handleAgentLine(line) {
         if (state.conn.serverUrl) state.info.serverUrl = state.conn.serverUrl;
       }
       broadcast("conn:state", state.conn);
+      if (state.policy.globalWallpaper && state.conn.serverUrl &&
+          !resolveGlobalWallpaperFile(state.policy.globalWallpaper)) {
+        downloadGlobalWallpaper(state.policy.globalWallpaper).catch(() => {});
+      }
       break;
     case "lock": {
       const next = msg.data && typeof msg.data === "object" ? msg.data : {};
       state.lock = next;
+      setPolicyFromServerLock(next);
       broadcast("lock:state", next);
       if (!next.locked) closeLockWindow();
       break;
@@ -191,8 +201,13 @@ function handleAgentLine(line) {
       break;
     }
     case "toasts":
-      state.toasts = Array.isArray(msg.data) ? msg.data : [];
-      broadcast("toasts:updated", state.toasts);
+      // The resident agent has no notification-database capture by design.
+      // Prefer the Electron-side WPN reader; only fall back to the agent's
+      // snapshot on platforms where Windows notifications do not exist.
+      if (!toastCapture || toastCapture.unavailable) {
+        state.toasts = Array.isArray(msg.data) ? msg.data : [];
+        broadcast("toasts:updated", state.toasts);
+      }
       break;
     case "open":
       if (msg.target === "lock") openLockWindow();
@@ -211,6 +226,11 @@ function handleAgentLine(line) {
     case "power":
       if (lockWindowAlive()) {
         try { lockWindow.webContents.send("ui:power-action", { action: msg.action }); } catch (e) {}
+      }
+      break;
+    case "unlock-request:decision":
+      if (lockWindowAlive()) {
+        try { lockWindow.webContents.send("unlock-request:decision", msg.data || {}); } catch (e) {}
       }
       break;
     case "quit":
@@ -303,6 +323,168 @@ function startAgentBridge() {
   connectAgent();
 }
 
+// ------------------------------------------------------------ admin policy
+const PERSONALIZATION_KEYS = [
+  "wallpaper", "wallpaperRev", "wallpaperBlur", "wallpaperDim", "theme", "accent",
+  "glass", "showSeconds", "clock24", "customText", "widgets",
+];
+let globalWallpaperSeq = 0;
+
+function clonePolicy() {
+  return JSON.parse(JSON.stringify(state.policy));
+}
+function broadcastPolicy() {
+  broadcast("policy:updated", clonePolicy());
+}
+function cleanVersion(value) {
+  return String(value || "current").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "current";
+}
+function globalWallpaperCachePath(gw) {
+  let ext = path.extname(String((gw && gw.filename) || "")).toLowerCase();
+  if (![".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].includes(ext)) ext = ".img";
+  return path.join(wallpaperDir(), `global-${cleanVersion(gw && gw.version)}${ext}`);
+}
+function normalizeGlobalWallpaper(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const version = String(raw.version || "");
+  const url = String(raw.url || "");
+  if (!version || !url) return null;
+  return {
+    version,
+    url,
+    filename: String(raw.filename || "global-wallpaper"),
+    name: String(raw.name || ""),
+    fileUrl: null,
+  };
+}
+function resolveGlobalWallpaperFile(gw) {
+  const dest = globalWallpaperCachePath(gw);
+  try {
+    const stat = fs.statSync(dest);
+    if (stat.isFile() && stat.size > 0) return dest;
+  } catch (e) {}
+  return null;
+}
+function loadPolicyCache() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(POLICY_FILE, "utf8"));
+    state.policy.personalizationLocked = Boolean(raw && raw.personalizationLocked);
+    const gw = normalizeGlobalWallpaper(raw && raw.globalWallpaper);
+    const dest = gw ? resolveGlobalWallpaperFile(gw) : null;
+    if (gw && dest) {
+      gw.fileUrl = toFileUrl(dest);
+      state.policy.globalWallpaper = gw;
+    } else {
+      state.policy.globalWallpaper = null;
+    }
+  } catch (e) {
+    state.policy = { personalizationLocked: false, globalWallpaper: null };
+  }
+}
+function persistPolicy() {
+  try {
+    const gw = state.policy.globalWallpaper;
+    const saved = {
+      personalizationLocked: Boolean(state.policy.personalizationLocked),
+      globalWallpaper: gw ? {
+        version: gw.version, url: gw.url, filename: gw.filename, name: gw.name || "",
+      } : null,
+      savedAt: new Date().toISOString(),
+    };
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(POLICY_FILE, JSON.stringify(saved, null, 2), "utf8");
+  } catch (e) {}
+}
+async function downloadGlobalWallpaper(gw) {
+  const seq = ++globalWallpaperSeq;
+  const dest = globalWallpaperCachePath(gw);
+  let url = String(gw.url || "");
+  if (!/^https?:\/\//i.test(url)) {
+    const base = String(state.conn.serverUrl || state.info.serverUrl || "").replace(/\/+$/, "");
+    if (!base) return false;
+    url = base + (url.startsWith("/") ? url : "/" + url);
+  }
+  try {
+    const res = await electronNet.fetch(url, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw new Error("invalid size");
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    const temp = dest + ".tmp";
+    fs.writeFileSync(temp, bytes);
+    try { fs.rmSync(dest, { force: true }); } catch (e) {}
+    fs.renameSync(temp, dest);
+    if (seq !== globalWallpaperSeq) return false;
+    const current = state.policy.globalWallpaper;
+    if (!current || current.version !== gw.version || current.url !== gw.url) {
+      try { fs.rmSync(dest, { force: true }); } catch (e) {}
+      return false;
+    }
+    current.fileUrl = toFileUrl(dest);
+    for (const f of fs.readdirSync(path.dirname(dest))) {
+      if (f.startsWith("global-") && f !== path.basename(dest)) {
+        try { fs.unlinkSync(path.join(path.dirname(dest), f)); } catch (e) {}
+      }
+    }
+    persistPolicy();
+    broadcastPolicy();
+    return true;
+  } catch (e) {
+    if (seq === globalWallpaperSeq) console.warn("[policy] global wallpaper download failed:", e.message || e);
+    return false;
+  }
+}
+function setPolicyFromServerLock(lock) {
+  if (!lock || lock.serverConfigSynced !== true) return;
+  const nextLocked = Boolean(lock.lockPersonalization);
+  const nextGw = normalizeGlobalWallpaper(lock.globalWallpaper);
+  const prevGw = state.policy.globalWallpaper;
+  const sameGw = (!nextGw && !prevGw) || (nextGw && prevGw &&
+    nextGw.version === prevGw.version && nextGw.url === prevGw.url &&
+    nextGw.filename === prevGw.filename && nextGw.name === prevGw.name);
+  let changed = nextLocked !== state.policy.personalizationLocked;
+  state.policy.personalizationLocked = nextLocked;
+  if (!sameGw) {
+    changed = true;
+    if (!nextGw) {
+      state.policy.globalWallpaper = null;
+      try {
+        for (const f of fs.readdirSync(wallpaperDir())) {
+          if (f.startsWith("global-")) fs.unlinkSync(path.join(wallpaperDir(), f));
+        }
+      } catch (e) {}
+    } else {
+      const cached = resolveGlobalWallpaperFile(nextGw);
+      if (cached) nextGw.fileUrl = toFileUrl(cached);
+      else if (prevGw && prevGw.fileUrl) nextGw.fileUrl = prevGw.fileUrl; // keep old frame until the new one lands
+      state.policy.globalWallpaper = nextGw;
+      if (!cached) downloadGlobalWallpaper(nextGw).catch(() => {});
+    }
+  } else if (nextGw && !resolveGlobalWallpaperFile(nextGw)) {
+    // The target cache file may still be missing when the previous fallback
+    // frame was kept during a failed download; retry on later server events.
+    downloadGlobalWallpaper(nextGw).catch(() => {});
+  }
+  if (changed) {
+    persistPolicy();
+    broadcastPolicy();
+  }
+}
+function enforceAdminPolicy(next, previous) {
+  const out = presets.normalizePrefs(next);
+  const current = presets.normalizePrefs(previous);
+  if (state.policy.personalizationLocked) {
+    for (const key of PERSONALIZATION_KEYS) out[key] = JSON.parse(JSON.stringify(current[key]));
+  }
+  if (state.policy.globalWallpaper) {
+    // Keep the student's own wallpaper choice in prefs.json; the overlay is
+    // applied by the renderers so removing the global wallpaper restores it.
+    out.wallpaper = current.wallpaper;
+    out.wallpaperRev = current.wallpaperRev;
+  }
+  return out;
+}
+
 // ------------------------------------------------------------ window helpers
 function lockWindowAlive() {
   return Boolean(lockWindow && !lockWindow.isDestroyed());
@@ -365,20 +547,17 @@ function unregisterLockShortcuts() {
   try { globalShortcut.unregisterAll(); } catch (e) {}
 }
 
-function reassertFullscreenCover() {
+function reassertLockCover() {
   if (!lockWindowAlive() || !state.lock.locked) return;
   try {
-    lockWindow.setFullScreen(false);
-    clearTimeout(coverTimer);
-    coverTimer = setTimeout(() => {
-      if (!lockWindowAlive() || !state.lock.locked) return;
-      if (hasVisibleSettings()) return;
-      try {
-        lockWindow.setFullScreen(true);
-        if (state.prefs.keepFocus !== false) { lockWindow.focus(); lockWindow.moveTop(); }
-        else lockWindow.showInactive();
-      } catch (e) {}
-    }, 180);
+    // The window is borderless and sized exactly to the display. The native
+    // agent hides the taskbar while locked, so a non-topmost window can cover
+    // the whole screen without being forced above ClassIsland-like topmost
+    // apps. Native fullscreen is deliberately avoided: on Windows it leaves
+    // the taskbar visible unless the window is also topmost.
+    lockWindow.setBounds(screen.getPrimaryDisplay().bounds);
+    if (state.prefs.keepFocus !== false) { lockWindow.focus(); lockWindow.moveTop(); }
+    else lockWindow.showInactive();
   } catch (e) {}
 }
 
@@ -395,6 +574,7 @@ function createLockWindow() {
   if (lockWindowAlive()) return;
   clearNoWindowWatch();
   const bounds = screen.getPrimaryDisplay().bounds;
+  if (toastCapture) toastCapture.refresh();
   lockWindow = new BrowserWindow({
     x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
     frame: false, backgroundColor: "#060b18", show: false, skipTaskbar: true,
@@ -419,8 +599,8 @@ function createLockWindow() {
     try {
       if (hasVisibleSettings()) {
         lockWindow.setAlwaysOnTop(false);
+        lockWindow.setBounds(bounds);
         lockWindow.showInactive();
-        lockWindow.setFullScreen(true);
         lockWindow.setSkipTaskbar(true);
         raiseSettingsAboveLock();
       } else {
@@ -428,9 +608,9 @@ function createLockWindow() {
         // an instant defeats Windows' foreground lock; the user's setting is
         // restored after the window has appeared.
         lockWindow.setAlwaysOnTop(true, "screen-saver");
+        lockWindow.setBounds(bounds);
         if (state.prefs.keepFocus === false) lockWindow.showInactive();
         else lockWindow.show();
-        lockWindow.setFullScreen(true);
         if (state.prefs.keepFocus !== false) {
           lockWindow.focus();
           lockWindow.moveTop();
@@ -445,7 +625,7 @@ function createLockWindow() {
             if (state.prefs.alwaysOnTop) {
               if (state.prefs.keepFocus !== false) { lockWindow.focus(); lockWindow.moveTop(); }
             } else {
-              reassertFullscreenCover();
+              reassertLockCover();
             }
             if (state.prefs.keepFocus === false) lockWindow.blur();
           } catch (e) {}
@@ -474,7 +654,6 @@ function createLockWindow() {
   lockWindow.on("closed", () => {
     lockWindow = null;
     clearTimeout(topmostRevertTimer);
-    clearTimeout(coverTimer);
     clearTimeout(lockBlurTimer);
     stopPowerBlocker();
     unregisterLockShortcuts();
@@ -511,7 +690,6 @@ function openLockWindow() {
 
 function closeLockWindow() {
   clearTimeout(topmostRevertTimer);
-  clearTimeout(coverTimer);
   clearTimeout(lockBlurTimer);
   if (lockWindowAlive()) {
     const win = lockWindow;
@@ -665,7 +843,7 @@ function wallpaperDir() {
 }
 
 function toFileUrl(filePath) {
-  return "file:///" + filePath.replace(/\\/g, "/").replace(/ /g, "%20");
+  return pathToFileURL(filePath).href;
 }
 
 function copyWallpaper(src) {
@@ -721,9 +899,10 @@ function registerIpc() {
       return { ok: false, error: e.message || "解锁失败" };
     }
   });
-  ipcMain.handle("unlock:request", async () => {
+  ipcMain.handle("unlock:request", async (event, reason) => {
+    const text = String(reason || "").trim().slice(0, 160);
     try {
-      const reply = await agentRequestRaw("unlock.request", {});
+      const reply = await agentRequestRaw("unlock.request", text ? { reason: text } : {});
       if (reply && reply.result && typeof reply.result === "object") return reply.result;
       return { ok: false, error: (reply && reply.error) || "请求失败" };
     } catch (e) {
@@ -736,34 +915,41 @@ function registerIpc() {
   });
   ipcMain.handle("prefs:get", () => state.prefs);
   ipcMain.handle("prefs:set", async (event, next) => {
-    const normalized = presets.normalizePrefs(next || {});
+    const normalized = enforceAdminPolicy(next || {}, state.prefs);
     const saved = await agentResult("prefs.set", { prefs: normalized });
-    state.prefs = presets.normalizePrefs(saved || normalized);
+    state.prefs = enforceAdminPolicy(saved || normalized, normalized);
     syncLockWindowLevel();
+    broadcast("prefs:updated", state.prefs);
     return state.prefs;
   });
   ipcMain.handle("prefs:reset", async () => {
-    const normalized = presets.normalizePrefs({});
+    const normalized = enforceAdminPolicy(presets.normalizePrefs({}), state.prefs);
     const saved = await agentResult("prefs.set", { prefs: normalized });
-    state.prefs = presets.normalizePrefs(saved || normalized);
+    state.prefs = enforceAdminPolicy(saved || normalized, normalized);
     syncLockWindowLevel();
+    broadcast("prefs:updated", state.prefs);
     return state.prefs;
   });
   ipcMain.handle("custom-text:set", async (event, text) => {
-    const normalized = presets.normalizePrefs(Object.assign({}, state.prefs, { customText: String(text || "").slice(0, 60) }));
+    const normalized = enforceAdminPolicy(
+      Object.assign({}, state.prefs, { customText: String(text || "").slice(0, 60) }),
+      state.prefs,
+    );
     const saved = await agentResult("prefs.set", { prefs: normalized });
-    state.prefs = presets.normalizePrefs(saved || normalized);
+    state.prefs = enforceAdminPolicy(saved || normalized, normalized);
+    broadcast("prefs:updated", state.prefs);
     return state.prefs;
   });
   ipcMain.handle("settings:open", () => { openSettingsWindow(); return true; });
   ipcMain.handle("settings:request", () => { openSettingsWindow(); return true; });
   ipcMain.handle("settings:save", async (event, body) => {
     if (body && typeof body.prefs === "object") {
-      const normalized = presets.normalizePrefs(body.prefs);
+      const normalized = enforceAdminPolicy(body.prefs, state.prefs);
       try {
         const saved = await agentResult("prefs.set", { prefs: normalized });
-        state.prefs = presets.normalizePrefs(saved || normalized);
+        state.prefs = enforceAdminPolicy(saved || normalized, normalized);
         syncLockWindowLevel();
+        broadcast("prefs:updated", state.prefs);
       } catch (e) {}
     }
     return { ok: true, prefs: state.prefs, serverUrl: state.conn.serverUrl || "" };
@@ -780,8 +966,10 @@ function registerIpc() {
   });
   ipcMain.handle("toasts:list", () => state.toasts);
   ipcMain.handle("toasts:clear", async () => {
+    if (toastCapture) toastCapture.clear();
+    state.toasts = [];
     try { return await agentResult("toasts.clear", {}); }
-    catch (e) { state.toasts = []; return true; }
+    catch (e) { return true; }
   });
   ipcMain.handle("system:shutdown", async () => {
     try { return await agentResult("system.shutdown", {}, 30000); }
@@ -815,14 +1003,19 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle("window:set-always-on-top", async (event, value) => {
-    const normalized = presets.normalizePrefs(Object.assign({}, state.prefs, { alwaysOnTop: Boolean(value) }));
+    const normalized = enforceAdminPolicy(
+      Object.assign({}, state.prefs, { alwaysOnTop: Boolean(value) }),
+      state.prefs,
+    );
     try {
       const saved = await agentResult("prefs.set", { prefs: normalized });
-      state.prefs = presets.normalizePrefs(saved || normalized);
+      state.prefs = enforceAdminPolicy(saved || normalized, normalized);
       syncLockWindowLevel();
+      broadcast("prefs:updated", state.prefs);
     } catch (e) {}
     return state.prefs;
   });
+  ipcMain.handle("policy:get", () => clonePolicy());
   ipcMain.handle("connection:reconnect", async () => {
     try { await agentResult("connection.reconnect", {}); return { ok: true }; }
     catch (e) { return { ok: false, error: e.message || "重连失败" }; }
@@ -879,8 +1072,8 @@ app.on("before-quit", () => {
   clearTimeout(noWindowTimer);
   clearTimeout(topmostRevertTimer);
   clearTimeout(settingsRaiseTimer);
-  clearTimeout(coverTimer);
   clearTimeout(lockBlurTimer);
+  try { if (toastCapture) toastCapture.stop(); } catch (e) {}
   try { if (messagePopup) messagePopup.destroy(); } catch (e) {}
   unregisterLockShortcuts();
   stopPowerBlocker();
@@ -901,15 +1094,33 @@ app.on("window-all-closed", () => {
 
 app.whenReady().then(() => {
   if (gotInstanceLock) {
+    loadPolicyCache();
     registerIpc();
+    // Capture Windows notification-center toasts in the UI process. The
+    // native agent stays free of this feature; starting the capture here lets
+    // the lock screen show the current notification center immediately and
+    // follow new toasts while it stays open.
+    toastCapture = new ToastCapture({
+      onItems: (items) => {
+        state.toasts = Array.isArray(items) ? items : [];
+        broadcast("toasts:updated", state.toasts);
+      },
+    });
+    toastCapture.init();
     messagePopup = new MessagePopup({
       preload: PRELOAD_PATH,
-      getAlwaysOnTop: () => Boolean(state.prefs.alwaysOnTop),
       onClosed: () => {
         reportWindowsState();
         maybeQuitIfNoWindowsSoon();
       },
     });
+    const refitLockWindow = () => {
+      if (!lockWindowAlive() || !state.lock.locked) return;
+      try { lockWindow.setBounds(screen.getPrimaryDisplay().bounds); } catch (e) {}
+    };
+    screen.on("display-metrics-changed", refitLockWindow);
+    screen.on("display-added", refitLockWindow);
+    screen.on("display-removed", refitLockWindow);
     startAgentBridge();
   }
 }).catch((e) => {

@@ -97,7 +97,7 @@ $link = @(
   '-static', '-static-libgcc', '-static-libstdc++'
 ) + $objects + @(
   '-o', $exe,
-  '-lwinhttp', '-lws2_32', '-lshell32', '-luser32', '-lgdiplus', '-lgdi32',
+  '-lwinhttp', '-lws2_32', '-liphlpapi', '-lshell32', '-luser32', '-lgdiplus', '-lgdi32',
   '-lole32', '-loleaut32', '-luuid', '-ladvapi32'
 )
 & $cxx @link

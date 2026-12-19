@@ -237,6 +237,7 @@ async function main() {
     assert(typeof hello.hostname === 'string' && hello.hostname.length > 0, 'hello.hostname');
     assert(typeof hello.username === 'string', 'hello.username');
     assert(typeof hello.os === 'string' && hello.os.startsWith('Windows '), 'hello.os');
+    assert(hello.messageAck === true, 'hello.messageAck');
     assert(!Object.prototype.hasOwnProperty.call(hello, 'enrollmentKey'), 'hello without enrollmentKey');
     assert(hello.info && typeof hello.info === 'object', 'hello.info');
     assert(Number.isInteger(hello.info.screens) && hello.info.screens >= 1, 'hello.info.screens');
@@ -257,6 +258,11 @@ async function main() {
         timezone: 'Asia/Shanghai',
         lockNotice: 'Notice text',
         schoolName: 'Test School',
+        lockPersonalization: true,
+        globalWallpaper: {
+          url: '/api/global-wallpaper?v=abc123', version: 'abc123',
+          filename: 'global-wallpaper.png', name: 'Test Wallpaper',
+        },
         webMonitor: { enabled: false, patterns: [] },
         unlockEnabled: true,
         unlockDurationMinutes: 15,
@@ -311,6 +317,10 @@ async function main() {
         assert(msg.data.override === 'lock', 'lock.override');
         assert(msg.data.licenseNotice === 'Notice text', 'lock.licenseNotice');
         assert(msg.data.schoolName === 'Test School', 'lock.schoolName');
+        assert(msg.data.lockPersonalization === true, 'lock.lockPersonalization');
+        assert(msg.data.globalWallpaper && msg.data.globalWallpaper.version === 'abc123',
+          'lock.globalWallpaper');
+        assert(msg.data.serverConfigSynced === true, 'lock.serverConfigSynced');
       } else if (type === 'config') {
         assert(msg.data.unlockEnabled === true, 'config.unlockEnabled');
         assert(msg.data.unlockDurationMinutes === 15, 'config.unlockDurationMinutes');
@@ -332,6 +342,8 @@ async function main() {
       body: 'Hello while unlocked', level: 'info' });
     const messages1 = await ui.waitFor((m) => m.type === 'messages' && Array.isArray(m.data) && m.data.length === 1,
       3000, 'messages snapshot for unlocked message');
+    await waitServer((e) => e.conn === conn1 && e.msg.type === 'message:ack' &&
+      Array.isArray(e.msg.ids) && e.msg.ids.includes(1), 3000, 'message:ack');
     assert(messages1.data[0].id === 1, 'message id');
     assert(messages1.data[0].title === 'Unlocked message', 'message title');
     assert(messages1.data[0].dismissed === false, 'message dismissed initial');
@@ -350,6 +362,10 @@ async function main() {
     const messages2 = await ui.waitFor((m) => m.type === 'messages' && Array.isArray(m.data) && m.data.length === 2,
       3000, 'messages snapshot for locked message');
     assert(messages2.data[1].id === 2, 'locked message id');
+    await sleep(80);
+    const stateWithMessages = JSON.parse(fs.readFileSync(path.join(temp, 'iLockClient', 'state.json'), 'utf8'));
+    assert(Array.isArray(stateWithMessages.messageCache) && stateWithMessages.messageCache.length === 2,
+      'state.json messageCache');
     await sleep(250);
     assert(!ui.all.some((m) => m.type === 'open' && m.target === 'message' && m.message && m.message.id === 2),
       'locked message must not open a popup');
@@ -369,9 +385,14 @@ async function main() {
     assert(clearRpc.ok === true && clearRpc.result && clearRpc.result.ok === true, 'messages.dismiss-all result');
 
     // ------------------------------------------------------ unlock RPC flows
-    ui.send({ type: 'rpc', id: 11, method: 'unlock.request', params: {} });
+    ui.send({ type: 'rpc', id: 11, method: 'unlock.request', params: { reason: '对下答案' } });
     const requestMsg = await waitServer((e) => e.conn === conn1 && e.msg.type === 'unlock:request', 4000, 'unlock:request');
     assert(requestMsg.msg.requestId, 'unlock:request requestId');
+    assert(requestMsg.msg.reason === '对下答案', 'unlock:request reason');
+    conn1.sendJson({ type: 'unlock:request:decision', requestId: requestMsg.msg.requestId,
+      allowed: false, actor: 'admin' });
+    await ui.waitFor((m) => m.type === 'unlock-request:decision' && m.data && m.data.allowed === false,
+      3000, 'unlock-request:decision');
     conn1.sendJson({ type: 'unlock:request:result', requestId: requestMsg.msg.requestId, ok: true,
       message: '已通知老师，请稍候' });
     const requestRpc = await ui.waitFor((m) => m.type === 'rpc-result' && m.id === 11, 3000, 'unlock.request rpc-result');

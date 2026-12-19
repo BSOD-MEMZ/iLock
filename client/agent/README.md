@@ -33,7 +33,8 @@ launch signals the first to open settings via `WM_COPYDATA` and exits.
 Data lives in `%APPDATA%\iLockClient`:
 
 - `state.json` — device credentials, enrollment key, device name, schedule
-  cache, `localUnlock`, legacy `unlockedUntil` and any unknown fields.
+  cache, the last 50 teacher messages (`messageCache`), `localUnlock`, legacy
+  `unlockedUntil` and any unknown fields.
 - `prefs.json` — opaque preference object; the agent only reads `alwaysOnTop`
   and `keepFocus` for the tray.
 - `device.json` — persistent `machineId`.
@@ -62,7 +63,8 @@ Development overrides, matching the old Electron client: `ILOCK_SERVER_URL`,
   Fatal server errors (`auth_invalid` without a key, `enroll_denied`, `disabled`,
   `blocked`, other protocol errors) stop the retry loop and surface the error;
   `auth_invalid` with an available installation key clears stale credentials and
-  re-enrolls.
+  re-enrolls. `NotifyIpInterfaceChange` wakes the connection immediately when a
+  network interface comes back, skipping the remaining reconnect backoff.
 - `schedule.*` — port of `client/src/shared/schedule.js` (weekday sets,
   cross-midnight windows, minute resolution, overrides, `nextChangeAt`). IANA
   names map to Windows time zones via the registry (`TZI` blob and classic
@@ -78,6 +80,9 @@ Development overrides, matching the old Electron client: `ILOCK_SERVER_URL`,
   quality 20–50, interval 400–10000 ms.
 - `config.*`, `util.*`, `system_helpers.*`, `log.*`, `tray.*` — files/paths,
   time/encoding helpers, host info, power commands, logging and tray menu.
+  The agent hides the Windows taskbar while locked (and restores it on unlock or
+  at shutdown), so the Electron lock surface can stay non-topmost and still
+  cover the whole display without hiding ClassIsland-like topmost tools.
 
 Electron is spawned when opening a lock/settings/message window and reused while
 it is running. Snapshots are sent on every UI handshake in the protocol order;
@@ -89,8 +94,11 @@ Unlock attempts/requests are forwarded with generated request IDs and 8 s
 timeouts. Successful password unlocks are applied locally immediately.
 `unlock:accident` stores a local unlock (until the next scheduled lock start),
 syncs it with `unlock:accident`, and clears it when the server confirms the
-device is locked again. Teacher messages are kept in memory (50 maximum), pushed
-to the UI, and shown via a popup only while unlocked.
+device is locked again. Teacher messages are persisted (50 maximum), deduplicated
+by server id, acknowledged to the server, pushed to the UI, and shown via a popup
+only while unlocked. Unlock requests carry the optional reason entered by the
+student; an administrator's rejection is pushed to the lock UI as
+`unlock-request:decision`.
 
 Background toast capture and browser/web monitoring are intentionally not part
 of this pass. The `toasts` snapshot/RPCs and the stored `webMonitor` config are

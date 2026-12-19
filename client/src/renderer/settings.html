@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: file: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self' data:; img-src 'self' data: blob: file: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <meta name="color-scheme" content="light dark">
   <title>iLock 学生端设置</title>
   <link rel="stylesheet" href="vendor/compose-m3e.css">
@@ -16,7 +16,6 @@
         <img class="st-mark" src="icon.svg" alt="" width="40" height="40">
         <div class="st-title">
           <strong>iLock 设置</strong>
-          <span id="st-device-label">本机外观、连接与行为设置</span>
         </div>
       </div>
       <div class="st-status">
@@ -51,6 +50,7 @@
       </nav>
 
       <main class="st-main">
+        <div class="st-note policy-banner hidden" id="policy-banner" role="status"></div>
         <!-- 外观 -->
         <section class="st-panel" data-panel="appearance">
           <div class="st-preview-wrap">
@@ -84,11 +84,11 @@
                         </div>
                       </div>
                       <div class="pv-notif-card" id="pv-card-sys">
-                        <span class="pv-notif-ico"><span class="mi mi-info" style="font-size:11px" aria-hidden="true"></span></span>
+                        <span class="pv-notif-ico"><span class="mi mi-calendar_month" style="font-size:11px" aria-hidden="true"></span></span>
                         <div class="pv-notif-text">
-                          <span class="pv-notif-app">系统通知 · 09:40</span>
-                          <b>新通知会显示在这里</b>
-                          <span>手机 / 系统通知会以同样的卡片样式出现。</span>
+                          <span class="pv-notif-app">日历 · 09:40</span>
+                          <b>17:00 班会</b>
+                          <span>地点：本班教室，请提前整理桌面。</span>
                         </div>
                       </div>
                     </div>
@@ -100,7 +100,6 @@
                 </div>
               </div>
             </div>
-            <p class="st-hint">预览仅供参考，实际效果以锁屏界面为准。学生可以在锁屏界面看到同样的「输入密码解锁」入口。</p>
           </div>
 
           <md-elevated-card class="st-section">
@@ -109,27 +108,22 @@
             <div class="custom-wp hidden" id="custom-wp">
               <div class="st-field inline">
                 <span>自定义图片地址</span>
-                <md-outlined-text-field id="wp-url" type="text" aria-label="自定义图片地址" placeholder="https://... 或 file:///...（也可点击右侧按钮选择本地图片）"></md-outlined-text-field>
+                <md-outlined-text-field id="wp-url" type="text" aria-label="自定义图片地址" placeholder="https://... 或 file:///..."></md-outlined-text-field>
               </div>
               <div class="row">
                 <md-outlined-button class="st-btn ghost sm" id="wp-pick">选择本地图片…</md-outlined-button>
                 <md-filled-tonal-button class="st-btn tonal sm" id="wp-apply">应用地址</md-filled-tonal-button>
               </div>
-              <p class="st-hint">本地图片会复制到学生端数据目录，断开网络也能显示。图片仅用作锁屏壁纸，不会上传到服务器。</p>
             </div>
           </md-elevated-card>
 
           <md-elevated-card class="st-section">
             <h3>主题与质感</h3>
-            <div class="st-field">
-              <span>主题</span>
-              <md-outlined-segmented-button-set id="theme-seg" aria-label="主题">
-                <md-outlined-segmented-button data-v="auto" label="跟随壁纸" selected></md-outlined-segmented-button>
-                <md-outlined-segmented-button data-v="dark" label="深色"></md-outlined-segmented-button>
-                <md-outlined-segmented-button data-v="light" label="浅色"></md-outlined-segmented-button>
-              </md-outlined-segmented-button-set>
-              <p class="st-hint">主题色固定使用壁纸的莫奈取色，并随壁纸自动更新。</p>
-            </div>
+            <md-outlined-segmented-button-set id="theme-seg" aria-label="主题">
+              <md-outlined-segmented-button data-v="auto" label="跟随壁纸" selected></md-outlined-segmented-button>
+              <md-outlined-segmented-button data-v="dark" label="深色"></md-outlined-segmented-button>
+              <md-outlined-segmented-button data-v="light" label="浅色"></md-outlined-segmented-button>
+            </md-outlined-segmented-button-set>
             <div class="sliders">
               <label class="slider-field"><span>壁纸虚化</span><md-slider id="s-blur" min="0" max="24" step="1" aria-label="壁纸虚化"></md-slider><output id="o-blur"></output></label>
               <label class="slider-field"><span>壁纸压暗</span><md-slider id="s-dim" min="0" max="85" step="1" aria-label="壁纸压暗"></md-slider><output id="o-dim"></output></label>
@@ -141,7 +135,6 @@
         <section class="st-panel hidden" data-panel="widgets">
           <md-elevated-card class="st-section">
             <h3>显示在锁屏上的组件</h3>
-            <p class="st-hint">关闭后对应组件不会显示，但不会影响锁定与解锁功能。</p>
             <div class="toggle-list" id="widget-toggles"></div>
           </md-elevated-card>
           <md-elevated-card class="st-section">
@@ -154,7 +147,6 @@
           <md-elevated-card class="st-section">
             <h3>自定义文字</h3>
             <div class="st-field inline">
-              <span>显示在锁屏寄语下方的一句短句（留空则不显示）</span>
               <md-outlined-text-field id="custom-text" type="text" aria-label="自定义短句" placeholder="例如：专注当下，不负时光"></md-outlined-text-field>
             </div>
           </md-elevated-card>
@@ -165,19 +157,17 @@
           <md-elevated-card class="st-section">
             <h3>窗口行为</h3>
             <div class="toggle-line">
-              <span><b>锁定界面置顶显示</b><small>开启后锁屏会覆盖其他软件；关闭后锁屏全屏但不置顶，ClassIsland 等提示可以浮在锁屏上方。</small></span>
+              <span><b>锁定界面置顶显示</b></span>
               <md-switch id="t-always-on-top" aria-label="锁定界面置顶显示"></md-switch>
             </div>
             <div class="toggle-line">
-              <span><b>尽量保持锁屏焦点</b><small>在锁定时阻止 Alt+Tab 等切出（仅尽力而为，不是安全边界）。</small></span>
+              <span><b>尽量保持锁屏焦点</b></span>
               <md-switch id="t-keep-focus" aria-label="尽量保持锁屏焦点"></md-switch>
             </div>
-            <p class="st-hint">按管理员要求，锁定界面全屏显示且默认不置顶，避免遮挡 ClassIsland 等课堂软件；你可以根据需要自行开启置顶。</p>
           </md-elevated-card>
           <md-elevated-card class="st-section">
             <h3>解锁</h3>
             <div class="st-note" id="unlock-note">管理员未开启学生密码解锁。</div>
-            <p class="st-hint">解锁密码由管理员在服务端设置。解锁成功后会通知老师，并按照管理员设置的时长恢复锁定。</p>
           </md-elevated-card>
           <md-elevated-card class="st-section">
             <h3>设备快捷操作</h3>
@@ -185,7 +175,6 @@
               <md-outlined-button class="st-btn ghost sm" id="btn-quick-shutdown">关闭计算机</md-outlined-button>
               <md-outlined-button class="st-btn ghost sm" id="btn-quick-restart">重启计算机</md-outlined-button>
             </div>
-            <p class="st-hint">这些操作会立即执行；如果锁屏中有提示，请确认后再操作。</p>
           </md-elevated-card>
         </section>
 
@@ -195,12 +184,12 @@
             <h3>服务器地址</h3>
             <div class="conn-form">
               <div class="st-field">
-                <span>iLock 服务端地址（例如 http://192.168.1.10:8000）</span>
+                <span>服务器地址</span>
                 <md-outlined-text-field id="conn-url" type="url" aria-label="服务器地址" placeholder="http://192.168.1.10:8000"></md-outlined-text-field>
               </div>
               <div class="st-field">
-                <span>安装密钥（仅在重新登记本机时需要，可留空）</span>
-                <md-outlined-text-field id="conn-enroll-key" type="password" aria-label="安装密钥" placeholder="留空则沿用本机已有登记"></md-outlined-text-field>
+                <span>安装密钥</span>
+                <md-outlined-text-field id="conn-enroll-key" type="password" aria-label="安装密钥" placeholder="可留空"></md-outlined-text-field>
               </div>
             </div>
             <div class="row">
@@ -208,7 +197,6 @@
               <md-outlined-button class="st-btn ghost sm" id="conn-reconnect">立即重连</md-outlined-button>
             </div>
             <p class="st-hint" id="conn-result" role="status"></p>
-            <p class="st-hint">正常安装由服务端生成的安装脚本写入服务器地址；直接启动客户端或更换服务器时，可在这里填写。更换服务器或提示凭证无效时，请填写管理面板「安装学生端」中生成的安装密钥。</p>
           </md-elevated-card>
           <md-elevated-card class="st-section">
             <h3>连接信息</h3>

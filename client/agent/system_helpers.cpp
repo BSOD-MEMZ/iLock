@@ -7,6 +7,34 @@
 #include <cstdio>
 #include <vector>
 
+namespace {
+std::vector<HWND> g_hiddenTaskbars;
+
+bool IsTaskbarClass(const wchar_t* cls) {
+  return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0;
+}
+
+BOOL CALLBACK HideTaskbarProc(HWND hwnd, LPARAM lParam) {
+  wchar_t cls[64] = {0};
+  if (GetClassNameW(hwnd, cls, _countof(cls)) == 0 || !IsTaskbarClass(cls)) return TRUE;
+  if (!IsWindowVisible(hwnd)) return TRUE;
+  ShowWindowAsync(hwnd, SW_HIDE);
+  if (lParam != 0) {
+    if (std::find(g_hiddenTaskbars.begin(), g_hiddenTaskbars.end(), hwnd) == g_hiddenTaskbars.end()) {
+      g_hiddenTaskbars.push_back(hwnd);
+    }
+  }
+  return TRUE;
+}
+
+BOOL CALLBACK ShowTaskbarProc(HWND hwnd, LPARAM lParam) {
+  wchar_t cls[64] = {0};
+  if (GetClassNameW(hwnd, cls, _countof(cls)) == 0 || !IsTaskbarClass(cls)) return TRUE;
+  ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+  return TRUE;
+}
+}  // namespace
+
 HostInfo GetHostInfo() {
   HostInfo info;
   {
@@ -104,6 +132,24 @@ nlohmann::json BuildInfoObject(HWND hwnd, const HostInfo& host) {
   info["freeMemMb"] = freeMb;
   info["totalMemMb"] = totalMb;
   return info;
+}
+
+void SetTaskbarHidden(bool hidden, bool restoreAll) {
+  if (hidden) {
+    // Remember only taskbars that were actually visible so a taskbar the user
+    // had auto-hidden is not forced visible again on unlock.
+    EnumWindows(HideTaskbarProc, 1);
+    return;
+  }
+  if (restoreAll) {
+    g_hiddenTaskbars.clear();
+    EnumWindows(ShowTaskbarProc, 0);
+    return;
+  }
+  for (HWND hwnd : g_hiddenTaskbars) {
+    if (IsWindow(hwnd)) ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+  }
+  g_hiddenTaskbars.clear();
 }
 
 PowerResult RunShutdownCommand(bool restart) {

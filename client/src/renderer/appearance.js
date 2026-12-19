@@ -113,7 +113,7 @@
               if (res && typeof res.seed === "string" && /^#[0-9a-f]{6}$/i.test(res.seed)) extracted = res.seed;
             }
           } catch (e) { /* fall through to the default seed */ }
-          seed = extracted || presets.findWallpaper("aurora").seed || seed;
+          seed = extracted || presets.findWallpaper("main").seed || seed;
           seedCache.set(cacheKey, seed);
         }
         source = "image";
@@ -138,13 +138,15 @@
   }
 
   function applyWallpaper(rootEl, prefs, presets) {
-    const wp = prefs.wallpaper || "preset:aurora";
+    const wp = prefs.wallpaper || "preset:main";
     const bg = rootEl.querySelector(".wallpaper");
     const dim = rootEl.querySelector(".wallpaper-dim");
     if (!bg) return;
     let image = null, css = "";
     if (wp.startsWith("preset:")) {
-      css = presets.findWallpaper(wp.slice(7)).css;
+      const wall = presets.findWallpaper(wp.slice(7));
+      if (wall.image) image = wall.image;
+      else css = wall.css || "";
     } else if (wp.startsWith("custom:")) {
       const url = wp.slice(7);
       if (/^(https?:|file:|data:image\/)/i.test(url)) image = url;

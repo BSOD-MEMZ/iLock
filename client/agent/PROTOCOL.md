@@ -26,7 +26,7 @@ Push/update events use a top-level `type`:
 ```json
 {"type":"info","data":{"version":"0.1.0","serverUrl":"http://…","connected":true,"deviceId":"…","hostname":"…","username":"…","isDev":false,"locked":true}}
 {"type":"conn","data":{"state":"connected","connected":true,"serverUrl":"http://…","error":null}}
-{"type":"lock","data":{"locked":true,"source":"schedule","scheduleName":"晚自习","scheduleEnd":"…","scheduleId":3,"override":null,"overrideUntil":null,"nextChangeAt":"…","nextLocked":false,"licenseNotice":"…","schoolName":"…","scheduleActive":true}}
+{"type":"lock","data":{"locked":true,"source":"schedule","scheduleName":"晚自习","scheduleEnd":"…","scheduleId":3,"override":null,"overrideUntil":null,"nextChangeAt":"…","nextLocked":false,"licenseNotice":"…","schoolName":"…","lockPersonalization":false,"globalWallpaper":null,"serverConfigSynced":true,"scheduleActive":true}}
 {"type":"config","data":{"unlockEnabled":true,"unlockDurationMinutes":15,"unlockPinLength":6}}
 {"type":"prefs","data":{ }}
 {"type":"messages","data":[]}
@@ -35,7 +35,24 @@ Push/update events use a top-level `type`:
 
 `conn.state` is one of `unconfigured`, `connecting`, `connected`, `disconnected`.
 `messages[]` items: `{id, ts, title, body, level, receivedAt, read, dismissed}`.
-`toasts[]` items: `{id, title, body, app, ts, receivedAt}`.
+The agent persists the last 50 messages in `state.json` (`messageCache`), so the
+lock screen still has the latest teacher messages while offline. Incoming
+messages are acknowledged to the server and de-duplicated by `id`; the server
+replays unacknowledged messages after every reconnect.
+
+`unlock-request:decision` (agent → UI) carries the server's response to a
+request that was later rejected by an administrator:
+`{requestId, allowed:false, actor}`. The lock screen can re-enable the request
+button and tell the student the request was not approved.
+`toasts[]` items: `{id, title, body, app, ts, receivedAt}`. The Electron UI process
+captures Windows notification-center toasts itself, so the agent's `toasts` snapshot
+is empty and the UI ignores it when its own capture is available.
+
+`lock.globalWallpaper` is `null` or `{url, version, filename, name}` from the
+server's pushed configuration. `lock.lockPersonalization` disables student-side
+personalization editing in the UI. `lock.serverConfigSynced` is `false` until the
+agent has received a server `welcome`/`config` message; the UI keeps its persisted
+policy cache in that case (useful when the agent starts offline).
 
 Commands:
 
@@ -78,7 +95,7 @@ when its last reported window state had no settings/message windows.
 | method | params | result |
 | --- | --- | --- |
 | `unlock.attempt` | `{password}` | `{ok, error?, unlockUntil?}` |
-| `unlock.request` | `{}` | `{ok, error?, message?}` |
+| `unlock.request` | `{reason?}` | `{ok, error?, message?}` |
 | `unlock.accident` | `{}` | `{ok}` |
 | `unlock.status` | `{}` | `{enabled, durationMinutes, connected, pinLength}` |
 | `prefs.get` | `{}` | current `prefs.json` object |
@@ -123,7 +140,12 @@ one to open settings and exits. The agent itself has no window.
 - A teacher message while locked is stored and pushed via `messages` (it is shown
   by the lock screen itself); while unlocked the agent asks the UI to show the
   message popup. The popup closes itself after its TTL and the UI exits if it then
-  has no windows.
+  has no windows. Messages are persisted in `state.json`; the server queues
+  messages for offline devices and replays them after `welcome`, so a client that
+  reconnects after a network outage immediately receives the schedule/config and
+  all pending messages. The agent advertises `"messageAck": true` in `hello` and
+  sends `{"type":"message:ack","ids":[...]}` after receiving a message; older
+  server versions simply ignore the extra field.
 - If the UI crashes while the screen must be locked, respawn it and send `open
   lock`.
 - Lock state comes from the server when connected, otherwise from the cached
@@ -148,7 +170,7 @@ Electron is never started by an administrator opening the monitor view.
 `%APPDATA%\iLockClient`:
 
 - `state.json`: preserve and update `serverUrl`, `deviceId`, `deviceSecret`,
-  `enrollmentKey`, `deviceName`, `lastScheduleCache`,
+  `enrollmentKey`, `deviceName`, `lastScheduleCache`, `messageCache`,
   `localUnlock` — keep unknown keys when rewriting.
 - `prefs.json`: the complete preferences object (opaque to the agent except
   `alwaysOnTop` and `keepFocus`).

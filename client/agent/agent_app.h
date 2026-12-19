@@ -37,6 +37,8 @@ class AgentApp {
     std::string timezone = "Asia/Shanghai";
     std::string lockNotice;
     std::string schoolName = "iLock 课堂";
+    bool lockPersonalization = false;
+    nlohmann::json globalWallpaper = nullptr;
     bool unlockEnabled = false;
     int unlockDurationMinutes = 15;
     int unlockPinLength = 6;
@@ -97,6 +99,8 @@ class AgentApp {
   void ResolveLaunchConfig(const BootstrapConfig& boot);
   void LoadScheduleCache();
   void LoadLocalUnlock();
+  void LoadMessageCache();
+  void PersistMessages();
   void SetupTray();
 
   // state / files
@@ -129,7 +133,10 @@ class AgentApp {
   void HandleServerMessage(const nlohmann::json& msg);
   void HandleServerError(const std::string& code, const std::string& message);
   void HandleIncomingMessage(const nlohmann::json& msg);
+  void HandleUnlockRequestDecision(const nlohmann::json& msg);
   void HandleRemoteCommand(const nlohmann::json& msg);
+  void StartNetworkWatcher();
+  void StopNetworkWatcher();
   void ApplyServerConfig(const nlohmann::json& cfg, bool updateLock);
   void ApplyServerLockState(const nlohmann::json& state, bool updateLock);
 
@@ -219,6 +226,7 @@ class AgentApp {
   LockState lockState_;
   LockState serverState_;
   bool hasServerState_ = false;
+  bool serverConfigSynced_ = false;
   bool lockInitialized_ = false;
   nlohmann::json lastPublicLock_ = nullptr;
   bool lastPublicLockValid_ = false;
@@ -242,6 +250,7 @@ class AgentApp {
   std::unique_ptr<UiPipe> pipe_;
   std::unique_ptr<UiProcess> uiProcess_;
   std::unique_ptr<TrayIcon> tray_;
+  HANDLE networkWatcher_ = nullptr;
 
   bool uiPipeConnected_ = false;
   bool uiReady_ = false;

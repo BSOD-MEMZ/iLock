@@ -483,6 +483,8 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
     nlohmann::json request = nlohmann::json::object();
     request["type"] = "unlock:request";
     request["requestId"] = requestId;
+    const std::string reason = TrimAscii(ju::String(params, "reason", ""));
+    if (!reason.empty()) request["reason"] = reason;
     if (!connection_ || !connection_->send(request)) {
       KillTimer(hwnd_, TIMER_UNLOCK_REQUEST_TIMEOUT);
       pendingUnlockRequest_ = PendingUnlock{};
@@ -532,6 +534,7 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
       for (auto& item : messages_) {
         if (item.is_object() && item.contains("id") && item["id"] == wanted) item["dismissed"] = true;
       }
+      PersistMessages();
       PushMessages();
     }
     SendRpcOk(id, nlohmann::json{{"ok", true}});
@@ -539,6 +542,7 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
   }
   if (method == "messages.dismiss-all") {
     messages_ = nlohmann::json::array();
+    PersistMessages();
     PushMessages();
     SendRpcOk(id, nlohmann::json{{"ok", true}});
     return;

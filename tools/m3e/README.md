@@ -48,9 +48,11 @@ licence texts under `fonts/`; the app never requests a web font at runtime.
 wallpaper dynamic-color variant) for a seed and returns the full set of
 Material color roles in both light and dark. `monet-node.cjs` uses the same
 package's `QuantizerCelebi` + `Score` to extract a seed from an Electron
-`nativeImage` bitmap. Built-in gradient wallpapers carry a curated `seed` in
-`client/src/shared/presets.js`; custom images are quantized by the main process
-and cached by file path + mtime/size.
+`nativeImage` bitmap. Built-in image wallpapers carry a pre-extracted `seed` in
+`client/src/shared/presets.js`; custom images (and the administrator's global
+wallpaper) are quantized by the main process and cached by file path +
+mtime/size. Because Electron's `nativeImage` does not decode WebP, the admin
+panel converts WebP uploads to PNG in the browser before uploading.
 
 The Material Web components read the same color and shape variables, so their
 buttons, fields, chips, switches, sliders, dialogs, menus and cards sit on the
@@ -83,10 +85,13 @@ every name maps to a PUA codepoint in `compose-m3e.css`. The vendored woff2 is a
 34-glyph subset of
 `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].woff2`.
 Set `--mi-fill: 1` (or `mi-fill`) for the filled Material state used by active
-navigation items. The only hand-authored status-bar icon left is the LineageOS
-WiFi sector (`ic_statusbar_wifi.xml` from AOSP), because Material Symbols'
-`wifi` glyph is arc-and-dot rather than the AOSP fan shape. (The lock screen
-PIN-dot morph uses AOSP vector shapes, not icon glyphs.)
+navigation items. `build.mjs` embeds the subsetted icon font as a `data:` URL in
+the generated server/client `compose-m3e.css` copies, so a lost or slow font
+request can never turn every icon into tofu; the Electron renderer CSPs allow
+`font-src 'self' data:`. The only hand-authored status-bar icon left is the
+LineageOS WiFi sector (`ic_statusbar_wifi.xml` from AOSP), because Material
+Symbols' `wifi` glyph is arc-and-dot rather than the AOSP fan shape. (The lock
+screen PIN-dot morph uses AOSP vector shapes, not icon glyphs.)
 
 The lock-screen clock uses `Google Sans Flex` with `font-variation-settings:
 "ROND" 100`, which is the maximum rounded axis on that variable font. Font

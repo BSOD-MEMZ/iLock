@@ -92,6 +92,18 @@ CREATE TABLE IF NOT EXISTS messages(
     device_ids TEXT,
     delivered INTEGER NOT NULL DEFAULT 0
 );
+
+-- One row per target device. A row stays unacknowledged until the agent
+-- confirms receipt, so messages sent while a client is offline (or while its
+-- WebSocket is silently dead) are replayed as soon as it reconnects.
+CREATE TABLE IF NOT EXISTS message_deliveries(
+    message_id INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    delivered_at TEXT,
+    acked_at TEXT,
+    PRIMARY KEY (message_id, device_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_deliveries_device ON message_deliveries(device_id, message_id);
 """
 
 

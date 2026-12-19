@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import hashlib
 import ipaddress
 import json
 import logging
+import mimetypes
 import os
 import re
 import socket
@@ -94,16 +98,38 @@ class UnlockPasswordBody(BaseModel):
     password: str = Field(default="", max_length=64)
 
 
+class UnlockRequestDecisionBody(BaseModel):
+    action: str
+
+
 class SettingsBody(BaseModel):
     timezone: str | None = None
     lockNotice: str | None = Field(default=None, max_length=200)
     schoolName: str | None = Field(default=None, max_length=60)
+    lockPersonalization: bool | None = None
     unlockDurationMinutes: int | None = None
     offlineTimeoutSeconds: int | None = None
     screenIntervalMs: int | None = None
     screenWidth: int | None = None
     screenQuality: int | None = None
     publicServerUrl: str | None = Field(default=None, max_length=200)
+
+
+class GlobalWallpaperBody(BaseModel):
+    dataUrl: str = Field(max_length=16_000_000)
+    name: str | None = Field(default=None, max_length=120)
+
+
+GLOBAL_WALLPAPER_MAX_BYTES = 8 * 1024 * 1024
+GLOBAL_WALLPAPER_DATA_URL = re.compile(
+    r"^data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)$"
+)
+GLOBAL_WALLPAPER_MAGIC = {
+    "png": (b"\x89PNG\r\n\x1a\n",),
+    "jpg": (b"\xff\xd8\xff",),
+    "gif": (b"GIF87a", b"GIF89a"),
+    "webp": (b"RIFF",),
+}
 
 
 # -------------------------------------------------------------------- helpers
@@ -326,12 +352,26 @@ def create_app(
         return session
 
     # ------------------------------------------------------------- settings
+    def global_wallpaper_path() -> Path | None:
+        name = str(cfg.get("global_wallpaper") or "")
+        if not name:
+            return None
+        candidate = data_dir / name
+        return candidate if candidate.is_file() else None
+
     def settings_public(request: Request) -> dict[str, Any]:
         base = server_base_url(request)
+        wp_path = global_wallpaper_path()
+        wp_rev = str(cfg.get("global_wallpaper_rev") or "")
         return {
             "timezone": cfg.get("timezone"),
             "lockNotice": cfg.get("lock_notice"),
             "schoolName": cfg.get("school_name"),
+            "lockPersonalization": bool(cfg.get("lock_personalization", False)),
+            "globalWallpaperName": str(cfg.get("global_wallpaper_name") or ""),
+            "globalWallpaperVersion": wp_rev if wp_path else "",
+            "globalWallpaperUrl": f"/api/global-wallpaper?v={wp_rev}" if wp_path else "",
+            "globalWallpaperSize": wp_path.stat().st_size if wp_path else 0,
             "unlockDurationMinutes": cfg.get("unlock_duration_minutes"),
             "offlineTimeoutSeconds": cfg.get("offline_timeout_seconds"),
             "screenIntervalMs": cfg.get("screen_interval_ms"),
@@ -509,6 +549,7 @@ def create_app(
             "blocklist": blocklist_public(),
             "enrollment": enrollment_public(request),
             "events": events,
+            "unlockRequests": rt.pending_unlock_requests(),
             "unreadCount": int(unread["c"]) if unread else 0,
             "messages": messages,
         }
@@ -570,6 +611,7 @@ def create_app(
                 pass
             rt.connections.pop(device_id, None)
         db.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+        db.execute("DELETE FROM message_deliveries WHERE device_id = ?", (device_id,))
         await rt.add_event("device_deleted", "学生机记录已删除", f"管理员删除了设备 {row['name']} 的记录。",
                            "info", None, {"actor": session["username"], "name": row["name"]}, notify=False)
         await rt.broadcast_admin({"type": "device_removed", "deviceId": device_id})
@@ -725,6 +767,32 @@ def create_app(
                                       "unreadCount": int(unread["c"]) if unread else 0})
         return {"ok": True}
 
+    # -------------------------------------------------------- unlock requests
+    @app.get("/api/unlock-requests")
+    async def get_unlock_requests(session: dict = Depends(require_admin)):
+        return {"requests": rt.pending_unlock_requests()}
+
+    @app.post("/api/unlock-requests/{event_id}")
+    async def decide_unlock_request(event_id: int, body: UnlockRequestDecisionBody,
+                                    session: dict = Depends(require_admin)):
+        if body.action not in ("allow", "deny"):
+            raise HTTPException(status_code=400, detail="不支持的审批操作")
+        event, error = await rt.resolve_unlock_request(event_id, body.action, session["username"])
+        if error == "not_found":
+            raise HTTPException(status_code=404, detail="解锁申请不存在")
+        if error == "already_handled":
+            raise HTTPException(status_code=409, detail="该申请已处理")
+        if error == "device_missing":
+            raise HTTPException(status_code=409, detail="设备记录不存在")
+        if error == "busy":
+            raise HTTPException(status_code=409, detail="该申请正在处理中")
+        unread = db.query_one("SELECT COUNT(*) AS c FROM events WHERE notify = 1 AND read = 0")
+        return {
+            "ok": True,
+            "request": event,
+            "unreadCount": int(unread["c"]) if unread else 0,
+        }
+
     # ------------------------------------------------------------- messages
     @app.post("/api/messages")
     async def send_message(body: MessageBody, session: dict = Depends(require_admin)):
@@ -790,6 +858,9 @@ def create_app(
         if body.schoolName is not None and body.schoolName.strip() != cfg.get("school_name"):
             cfg.set("school_name", body.schoolName.strip()[:60])
             changed.append("schoolName")
+        if body.lockPersonalization is not None and bool(body.lockPersonalization) != bool(cfg.get("lock_personalization", False)):
+            cfg.set("lock_personalization", bool(body.lockPersonalization))
+            changed.append("lockPersonalization")
         if body.unlockDurationMinutes is not None and body.unlockDurationMinutes != cfg.get("unlock_duration_minutes"):
             if not 1 <= body.unlockDurationMinutes <= 1440:
                 raise HTTPException(status_code=400, detail="解锁时长需在 1~1440 分钟之间")
@@ -834,6 +905,79 @@ def create_app(
             await rt.add_event("settings_updated", "系统设置已更新", "更新项：" + "、".join(changed),
                                "info", None, {"actor": session["username"], "changed": changed}, notify=False)
         return {"settings": settings_public(request), "changed": changed}
+
+    # ------------------------------------------------- global wallpaper
+    @app.get("/api/global-wallpaper")
+    async def get_global_wallpaper():
+        wp_path = global_wallpaper_path()
+        if wp_path is None:
+            raise HTTPException(status_code=404, detail="服务器尚未设置全局壁纸")
+        media_type = mimetypes.guess_type(wp_path.name)[0] or "application/octet-stream"
+        return FileResponse(wp_path, media_type=media_type, headers={"Cache-Control": "no-store"})
+
+    @app.put("/api/global-wallpaper")
+    async def put_global_wallpaper(body: GlobalWallpaperBody, request: Request, session: dict = Depends(require_admin)):
+        match = GLOBAL_WALLPAPER_DATA_URL.match(body.dataUrl.strip())
+        if not match:
+            raise HTTPException(status_code=400, detail="仅支持 PNG / JPEG / WebP / GIF 图片的 data URL")
+        mime_ext = match.group(1).lower()
+        ext = "jpg" if mime_ext in ("jpeg", "jpg") else mime_ext
+        try:
+            raw = base64.b64decode(match.group(2).replace("\r", "").replace("\n", ""), validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(status_code=400, detail="图片数据无效")
+        if not raw:
+            raise HTTPException(status_code=400, detail="图片数据为空")
+        if len(raw) > GLOBAL_WALLPAPER_MAX_BYTES:
+            raise HTTPException(status_code=400, detail="全局壁纸不能超过 8 MB")
+        magics = GLOBAL_WALLPAPER_MAGIC.get(ext, ())
+        if not any(raw.startswith(prefix) for prefix in magics):
+            raise HTTPException(status_code=400, detail="图片内容与声明的格式不一致")
+        if ext == "webp" and len(raw) >= 12 and raw[8:12] != b"WEBP":
+            raise HTTPException(status_code=400, detail="WebP 文件无效")
+        stored = f"global-wallpaper.{ext}"
+        dest = data_dir / stored
+        temp = data_dir / (stored + ".tmp")
+        temp.write_bytes(raw)
+        os.replace(temp, dest)
+        for existing in data_dir.glob("global-wallpaper.*"):
+            if existing != dest and existing.suffix != ".tmp":
+                try:
+                    existing.unlink()
+                except OSError:
+                    pass
+        rev = hashlib.sha256(raw).hexdigest()[:16]
+        display_name = (body.name or "").strip()[:120] or f"全局壁纸.{ext}"
+        cfg.set("global_wallpaper", stored)
+        cfg.set("global_wallpaper_rev", rev)
+        cfg.set("global_wallpaper_name", display_name)
+        await rt.push_config()
+        await rt.add_event(
+            "global_wallpaper_updated", "全局壁纸已更新",
+            f"管理员 {session['username']} 设置了全局锁屏壁纸（{len(raw) // 1024} KB）。",
+            "info", None,
+            {"actor": session["username"], "version": rev, "name": display_name, "size": len(raw)},
+            notify=False,
+        )
+        return {"settings": settings_public(request), "version": rev}
+
+    @app.delete("/api/global-wallpaper")
+    async def delete_global_wallpaper(request: Request, session: dict = Depends(require_admin)):
+        for existing in data_dir.glob("global-wallpaper.*"):
+            try:
+                existing.unlink()
+            except OSError:
+                pass
+        cfg.set("global_wallpaper", "")
+        cfg.set("global_wallpaper_rev", "")
+        cfg.set("global_wallpaper_name", "")
+        await rt.push_config()
+        await rt.add_event(
+            "global_wallpaper_cleared", "全局壁纸已移除",
+            f"管理员 {session['username']} 移除了全局锁屏壁纸，学生端恢复各自的壁纸设置。",
+            "info", None, {"actor": session["username"]}, notify=False,
+        )
+        return {"settings": settings_public(request)}
 
     @app.put("/api/unlock-password")
     async def put_unlock_password(body: UnlockPasswordBody, session: dict = Depends(require_admin)):
@@ -956,6 +1100,7 @@ def create_app(
                 "type": "ready",
                 "serverTime": iso(rt.now()),
                 "devices": devices,
+                "unlockRequests": rt.pending_unlock_requests(),
                 "eventMaxId": int(max_event["m"]) if max_event else 0,
             })
             while True:

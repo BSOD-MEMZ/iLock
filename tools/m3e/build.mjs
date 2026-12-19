@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { copyFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,9 +36,21 @@ const cssOutputs = [
   resolve(root, 'server', 'web', 'vendor', 'compose-m3e.css'),
   resolve(root, 'client', 'src', 'renderer', 'vendor', 'compose-m3e.css'),
 ];
+// Icons are PUA glyphs: if a separate font request is lost, every icon turns
+// into tofu. Inline the small (32 KB) icon font into the generated CSS so it
+// ships with the stylesheet and needs no second network/file request.
+const iconFontFile = resolve(here, 'fonts', 'material-symbols-rounded.woff2');
+const iconFontData = readFileSync(iconFontFile).toString('base64');
+const iconFontRef = /url\("\.\/fonts\/material-symbols-rounded\.woff2"\)/;
+const iconFontDataUri = `url("data:font/woff2;base64,${iconFontData}")`;
+const cssSourceText = readFileSync(cssSource, 'utf8');
+if (!iconFontRef.test(cssSourceText)) {
+  throw new Error('compose-m3e.css no longer has the expected Material Symbols font-face');
+}
+const cssWithEmbeddedIcons = cssSourceText.replace(iconFontRef, iconFontDataUri);
 for (const outfile of cssOutputs) {
   mkdirSync(dirname(outfile), { recursive: true });
-  copyFileSync(cssSource, outfile);
+  writeFileSync(outfile, cssWithEmbeddedIcons);
   console.log(`${outfile}: ${(statSync(outfile).size / 1024).toFixed(1)} KB`);
 }
 

@@ -28,7 +28,7 @@ const want = (name) => !only || only.includes(name);
 const now = Date.now();
 const iso = (ms) => new Date(ms).toISOString();
 const prefs = {
-  wallpaper: 'preset:aurora', wallpaperRev: 0, wallpaperBlur: 0, wallpaperDim: 0.28, theme: 'auto', accent: 'monet',
+  wallpaper: 'preset:main', wallpaperRev: 0, wallpaperBlur: 0, wallpaperDim: 0.28, theme: 'auto', accent: 'monet',
   glass: 0.42, alwaysOnTop: false, keepFocus: true, showSeconds: false, clock24: true, customText: '',
   widgets: { clock: true, date: true, notice: true, lockInfo: true, nextChange: true, messages: true, notifications: true },
 };
@@ -62,12 +62,17 @@ function bridgeInit(data) {
       reset: async () => JSON.parse(JSON.stringify(data.prefs)),
       onUpdated: () => {},
     },
+    policy: {
+      get: async () => JSON.parse(JSON.stringify(data.policy || { personalizationLocked: false, globalWallpaper: null })),
+      onUpdated: () => {},
+    },
     lock: {
       state: async () => JSON.parse(JSON.stringify(lock)),
       unlockStatus: async () => ({ enabled: true, durationMinutes: 15 }),
       onState: () => {},
       attemptUnlock: async (pw) => (pw === '2468' ? { ok: true } : { ok: false, error: '密码不正确，请重试' }),
-      requestUnlock: async () => ({ ok: true, message: '已通知老师，请稍候' }),
+      requestUnlock: async (reason) => ({ ok: true, message: reason ? `已通知老师：${reason}` : '已通知老师，请稍候' }),
+      onRequestDecision: () => {},
     },
     messages: {
       list: async () => (data.empty ? [] : JSON.parse(JSON.stringify(data.messages))),
@@ -225,7 +230,9 @@ try {
         await page.locator('#btn-show-unlock').click();
         await page.waitForTimeout(360);
         await page.locator('#btn-request-unlock').click();
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(350);
+        await page.locator('#request-reason-chips md-filter-chip[data-reason="对下答案"]').click();
+        await page.waitForTimeout(250);
       },
     });
     await renderStatic(browser, {
@@ -238,7 +245,7 @@ try {
   if (want('lock-light')) {
     await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-screen-light', width: 1920, height: 1080, dark: false,
-      data: pageData({ prefs: { ...prefs, wallpaper: 'preset:ink', theme: 'light', wallpaperDim: 0.1 } }),
+      data: pageData({ prefs: { ...prefs, wallpaper: 'preset:card_1506_normal', theme: 'light', wallpaperDim: 0.1 } }),
     });
   }
   if (want('settings')) {
@@ -247,7 +254,7 @@ try {
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/settings.html', name: 'settings-light', width: 1000, height: 760, dark: false,
-      data: pageData({ prefs: { ...prefs, wallpaper: 'preset:ink', theme: 'light', wallpaperDim: 0.1 } }),
+      data: pageData({ prefs: { ...prefs, wallpaper: 'preset:card_1506_normal', theme: 'light', wallpaperDim: 0.1 } }),
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/settings.html', name: 'settings-widgets', width: 1000, height: 760, data: pageData(),
@@ -255,7 +262,7 @@ try {
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-forest', width: 1920, height: 1080,
-      data: pageData({ prefs: { ...prefs, wallpaper: 'preset:forest', accent: 'monet' } }),
+      data: pageData({ prefs: { ...prefs, wallpaper: 'preset:card_164_normal', accent: 'monet' } }),
     });
   }
   if (want('message')) {

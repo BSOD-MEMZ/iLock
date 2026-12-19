@@ -129,7 +129,8 @@ class WsClient:
 
 
 class Device:
-    def __init__(self, srv, name="学生机A", machine_id="MACHINE-A", enrollment_key=None):
+    def __init__(self, srv, name="学生机A", machine_id="MACHINE-A", enrollment_key=None,
+                 message_ack=False):
         hello = {
             "type": "hello",
             "name": name,
@@ -140,6 +141,8 @@ class Device:
             "machineId": machine_id,
             "info": {"screens": 1},
         }
+        if message_ack:
+            hello["messageAck"] = True
         if enrollment_key is not None:
             hello["enrollmentKey"] = enrollment_key
         self.ws = WsClient(srv, "/ws/client")
@@ -323,6 +326,62 @@ def test_unlock_request_notifies_admin_and_rate_limits(server):
     assert res2["ok"] is False and "申请" in res2["error"]
 
 
+def test_unlock_request_reason_and_allow(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers, machine_id="UNLOCK-ALLOW")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    dev.ws.send({"type": "unlock:request", "requestId": "reason-1", "reason": "对下答案"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:result" and m["requestId"] == "reason-1")
+    assert res["ok"] is True
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    ev = next(e for e in st["events"] if e["type"] == "unlock_request")
+    assert ev["data"]["status"] == "pending"
+    assert ev["data"]["reason"] == "对下答案"
+    assert ev["data"]["deviceName"] == "学生机A"
+    assert st["unlockRequests"] and st["unlockRequests"][0]["id"] == ev["id"]
+    pending = httpx.get(f"{server.base}/api/unlock-requests", headers=headers).json()["requests"]
+    assert [e["id"] for e in pending] == [ev["id"]]
+    r = httpx.post(f"{server.base}/api/unlock-requests/{ev['id']}", headers=headers,
+                   json={"action": "allow"})
+    assert r.status_code == 200, r.text
+    updated = r.json()["request"]
+    assert updated["data"]["status"] == "allowed" and updated["read"] is True
+    lock = dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is False)
+    assert lock["state"]["source"] == "manual"
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert not st["unlockRequests"]
+    # An already handled request cannot be approved twice.
+    r = httpx.post(f"{server.base}/api/unlock-requests/{ev['id']}", headers=headers,
+                   json={"action": "deny"})
+    assert r.status_code == 409
+
+
+def test_unlock_request_reason_and_deny(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers, machine_id="UNLOCK-DENY")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    httpx.post(f"{server.base}/api/devices/command", headers=headers,
+               json={"action": "lock", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is True)
+    dev.ws.send({"type": "unlock:request", "requestId": "reason-2", "reason": "回个消息"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:result" and m["requestId"] == "reason-2")
+    assert res["ok"] is True
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    ev = next(e for e in st["events"] if e["type"] == "unlock_request")
+    r = httpx.post(f"{server.base}/api/unlock-requests/{ev['id']}", headers=headers,
+                   json={"action": "deny"})
+    assert r.status_code == 200, r.text
+    assert r.json()["request"]["data"]["status"] == "denied"
+    decision = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:decision")
+    assert decision["allowed"] is False and decision["requestId"] == "reason-2"
+    # Denying does not change the lock state.
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["devices"][0]["lock"]["locked"] is True
+    assert not st["unlockRequests"]
+
+
 def _enroll(server, headers, machine_id="M1", name="学生机A"):
     key = httpx.get(f"{server.base}/api/enrollment", headers=headers).json()["enrollmentKey"]
     return Device(server, name=name, machine_id=machine_id, enrollment_key=key)
@@ -434,6 +493,56 @@ def test_messages_delivery_and_history(server):
     assert hist[0]["title"] == "重要" and hist[0]["delivered"] == 1
 
 
+def test_offline_messages_are_queued_until_reconnect(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers, machine_id="OFFLINE-1")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    secret = dev.secret
+    device_id = dev.id
+    dev.close()
+    time.sleep(0.4)
+    # The device is offline. The message is still accepted and attached to it.
+    r = httpx.post(f"{server.base}/api/messages", headers=headers,
+                   json={"title": "离线消息", "body": "上线后应收到", "level": "important"})
+    assert r.status_code == 200, r.text
+    assert r.json()["delivered"] == 0 and r.json()["queued"] == 1
+
+    # An older client without message acknowledgements still gets the message
+    # on reconnect; a newer one replays it until it acknowledges receipt.
+    for _ in range(2):
+        ws = WsClient(server, "/ws/client")
+        ws.send({"type": "hello", "deviceId": device_id, "secret": secret,
+                 "machineId": "OFFLINE-1", "messageAck": True})
+        welcome = ws.recv(timeout=5)
+        assert welcome["type"] == "welcome" and welcome["deviceId"] == device_id
+        msg = ws.recv_until(lambda m: m["type"] == "message", timeout=5)
+        assert msg["title"] == "离线消息" and msg["body"] == "上线后应收到"
+        assert msg["level"] == "important"
+        if _ == 0:
+            ws.close()
+            time.sleep(0.3)
+        else:
+            ws.send({"type": "message:ack", "ids": [msg["id"]]})
+            time.sleep(0.3)
+            ws.close()
+    time.sleep(0.3)
+    ws = WsClient(server, "/ws/client")
+    ws.send({"type": "hello", "deviceId": device_id, "secret": secret,
+             "machineId": "OFFLINE-1", "messageAck": True})
+    assert ws.recv(timeout=5)["type"] == "welcome"
+    deadline = time.time() + 0.7
+    while time.time() < deadline:
+        try:
+            extra = ws.recv(timeout=max(0.05, deadline - time.time()))
+        except Exception:
+            break
+        assert extra["type"] != "message", extra
+    ws.close()
+    hist = httpx.get(f"{server.base}/api/messages", headers=headers).json()["messages"]
+    assert hist[0]["title"] == "离线消息" and hist[0]["delivered"] == 1
+
+
 def test_admin_ws_screen_streaming(server):
     set_admin_password(server, "admin-pass")
     headers, token = api_login(server)
@@ -493,6 +602,50 @@ def test_settings_and_device_rename_disable(server):
     assert r.status_code == 200
     st = httpx.get(f"{server.base}/api/state", headers=headers).json()
     assert st["devices"] == []
+
+
+def test_global_wallpaper_and_personalization_policy(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers)
+    assert dev.welcome["config"]["lockPersonalization"] is False
+    assert dev.welcome["config"]["globalWallpaper"] is None
+    png = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42Y"
+           "AAAAASUVORK5CYII=")
+    r = httpx.put(f"{server.base}/api/global-wallpaper", headers=headers,
+                  json={"dataUrl": "data:image/png;base64," + png, "name": "校园秋景.png"})
+    assert r.status_code == 200, r.text
+    settings = r.json()["settings"]
+    assert settings["globalWallpaperName"] == "校园秋景.png"
+    assert settings["globalWallpaperVersion"]
+    assert settings["globalWallpaperUrl"].startswith("/api/global-wallpaper")
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and m["config"].get("globalWallpaper"))
+    gw = cfg["config"]["globalWallpaper"]
+    assert gw["version"] == settings["globalWallpaperVersion"]
+    assert gw["url"].startswith("/api/global-wallpaper")
+    assert gw["filename"].startswith("global-wallpaper.")
+    img = httpx.get(f"{server.base}/api/global-wallpaper")
+    assert img.status_code == 200 and img.content.startswith(b"\x89PNG")
+    # Invalid payloads are rejected instead of replacing the current wallpaper.
+    bad = httpx.put(f"{server.base}/api/global-wallpaper", headers=headers,
+                    json={"dataUrl": "data:text/plain;base64,aGVsbG8=", "name": "x"})
+    assert bad.status_code == 400
+    fake = httpx.put(f"{server.base}/api/global-wallpaper", headers=headers,
+                     json={"dataUrl": "data:image/png;base64," + "aGVsbG8=", "name": "x"})
+    assert fake.status_code == 400
+    assert httpx.get(f"{server.base}/api/global-wallpaper").status_code == 200
+    # Personalization lock is part of the same pushed client config.
+    r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"lockPersonalization": True})
+    assert r.status_code == 200 and r.json()["settings"]["lockPersonalization"] is True
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and m["config"].get("lockPersonalization") is True)
+    assert cfg["config"]["lockPersonalization"] is True
+    # Removing the global wallpaper clears the config and makes the public
+    # download endpoint unavailable again.
+    r = httpx.delete(f"{server.base}/api/global-wallpaper", headers=headers)
+    assert r.status_code == 200 and r.json()["settings"]["globalWallpaperUrl"] == ""
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and m["config"].get("globalWallpaper") is None and m["config"]["lockPersonalization"] is True)
+    assert cfg["config"]["lockPersonalization"] is True
+    assert httpx.get(f"{server.base}/api/global-wallpaper").status_code == 404
 
 
 def test_install_scripts(server):

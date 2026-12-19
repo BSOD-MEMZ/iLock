@@ -16,12 +16,6 @@
       <section class="login-hero" aria-labelledby="login-hero-title">
         <span class="login-kicker">iLock Classroom</span>
         <h2 id="login-hero-title" class="m3e-type-display-large-emphasized">把课堂，<br>还给课堂。</h2>
-        <p class="login-lede m3e-type-body-large">让设备安静下来，让注意力回到讲台与书本。教室一体机的锁定、消息与安全，都在一个界面里。</p>
-        <div class="login-feature-row">
-          <span class="login-feature">实时画面</span>
-          <span class="login-feature">定时锁定</span>
-          <span class="login-feature">静默监测</span>
-        </div>
       </section>
 
       <md-elevated-card class="login-card" aria-labelledby="login-title">
@@ -72,6 +66,9 @@
           </md-icon-button>
           <span class="badge hidden" id="bell-badge">0</span>
         </span>
+        <md-icon-button id="btn-desktop-notify" class="desktop-notify" title="开启桌面通知" aria-label="开启桌面通知" aria-pressed="false">
+          <span class="mi mi-desktop_windows" style="font-size:21px" aria-hidden="true"></span>
+        </md-icon-button>
         <button class="profile" id="btn-profile" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu">
           <span class="avatar" id="admin-avatar">A</span>
           <span class="profile-name" id="admin-name">admin</span>
@@ -132,6 +129,7 @@
     </div>
   </div>
 
+  <div id="unlock-request-root" class="unlock-request-root" popover="manual" aria-live="assertive"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
   <div id="modal-root"></div>
   <script src="vendor/material-web.js"></script>

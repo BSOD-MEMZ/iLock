@@ -22,6 +22,10 @@ DEFAULTS: dict[str, Any] = {
     "blocklist_updated_at": "",
     "public_server_url": "",
     "school_name": "iLock 课堂",
+    "lock_personalization": False,
+    "global_wallpaper": "",
+    "global_wallpaper_rev": "",
+    "global_wallpaper_name": "",
     "screen_interval_ms": 1500,
     "screen_width": 480,
     "screen_quality": 42,
@@ -30,7 +34,10 @@ DEFAULTS: dict[str, Any] = {
 }
 
 # Settings that are safe to send to clients (never secrets).
-CLIENT_SETTING_KEYS = ["timezone", "lock_notice", "web_monitor_enabled", "blocklist"]
+CLIENT_SETTING_KEYS = [
+    "timezone", "lock_notice", "web_monitor_enabled", "blocklist",
+    "lock_personalization", "global_wallpaper", "global_wallpaper_rev", "global_wallpaper_name",
+]
 
 
 class Config:

@@ -50,6 +50,9 @@ class DeviceConn:
     unlock_attempts: deque = field(default_factory=lambda: deque(maxlen=32))
     last_state_report: dict | None = None
     lock_since: float = field(default_factory=time.monotonic)
+    # New agents acknowledge teacher messages so the server can replay a
+    # message whose socket send succeeded but never reached the client.
+    message_ack: bool = False
 
 
 @dataclass(eq=False)
@@ -87,6 +90,7 @@ class Runtime:
         self._tamper_seen: dict[str, float] = {}
         self._lock_state_since: dict[str, float] = {}
         self._unlock_request_seen: dict[str, float] = {}
+        self._unlock_resolving: set[int] = set()
         self._unlock_rate: dict[str, list[float]] = defaultdict(list)
         self._accident_seen: dict[str, float] = {}
         self._screen_subs: dict[str, set[AdminConn]] = defaultdict(set)
@@ -103,6 +107,16 @@ class Runtime:
 
     def client_config(self) -> dict[str, Any]:
         schedules = self.list_schedules()
+        global_wallpaper = None
+        stored = str(self.cfg.get("global_wallpaper") or "")
+        if stored and (self.data_dir / stored).is_file():
+            rev = str(self.cfg.get("global_wallpaper_rev") or "")
+            global_wallpaper = {
+                "url": f"/api/global-wallpaper?v={rev}",
+                "version": rev,
+                "filename": stored,
+                "name": str(self.cfg.get("global_wallpaper_name") or stored),
+            }
         return {
             "schedules": [
                 {
@@ -122,6 +136,8 @@ class Runtime:
                 "patterns": list(self.cfg.get("blocklist", []) or []),
             },
             "schoolName": self.cfg.get("school_name", "iLock 课堂"),
+            "lockPersonalization": bool(self.cfg.get("lock_personalization", False)),
+            "globalWallpaper": global_wallpaper,
             "unlockEnabled": bool(self.cfg.get("unlock_password_hash", "")),
             "unlockDurationMinutes": int(self.cfg.get("unlock_duration_minutes", 15) or 15),
             "serverTime": iso(self.now()),
@@ -335,6 +351,83 @@ class Runtime:
             "read": bool(row["read"]),
         }
 
+    def pending_unlock_requests(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Unlock requests awaiting an administrator decision, oldest first."""
+        rows = self.db.query(
+            "SELECT * FROM events WHERE type = 'unlock_request' ORDER BY id DESC LIMIT 200"
+        )
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            event = self.event_public(row)
+            if ((event.get("data") or {}).get("status")) == "pending":
+                out.append(event)
+                if len(out) >= limit:
+                    break
+        out.reverse()
+        return out
+
+    async def update_event(self, event_id: int, data: dict[str, Any] | None = None,
+                           read: bool | None = None) -> dict[str, Any] | None:
+        row = self.db.query_one("SELECT * FROM events WHERE id = ?", (event_id,))
+        if row is None:
+            return None
+        current = self.event_public(row)
+        next_data = data if data is not None else current.get("data")
+        next_read = int(row["read"]) if read is None else (1 if read else 0)
+        self.db.execute(
+            "UPDATE events SET data = ?, read = ? WHERE id = ?",
+            (json.dumps(next_data, ensure_ascii=False) if next_data else None, next_read, event_id),
+        )
+        updated = self.db.query_one("SELECT * FROM events WHERE id = ?", (event_id,))
+        event = self.event_public(updated)
+        unread = self.db.query_one("SELECT COUNT(*) AS c FROM events WHERE notify = 1 AND read = 0")
+        await self.broadcast_admin({
+            "type": "event_updated",
+            "event": event,
+            "unreadCount": int(unread["c"]) if unread else 0,
+        })
+        return event
+
+    async def resolve_unlock_request(self, event_id: int, action: str,
+                                     actor: str = "admin") -> tuple[dict[str, Any] | None, str | None]:
+        """Allow or deny a pending unlock request.
+
+        Returns ``(event, error)`` where ``error`` is one of ``not_found``,
+        ``already_handled``, ``device_missing`` or ``busy``.
+        """
+        row = self.db.query_one("SELECT * FROM events WHERE id = ?", (event_id,))
+        if row is None or row["type"] != "unlock_request":
+            return None, "not_found"
+        event = self.event_public(row)
+        data = dict(event.get("data") or {})
+        if data.get("status") != "pending":
+            return event, "already_handled"
+        if event_id in self._unlock_resolving:
+            return event, "busy"
+        self._unlock_resolving.add(event_id)
+        try:
+            device_id = row["device_id"]
+            if action == "allow":
+                if not device_id or self.get_device_row(device_id) is None:
+                    return event, "device_missing"
+                await self.command("unlock", [device_id], None, actor)
+            else:
+                conn = self.connections.get(device_id) if device_id else None
+                if conn is not None:
+                    await self._send(conn, {
+                        "type": "unlock:request:decision",
+                        "requestId": data.get("requestId"),
+                        "allowed": False,
+                        "actor": actor,
+                    })
+            data["status"] = "allowed" if action == "allow" else "denied"
+            data["resolvedAt"] = iso(self.now())
+            data["resolvedBy"] = actor
+            updated = await self.update_event(event_id, data, True)
+            return updated, None
+        finally:
+            self._unlock_resolving.discard(event_id)
+
     # ----------------------------------------------------------- device hello
     async def register_device(self, ws, hello: dict) -> DeviceConn | str:
         """Register or reconnect a device.
@@ -415,7 +508,8 @@ class Runtime:
                 await old.ws.close(code=4000)
             except Exception:
                 pass
-        conn = DeviceConn(device_id=device_id, ws=ws, ip=ip, version=version)
+        conn = DeviceConn(device_id=device_id, ws=ws, ip=ip, version=version,
+                          message_ack=bool(hello.get("messageAck")))
         self.connections[device_id] = conn
         now_iso = iso(now)
         self.db.execute(
@@ -437,6 +531,9 @@ class Runtime:
                 "config": self.client_config(),
             }
         )
+        # Replay teacher messages that were queued while this device was offline
+        # (or whose earlier send was never acknowledged).
+        await self.flush_pending_messages(conn)
         first_time = row["first_seen"] == now_iso
         await self.add_event(
             "device_online",
@@ -514,6 +611,9 @@ class Runtime:
             return
         if t == "unlock:request":
             await self._handle_unlock_request(conn, msg)
+            return
+        if t == "message:ack":
+            await self._handle_message_ack(conn, msg)
             return
         if t == "web:report":
             await self._handle_web_report(conn, msg)
@@ -600,13 +700,24 @@ class Runtime:
                                     "ok": False, "error": "已向老师发送过申请，请稍候"})
             return
         self._unlock_request_seen[conn.device_id] = now_mono
+        reason = "".join(
+            " " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in str(msg.get("reason") or "")
+        ).strip()[:160]
+        body = f"{row['name']} 在锁屏界面请求解锁。"
+        if reason:
+            body = f"{row['name']} 在锁屏界面请求解锁：{reason}"
         await self.add_event(
             "unlock_request",
             "学生请求解锁",
-            f"{row['name']} 在锁屏界面请求解锁，请确认是否允许。",
+            body,
             "warning",
             conn.device_id,
-            {"requestId": request_id},
+            {
+                "requestId": request_id,
+                "reason": reason or None,
+                "deviceName": row["name"],
+                "status": "pending",
+            },
             notify=True,
         )
         await self._send(conn, {"type": "unlock:request:result", "requestId": request_id,
@@ -887,35 +998,121 @@ class Runtime:
                 results.append({"id": device_id, "ok": sent, "error": None if sent else "发送失败"})
         return results
 
+    async def _refresh_message_delivered(self, message_id: int) -> int:
+        row = self.db.query_one(
+            "SELECT COUNT(*) AS c FROM message_deliveries "
+            "WHERE message_id = ? AND delivered_at IS NOT NULL",
+            (message_id,),
+        )
+        delivered = int(row["c"]) if row else 0
+        self.db.execute("UPDATE messages SET delivered = ? WHERE id = ?", (delivered, message_id))
+        return delivered
+
+    async def flush_pending_messages(self, conn: DeviceConn) -> None:
+        """Deliver teacher messages this device has not confirmed yet."""
+        if conn.message_ack:
+            rows = self.db.query(
+                "SELECT m.id, m.ts, m.title, m.body, m.level FROM message_deliveries d "
+                "JOIN messages m ON m.id = d.message_id "
+                "WHERE d.device_id = ? AND d.acked_at IS NULL ORDER BY m.id LIMIT 200",
+                (conn.device_id,),
+            )
+        else:
+            rows = self.db.query(
+                "SELECT m.id, m.ts, m.title, m.body, m.level FROM message_deliveries d "
+                "JOIN messages m ON m.id = d.message_id "
+                "WHERE d.device_id = ? AND d.delivered_at IS NULL ORDER BY m.id LIMIT 200",
+                (conn.device_id,),
+            )
+        for row in rows:
+            payload = {
+                "type": "message",
+                "id": row["id"],
+                "ts": row["ts"],
+                "title": row["title"],
+                "body": row["body"],
+                "level": row["level"],
+            }
+            if not await self._send(conn, payload):
+                break
+            self.db.execute(
+                "UPDATE message_deliveries SET delivered_at = ? WHERE message_id = ? AND device_id = ?",
+                (iso(self.now()), row["id"], conn.device_id),
+            )
+            await self._refresh_message_delivered(row["id"])
+
+    async def _handle_message_ack(self, conn: DeviceConn, msg: dict) -> None:
+        raw = msg.get("ids")
+        if not isinstance(raw, list):
+            raw = [msg.get("id")]
+        ids = sorted({int(i) for i in raw if str(i).isdigit()})[:200]
+        if not ids:
+            return
+        now_iso = iso(self.now())
+        for message_id in ids:
+            self.db.execute(
+                "UPDATE message_deliveries SET acked_at = ? "
+                "WHERE message_id = ? AND device_id = ? AND acked_at IS NULL",
+                (now_iso, message_id, conn.device_id),
+            )
+
     async def send_message(self, title: str, body: str, level: str, device_ids: list[str] | None,
                            actor: str = "admin") -> dict:
         now = self.now()
         ts = iso(now)
+        if device_ids is None:
+            targets = [
+                row["id"] for row in self.db.query(
+                    "SELECT id FROM devices WHERE disabled = 0 ORDER BY first_seen"
+                )
+            ]
+            stored_ids = None
+        else:
+            wanted = list(dict.fromkeys(str(i) for i in device_ids))
+            targets = []
+            for device_id in wanted:
+                row = self.get_device_row(device_id)
+                if row is not None and not row["disabled"]:
+                    targets.append(device_id)
+            stored_ids = wanted
         cur = self.db.execute(
             "INSERT INTO messages(ts, title, body, level, device_ids, delivered) VALUES (?, ?, ?, ?, ?, 0)",
-            (ts, title, body, level, json.dumps(device_ids) if device_ids else None),
+            (ts, title, body, level, json.dumps(stored_ids) if stored_ids else None),
         )
         msg_id = cur.lastrowid
-        if device_ids is None:
-            conns = list(self.connections.values())
-        else:
-            conns = [self.connections[i] for i in device_ids if i in self.connections]
-        delivered = 0
+        if targets:
+            self.db.executemany(
+                "INSERT OR IGNORE INTO message_deliveries(message_id, device_id) VALUES (?, ?)",
+                [(msg_id, device_id) for device_id in targets],
+            )
         payload = {"type": "message", "id": msg_id, "ts": ts, "title": title, "body": body, "level": level}
-        for conn in conns:
+        for device_id in targets:
+            conn = self.connections.get(device_id)
+            if conn is None:
+                continue
             if await self._send(conn, payload):
-                delivered += 1
-        self.db.execute("UPDATE messages SET delivered = ? WHERE id = ?", (delivered, msg_id))
+                self.db.execute(
+                    "UPDATE message_deliveries SET delivered_at = ? WHERE message_id = ? AND device_id = ?",
+                    (ts, msg_id, device_id),
+                )
+        delivered = await self._refresh_message_delivered(msg_id)
+        queued = max(0, len(targets) - delivered)
+        body_text = f"「{title}」已发送给 {delivered} 台在线学生机"
+        if queued:
+            body_text += f"，另有 {queued} 台将在上线后收到"
+        body_text += f"（操作人：{actor}）。"
         await self.add_event(
             "message_sent",
             "已向学生发送消息",
-            f"「{title}」已发送给 {delivered} 台在线学生机（操作人：{actor}）。",
+            body_text,
             "info",
-            device_ids[0] if device_ids and len(device_ids) == 1 else None,
-            {"messageId": msg_id, "delivered": delivered, "deviceIds": device_ids, "level": level},
+            stored_ids[0] if stored_ids and len(stored_ids) == 1 else None,
+            {"messageId": msg_id, "delivered": delivered, "queued": queued,
+             "deviceIds": device_ids, "level": level},
             notify=False,
         )
-        return {"id": msg_id, "ts": ts, "delivered": delivered, "title": title, "body": body, "level": level}
+        return {"id": msg_id, "ts": ts, "delivered": delivered, "queued": queued,
+                "title": title, "body": body, "level": level}
 
     # ------------------------------------------------------------- unlock pw
     async def clear_overrides(self) -> int:

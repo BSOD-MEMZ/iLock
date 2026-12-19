@@ -58,7 +58,9 @@
 }
 /* Material Symbols Rounded (Apache-2.0), subsetted to the icons used by iLock.
  * Markup names the icon by class (<span class="mi mi-notifications"></span>);
- * the PUA codepoint itself stays in the `.mi-*` rules below. */
+ * the PUA codepoint itself stays in the `.mi-*` rules below.
+ * build.mjs inlines this small font as a data: URL in the vendored copies so
+ * icons never depend on a second request over the classroom network. */
 @font-face {
   font-family: "Material Symbols Rounded";
   font-style: normal;

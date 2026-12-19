@@ -47,10 +47,80 @@ const toasts = [
   { id: 't3', app: '系统', title: '网络连接已恢复', body: '当前网络可以正常使用。', ts: now - 25 * 60 * 1000 },
 ];
 
+/** Inline SVG album covers keep the visual harness offline and deterministic. */
+function svgDataUrl(svg) {
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace(/\s+/g, ' ').trim());
+}
+const coverNight = svgDataUrl(`
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="560" viewBox="0 0 560 560">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#071c2c"/><stop offset=".55" stop-color="#0f3f57"/><stop offset="1" stop-color="#1f6370"/>
+    </linearGradient>
+    <radialGradient id="moon" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#f6f2df"/><stop offset=".75" stop-color="#d8d7b9"/><stop offset="1" stop-color="#aeb79d"/>
+    </radialGradient>
+  </defs>
+  <rect width="560" height="560" fill="url(#bg)"/>
+  <circle cx="398" cy="166" r="88" fill="url(#moon)"/>
+  <circle cx="372" cy="140" r="15" fill="#c8c8ab" opacity=".6"/>
+  <circle cx="430" cy="194" r="22" fill="#c1c3a5" opacity=".45"/>
+  <path d="M0 412 C110 340 190 356 292 402 C392 446 470 394 560 356 V560 H0Z" fill="#061420" opacity=".92"/>
+  <path d="M0 468 C140 414 248 452 360 474 C448 492 512 468 560 448 V560 H0Z" fill="#030b13"/>
+  <g fill="#f6f2df" opacity=".75">
+    <circle cx="92" cy="110" r="2.2"/><circle cx="172" cy="64" r="1.6"/><circle cx="262" cy="122" r="1.8"/>
+    <circle cx="62" cy="244" r="1.8"/><circle cx="196" cy="206" r="1.4"/><circle cx="320" cy="70" r="1.5"/>
+  </g>
+</svg>`);
+const coverEmber = svgDataUrl(`
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="560" viewBox="0 0 560 560">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b0f22"/><stop offset=".5" stop-color="#7d2430"/><stop offset="1" stop-color="#e07838"/>
+    </linearGradient>
+  </defs>
+  <rect width="560" height="560" fill="url(#bg)"/>
+  <circle cx="284" cy="276" r="176" fill="none" stroke="#ffd3a1" stroke-width="3" opacity=".38"/>
+  <circle cx="284" cy="276" r="132" fill="none" stroke="#ffd3a1" stroke-width="2" opacity=".28"/>
+  <circle cx="284" cy="276" r="92" fill="#2b0f22" opacity=".36"/>
+  <path d="M188 330 C232 198 340 168 396 250 C428 300 404 372 344 390 C274 410 214 382 188 330Z" fill="#ffd6a8" opacity=".13"/>
+</svg>`);
+const mediaFixture = {
+  available: true,
+  currentId: 'cloudmusic.exe',
+  sessions: [
+    {
+      id: 'cloudmusic.exe', appId: 'cloudmusic.exe', appName: '网易云音乐',
+      title: '分かっちゃいないね (feat. 花隈千冬)', artist: 'monet', album: '', trackNumber: 0,
+      playbackStatus: 'playing', playing: true,
+      controls: { play: false, pause: true, toggle: true, next: true, previous: true, stop: false, seek: true },
+      timeline: { hasProgress: true, seekable: true, startMs: 0, endMs: 259000, positionMs: now % 259000, capturedAtMs: now },
+      artUrl: coverNight, artSeed: '#1f6370',
+    },
+    {
+      id: 'qqmusic.exe', appId: 'qqmusic.exe', appName: 'QQ音乐',
+      title: '夜曲', artist: '周杰伦', album: '十一月的萧邦', trackNumber: 1,
+      playbackStatus: 'paused', playing: false,
+      controls: { play: true, pause: false, toggle: true, next: true, previous: true, stop: false, seek: false },
+      timeline: { hasProgress: true, seekable: false, startMs: 0, endMs: 226000, positionMs: 154000, capturedAtMs: now },
+      artUrl: coverEmber, artSeed: '#7d2430',
+    },
+    {
+      id: 'Spotify.exe', appId: 'Spotify.exe', appName: 'Spotify',
+      title: 'No timeline from this player', artist: 'Unknown Artist', album: '', trackNumber: 0,
+      playbackStatus: 'paused', playing: false,
+      controls: { play: true, pause: false, toggle: true, next: false, previous: false, stop: false, seek: false },
+      timeline: { hasProgress: false, seekable: false, startMs: 0, endMs: 0, positionMs: 0, capturedAtMs: now },
+      artUrl: null, artSeed: null,
+    },
+  ],
+};
+
 /** Runs inside the browser before any page script. Must stay self-contained. */
 function bridgeInit(data) {
   const lock = data.locked ? data.lockState : { locked: false, source: 'none', schoolName: data.lockState.schoolName, licenseNotice: data.lockState.licenseNotice };
   let messageListener = null;
+  const mediaState = data.mediaState || { sessions: [], currentId: null, available: true };
   const api = {
     app: {
       info: async () => ({ connected: true, serverUrl: 'http://192.168.1.10:8000', deviceId: 'demo', deviceName: 'STUDENT-PC', connState: 'connected', connError: null }),
@@ -79,6 +149,14 @@ function bridgeInit(data) {
       onIncoming: (cb) => { messageListener = cb; }, dismiss: async () => {},
     },
     toasts: { list: async () => (data.empty ? [] : JSON.parse(JSON.stringify(data.toasts))), onUpdated: () => {} },
+    media: {
+      list: async () => JSON.parse(JSON.stringify(mediaState)),
+      command: async (command) => {
+        data.lastMediaCommand = command;
+        return { ok: true, id: command && command.id, action: command && command.action };
+      },
+      onUpdated: () => {},
+    },
     config: { onUpdated: () => {} },
     connection: {
       onState: () => {},
@@ -240,6 +318,41 @@ try {
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-narrow', width: 900, height: 1000, data: pageData(),
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-media', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-media-second', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-page').nth(1).click();
+        await page.waitForTimeout(450);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-media-1366', width: 1366, height: 768,
+      data: pageData({ mediaState: mediaFixture }),
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-media-notimeline', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-page').nth(2).click();
+        await page.waitForTimeout(450);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-media-narrow', width: 900, height: 1000,
+      data: pageData({ mediaState: mediaFixture }),
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-media-light', width: 1920, height: 1080, dark: false,
+      data: pageData({
+        mediaState: mediaFixture,
+        prefs: { ...prefs, wallpaper: 'preset:card_1506_normal', theme: 'light', wallpaperDim: 0.1 },
+      }),
     });
   }
   if (want('lock-light')) {

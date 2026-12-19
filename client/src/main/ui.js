@@ -25,6 +25,7 @@ const presets = require("../shared/presets");
 const { getNetworkStatus } = require("./network");
 const { MessagePopup } = require("./messagePopup");
 const { ToastCapture } = require("./toast");
+const { SmtcMedia } = require("./smtc");
 const system = require("./system");
 const { extractSeedFromBitmap } = require("./vendor/monet-node.cjs");
 const pkg = require("../../package.json");
@@ -54,6 +55,7 @@ const state = {
   prefs: presets.normalizePrefs({}),
   messages: [],
   toasts: [],
+  media: { sessions: [], currentId: null, available: true },
 };
 let messagesInitialized = false;
 
@@ -61,6 +63,7 @@ let lockWindow = null;
 let settingsWindow = null;
 let messagePopup = null;
 let toastCapture = null;
+let smtcMedia = null;
 let quitting = false;
 const monetSeedCache = new Map();
 
@@ -570,10 +573,31 @@ function syncLockWindowLevel() {
 }
 
 // ------------------------------------------------------------ lock window
+function startMediaCapture() {
+  if (!smtcMedia) {
+    smtcMedia = new SmtcMedia({
+      helperPath: path.join(DATA_DIR, "smtc-helper.ps1"),
+      artDir: path.join(DATA_DIR, "media-art"),
+      onUpdate: (snapshot) => {
+        state.media = snapshot;
+        if (!lockWindowAlive()) return;
+        try { lockWindow.webContents.send("media:updated", snapshot); } catch (e) {}
+      },
+    });
+  }
+  smtcMedia.start();
+}
+
+function stopMediaCapture() {
+  if (smtcMedia) smtcMedia.stop();
+  state.media = smtcMedia ? smtcMedia.getState() : { sessions: [], currentId: null, available: false };
+}
+
 function createLockWindow() {
   if (lockWindowAlive()) return;
   clearNoWindowWatch();
   const bounds = screen.getPrimaryDisplay().bounds;
+  startMediaCapture();
   if (toastCapture) toastCapture.refresh();
   lockWindow = new BrowserWindow({
     x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
@@ -657,6 +681,7 @@ function createLockWindow() {
     clearTimeout(lockBlurTimer);
     stopPowerBlocker();
     unregisterLockShortcuts();
+    stopMediaCapture();
     if (settingsWindowAlive()) {
       try { settingsWindow.setAlwaysOnTop(false); settingsWindow.setSkipTaskbar(false); } catch (e) {}
     }
@@ -971,6 +996,11 @@ function registerIpc() {
     try { return await agentResult("toasts.clear", {}); }
     catch (e) { return true; }
   });
+  ipcMain.handle("media:list", () => state.media);
+  ipcMain.handle("media:command", async (event, command) => {
+    if (!smtcMedia) return { ok: false, error: "媒体服务尚未就绪" };
+    return smtcMedia.command(command && typeof command === "object" ? command : {});
+  });
   ipcMain.handle("system:shutdown", async () => {
     try { return await agentResult("system.shutdown", {}, 30000); }
     catch (e) { return { ok: false, error: e.message || "关机失败" }; }
@@ -1074,6 +1104,7 @@ app.on("before-quit", () => {
   clearTimeout(settingsRaiseTimer);
   clearTimeout(lockBlurTimer);
   try { if (toastCapture) toastCapture.stop(); } catch (e) {}
+  try { if (smtcMedia) smtcMedia.stop(); } catch (e) {}
   try { if (messagePopup) messagePopup.destroy(); } catch (e) {}
   unregisterLockShortcuts();
   stopPowerBlocker();

@@ -9,6 +9,11 @@
   const A = window.ILockAppearance;
   const monet = window.ILockMonet;
   const pinLib = window.ILockPinShapes;
+  const reduceMotion = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const MOTION = {
+    enter: "cubic-bezier(0.05, 0.7, 0.1, 1)",
+    exit: "cubic-bezier(0.3, 0, 0.8, 0.15)",
+  };
 
   // Exact LineageOS 22.2 core/res/res/drawable/ic_wifi_signal_<level>.xml paths.
   // The status bar uses the AOSP filled-sector Wi-Fi fan with a level-specific
@@ -22,6 +27,7 @@
 
   const el = {
     root: $("#lock-root"),
+    lockLayout: $(".lock-layout"),
     wallpaper: $("#wallpaper"),
     wallpaperDim: $("#wallpaper-dim"),
     statusNetwork: $("#status-network"),
@@ -105,6 +111,34 @@
     dismissedToasts: new Set(),
     unlockCloseTimer: null,
   };
+
+  // The clock and glance cards become direct unlock-drag surfaces only while
+  // the primary pane has no scroll range left, so normal scrolling on short
+  // displays is never stolen.
+  function updatePrimaryFitState() {
+    const primary = $(".lock-primary");
+    const main = $(".lock-main");
+    if (!primary || !main) return;
+    const primaryStyle = getComputedStyle(primary);
+    const mainStyle = getComputedStyle(main);
+    const primaryScrolls = (primaryStyle.overflowY === "auto" || primaryStyle.overflowY === "scroll") &&
+      primary.scrollHeight > primary.clientHeight + 1;
+    const mainScrolls = (mainStyle.overflowY === "auto" || mainStyle.overflowY === "scroll") &&
+      main.scrollHeight > main.clientHeight + 1;
+    // Narrow layouts scroll the whole main column instead of the left pane;
+    // both must have no range before the clock/glance area can claim touch.
+    el.root.classList.toggle("primary-fits", !primaryScrolls && !mainScrolls);
+  }
+  function observePrimaryFit() {
+    const main = $(".lock-main");
+    if (!main || typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(updatePrimaryFitState);
+    observer.observe(main);
+    for (const node of main.querySelectorAll(".lock-primary, .lock-notifications, .clock-wrap, .media-carousel, .lock-glance")) {
+      observer.observe(node);
+    }
+    updatePrimaryFitState();
+  }
 
   // ------------------------------------------------------------ appearance
   function applyPrefs(prefs) {
@@ -365,6 +399,14 @@
   const PIN_SLOT_COUNT = 6;
   const PIN_MAX_LENGTH = 64;
 
+  const unlockGesture = {
+    track: null,
+    animating: false,
+    animations: [],
+    token: 0,
+    suppressClickUntil: 0,
+  };
+
   function canUsePassword() {
     return Boolean(state.lock.locked && state.unlock.enabled);
   }
@@ -550,18 +592,7 @@
     if (shake) shakeBouncer();
     focusUnlockInput();
   }
-  function openUnlockForm() {
-    if (!canUsePassword()) return;
-    clearTimeout(state.unlockCloseTimer);
-    state.unlockFormOpen = true;
-    el.btnShowUnlock.classList.add("hidden");
-    el.unlockForm.classList.remove("hidden");
-    el.unlockForm.classList.remove("open");
-    void el.unlockForm.offsetWidth;
-    el.root.classList.add("bouncer-open");
-    requestAnimationFrame(() => {
-      if (state.unlockFormOpen) el.unlockForm.classList.add("open");
-    });
+  function resetUnlockFormContent() {
     state.pinShapes = shufflePinShapes();
     el.unlockMsg.textContent = "";
     el.unlockMsg.classList.remove("ok", "error");
@@ -571,18 +602,36 @@
     setUnlockVerifying(false);
     renderPinDotsStatic(0);
     resetRequestUnlockButton();
+  }
+  function openUnlockForm() {
+    if (!canUsePassword()) return;
+    if (unlockGesture.track || unlockGesture.animating) return;
+    clearTimeout(state.unlockCloseTimer);
+    state.unlockFormOpen = true;
+    el.btnShowUnlock.classList.add("hidden");
+    unlockGesture.token += 1;
+    clearUnlockGestureVisuals();
+    el.unlockForm.classList.remove("hidden", "dragging");
+    el.unlockForm.classList.remove("open");
+    void el.unlockForm.offsetWidth;
+    el.root.classList.add("bouncer-open");
+    resetUnlockFormContent();
+    requestAnimationFrame(() => {
+      if (state.unlockFormOpen) el.unlockForm.classList.add("open");
+    });
     setTimeout(focusUnlockInput, 40);
   }
   function closeUnlockForm() {
     const wasOpen = state.unlockFormOpen;
     if (state.requestReasonOpen) closeReasonDialog();
+    abortUnlockGesture();
     state.unlockFormOpen = false;
     clearTimeout(state.unlockCloseTimer);
     if (el.unlockForm) {
-      el.unlockForm.classList.remove("open");
+      el.unlockForm.classList.remove("open", "dragging");
       if (!wasOpen) el.unlockForm.classList.add("hidden");
     }
-    el.root.classList.remove("bouncer-open");
+    el.root.classList.remove("bouncer-open", "unlock-dragging");
     if (el.unlockInput) el.unlockInput.value = "";
     state.pinValue = "";
     state.requestPending = false;
@@ -597,6 +646,235 @@
       }, 340);
     }
   }
+  // ------------------------------------------------- unlock swipe (touch)
+  // The primary bouncer is uncovered by dragging the lock screen upward. Only
+  // transform and opacity change while the finger is down, and the backdrop
+  // blur stays off until the motion has settled, so touch frames stay cheap on
+  // integrated classroom hardware. The bottom footer is always a drag target;
+  // other content is draggable when it is not vertically scrollable.
+  function clearUnlockGestureVisuals() {
+    for (const animation of unlockGesture.animations) {
+      try { animation.cancel(); } catch (e) {}
+    }
+    unlockGesture.animations = [];
+    unlockGesture.animating = false;
+    if (el.lockLayout) {
+      el.lockLayout.style.transform = "";
+      el.lockLayout.style.opacity = "";
+    }
+    if (el.bouncerContent) {
+      el.bouncerContent.style.transform = "";
+      el.bouncerContent.style.opacity = "";
+    }
+    if (el.unlockBackdrop) el.unlockBackdrop.style.opacity = "";
+    el.unlockForm.classList.remove("dragging");
+    el.root.classList.remove("unlock-dragging");
+  }
+  function releaseUnlockPointerCapture(track) {
+    if (!track || track.pointerId == null) return;
+    const target = track.captureTarget;
+    if (!target) return;
+    try {
+      if (target.hasPointerCapture(track.pointerId)) target.releasePointerCapture(track.pointerId);
+    } catch (e) {}
+  }
+  function abortUnlockGesture() {
+    unlockGesture.token += 1;
+    const track = unlockGesture.track;
+    unlockGesture.track = null;
+    releaseUnlockPointerCapture(track);
+    clearUnlockGestureVisuals();
+  }
+  function findVerticalScroller(node) {
+    let current = node;
+    while (current && current !== el.root) {
+      if (current.nodeType === 1) {
+        const style = getComputedStyle(current);
+        if ((style.overflowY === "auto" || style.overflowY === "scroll") &&
+            current.scrollHeight > current.clientHeight + 1) return true;
+      }
+      current = current.parentElement;
+    }
+    return false;
+  }
+  function canStartUnlockSwipe(target) {
+    if (!state.lock.locked || !canUsePassword() || state.unlockFormOpen) return false;
+    if (state.requestReasonOpen || unlockGesture.track || unlockGesture.animating) return false;
+    if (el.powerOverlay && !el.powerOverlay.classList.contains("hidden")) return false;
+    if (!(target instanceof Element)) return false;
+    if (target.closest(".bouncer, .request-reason, .toast-stack, .idle-bar, .notif-card, [data-no-unlock-swipe]")) return false;
+    if (target.closest("input, textarea, select, label, md-dialog, md-menu, md-switch, md-slider, md-outlined-text-field, md-chip-set, md-filter-chip")) return false;
+    const button = target.closest("button, a");
+    if (button) {
+      if (button.id !== "btn-show-unlock" || button.disabled) return false;
+    }
+    if (findVerticalScroller(target)) return false;
+    return true;
+  }
+  function prepareUnlockFormForDrag() {
+    clearTimeout(state.unlockCloseTimer);
+    if (state.requestReasonOpen) closeReasonDialog();
+    el.unlockForm.classList.remove("hidden", "open");
+    el.unlockForm.classList.add("dragging");
+    resetUnlockFormContent();
+  }
+  function updateUnlockDragVisual(track, clientY) {
+    const p = Math.min(1, Math.max(0, -(clientY - track.startY) / track.openDist));
+    track.progress = p;
+    if (el.lockLayout) {
+      el.lockLayout.style.transform = `translate3d(0, ${(-p * 18).toFixed(2)}px, 0) scale(${(1 - p * 0.012).toFixed(4)})`;
+      el.lockLayout.style.opacity = (1 - p * 0.78).toFixed(3);
+    }
+    if (el.unlockBackdrop) el.unlockBackdrop.style.opacity = Math.min(1, p * 1.12).toFixed(3);
+    if (el.bouncerContent) {
+      el.bouncerContent.style.transform = `translate3d(0, ${((1 - p) * 200).toFixed(2)}px, 0) scale(${(0.97 + p * 0.03).toFixed(4)})`;
+      el.bouncerContent.style.opacity = Math.min(1, p * 1.6).toFixed(3);
+    }
+  }
+  function unlockDragVelocity(track) {
+    const samples = track.samples || [];
+    if (samples.length < 2) return 0;
+    const first = samples[0];
+    const last = samples[samples.length - 1];
+    const dt = last.t - first.t;
+    if (dt < 1) return 0;
+    return (last.y - first.y) / dt;
+  }
+  function finishUnlockDrag(track, cancelled) {
+    releaseUnlockPointerCapture(track);
+    unlockGesture.suppressClickUntil = performance.now() + 400;
+    const velocity = unlockDragVelocity(track);
+    const progress = track.progress || 0;
+    const shouldOpen = !cancelled &&
+      (progress >= 0.34 || (progress > 0.05 && velocity < -0.55));
+    const remaining = Math.max(0, 1 - progress);
+    const duration = reduceMotion ? 1 : Math.max(90, Math.min(320,
+      (shouldOpen ? 120 + remaining * 200 : 180) - Math.min(60, Math.abs(velocity) * 70)));
+    const lockFrom = el.lockLayout.style.transform || "translate3d(0, 0, 0) scale(1)";
+    const lockOpacityFrom = el.lockLayout.style.opacity || "1";
+    const contentFrom = el.bouncerContent.style.transform || "translate3d(0, 200px, 0) scale(0.97)";
+    const contentOpacityFrom = el.bouncerContent.style.opacity || "0";
+    const backdropFrom = el.unlockBackdrop.style.opacity || "0";
+    const easing = shouldOpen ? MOTION.enter : MOTION.exit;
+    const lockTo = shouldOpen ? "translate3d(0, -18px, 0) scale(0.988)" : "translate3d(0, 0, 0) scale(1)";
+    const lockOpacityTo = shouldOpen ? "0" : "1";
+    const contentTo = shouldOpen ? "translate3d(0, 0, 0) scale(1)" : "translate3d(0, 190px, 0) scale(0.97)";
+    const contentOpacityTo = shouldOpen ? "1" : "0";
+    const backdropTo = shouldOpen ? "1" : "0";
+
+    unlockGesture.animating = true;
+    const token = ++unlockGesture.token;
+    try {
+      unlockGesture.animations = [
+        el.lockLayout.animate(
+          [{ transform: lockFrom, opacity: lockOpacityFrom }, { transform: lockTo, opacity: lockOpacityTo }],
+          { duration, easing, fill: "forwards" },
+        ),
+        el.bouncerContent.animate(
+          [{ transform: contentFrom, opacity: contentOpacityFrom }, { transform: contentTo, opacity: contentOpacityTo }],
+          { duration, easing, fill: "forwards" },
+        ),
+        el.unlockBackdrop.animate(
+          [{ opacity: backdropFrom }, { opacity: backdropTo }],
+          { duration, easing, fill: "forwards" },
+        ),
+      ];
+    } catch (e) {
+      unlockGesture.animations = [];
+    }
+    let settled = false;
+    const finish = () => {
+      if (settled || token !== unlockGesture.token) return;
+      settled = true;
+      if (shouldOpen) {
+        state.unlockFormOpen = true;
+        el.unlockForm.classList.add("open");
+        el.root.classList.add("bouncer-open");
+        el.btnShowUnlock.classList.add("hidden");
+        clearUnlockGestureVisuals();
+        setTimeout(focusUnlockInput, 30);
+      } else {
+        clearUnlockGestureVisuals();
+        closeUnlockForm();
+      }
+    };
+    if (unlockGesture.animations.length) {
+      Promise.allSettled(unlockGesture.animations.map((animation) => animation.finished)).then(finish, finish);
+    }
+    setTimeout(finish, duration + 220);
+  }
+  function handleUnlockPointerDown(event) {
+    if (event.button > 0) return;
+    if (!canStartUnlockSwipe(event.target)) return;
+    unlockGesture.track = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      mode: "pending",
+      moved: false,
+      captureTarget: event.target instanceof Element ? event.target : null,
+      fromFooter: Boolean(event.target.closest && event.target.closest(".lock-foot")),
+      openDist: 200,
+      progress: 0,
+      samples: [],
+      lastX: event.clientX,
+      lastY: event.clientY,
+      lastT: performance.now(),
+    };
+  }
+  function handleUnlockPointerMove(event) {
+    const track = unlockGesture.track;
+    if (!track || track.pointerId !== event.pointerId) return;
+    const now = performance.now();
+    const dx = event.clientX - track.startX;
+    const dy = event.clientY - track.startY;
+    if (track.mode === "pending") {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      track.moved = true;
+      if (Math.abs(dx) > Math.abs(dy) * 1.1 || dy > 8) {
+        track.mode = "ignored";
+        if (track.fromFooter) unlockGesture.suppressClickUntil = now + 350;
+        return;
+      }
+      if (dy < -8 && Math.abs(dy) >= Math.abs(dx) * 1.05) {
+        track.mode = "dragging";
+        track.openDist = Math.min(280, Math.max(140, window.innerHeight * 0.24));
+        track.samples = [{ y: event.clientY, t: now }];
+        track.lastX = event.clientX;
+        track.lastY = event.clientY;
+        track.lastT = now;
+        unlockGesture.suppressClickUntil = now + 400;
+        prepareUnlockFormForDrag();
+        el.root.classList.add("unlock-dragging");
+        // Touch already has implicit capture on its pointerdown target.
+        if (track.captureTarget && event.pointerType !== "touch") {
+          try { track.captureTarget.setPointerCapture(event.pointerId); } catch (e) {}
+        }
+        updateUnlockDragVisual(track, event.clientY);
+        if (event.cancelable) event.preventDefault();
+      }
+      return;
+    }
+    if (track.mode !== "dragging") return;
+    if (event.cancelable) event.preventDefault();
+    track.samples.push({ y: event.clientY, t: now });
+    while (track.samples.length > 2 && now - track.samples[0].t > 130) track.samples.shift();
+    track.lastX = event.clientX;
+    track.lastY = event.clientY;
+    track.lastT = now;
+    updateUnlockDragVisual(track, event.clientY);
+  }
+  function handleUnlockPointerUp(event) {
+    const track = unlockGesture.track;
+    if (!track || track.pointerId !== event.pointerId) return;
+    unlockGesture.track = null;
+    if (track.mode !== "dragging") {
+      if (track.moved && track.fromFooter) unlockGesture.suppressClickUntil = performance.now() + 350;
+      return;
+    }
+    finishUnlockDrag(track, event.type === "pointercancel");
+  }
+
   function resetRequestUnlockButton() {
     if (!el.btnRequestUnlock) return;
     el.btnRequestUnlock.disabled = false;
@@ -825,30 +1103,47 @@
     }
 
     item.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || track) return;
+      if (e.button > 0 || track || item._notifDismissing) return;
+      if (item._notifAnim) {
+        try { item._notifAnim.cancel(); } catch (err) {}
+        item._notifAnim = null;
+        item.style.transform = "";
+        item.style.opacity = "";
+      }
       track = {
-        id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(),
-        dx: 0, dy: 0, dragging: false, width: item.getBoundingClientRect().width,
+        id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp,
+        dx: 0, dy: 0, dragging: false,
+        width: item.getBoundingClientRect().width,
+        samples: [{ x: e.clientX, t: e.timeStamp }],
       };
     });
     item.addEventListener("pointermove", (e) => {
       if (!track || e.pointerId !== track.id) return;
-      track.dx = e.clientX - track.x;
-      track.dy = e.clientY - track.y;
+      const dx = e.clientX - track.x;
+      const dy = e.clientY - track.y;
       if (!track.dragging) {
-        if (Math.abs(track.dy) > 10 && Math.abs(track.dy) >= Math.abs(track.dx)) {
-          track = null; // let the notification list scroll vertically
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dy) > Math.abs(dx) * 1.1) {
+          track = null; // hand the vertical gesture to the notification list
           return;
         }
-        if (Math.abs(track.dx) < 8 || Math.abs(track.dx) < Math.abs(track.dy) * 1.15) return;
+        if (Math.abs(dx) < Math.abs(dy) * 1.1) return;
         track.dragging = true;
+        track.width = Math.max(1, track.width);
+        if (e.pointerType !== "touch") {
+          try { item.setPointerCapture(e.pointerId); } catch (err) {}
+        }
         item.classList.add("swiping");
-        try { item.setPointerCapture(e.pointerId); } catch (err) {}
       }
-      e.preventDefault();
-      const progress = Math.min(1, Math.abs(track.dx) / Math.max(1, track.width));
-      item.style.transform = `translateX(${track.dx}px)`;
-      item.style.opacity = String(1 - progress * 0.45);
+      if (e.cancelable) e.preventDefault();
+      track.dx = dx;
+      track.dy = dy;
+      // Direct manipulation: the card sits exactly under the finger.
+      item.style.transform = `translate3d(${dx}px, 0, 0)`;
+      const progress = Math.min(1, Math.abs(dx) / track.width);
+      item.style.opacity = String(1 - progress * 0.62);
+      track.samples.push({ x: e.clientX, t: e.timeStamp });
+      while (track.samples.length > 2 && e.timeStamp - track.samples[0].t > 100) track.samples.shift();
     });
     const endTrack = (e, cancelled) => {
       if (!track || e.pointerId !== track.id) return;
@@ -858,36 +1153,67 @@
       try {
         if (item.hasPointerCapture(e.pointerId)) item.releasePointerCapture(e.pointerId);
       } catch (err) {}
+      suppressClickUntil = performance.now() + 360;
       item.classList.remove("swiping");
-      suppressClickUntil = performance.now() + 380;
-      const dt = Math.max(1, performance.now() - t.t);
-      const threshold = Math.max(72, t.width * 0.32);
-      const dismissNow = !cancelled && (Math.abs(t.dx) >= threshold || Math.abs(t.dx / dt) > 0.55);
+
+      const samples = t.samples;
+      let velocity = 0;
+      if (samples.length > 1) {
+        const first = samples[0];
+        const last = samples[samples.length - 1];
+        const dt = last.t - first.t;
+        if (dt > 0) velocity = (last.x - first.x) / dt;
+      }
+      const width = Math.max(1, t.width);
+      const projected = t.dx + velocity * 150;
+      const threshold = Math.max(72, width * 0.3);
+      const dismissNow = !cancelled &&
+        (Math.abs(projected) > threshold || (Math.abs(velocity) > 0.6 && Math.abs(t.dx) > 24));
       if (dismissNow) {
-        const direction = Math.sign(t.dx) || 1;
+        const direction = Math.sign(projected) || 1;
+        const destination = direction * (width + 96);
+        const speed = Math.max(Math.abs(velocity), 0.75);
+        const distance = Math.max(1, Math.abs(destination - t.dx));
+        const duration = reduceMotion ? 1 : Math.min(260, Math.max(140, distance / speed));
+        item._notifDismissing = true;
         const anim = item.animate([
-          { transform: `translateX(${t.dx}px)`, opacity: item.style.opacity || "1" },
-          { transform: `translateX(${direction * (t.width + 96)}px)`, opacity: "0" },
-        ], { duration: 190, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" });
+          { transform: `translate3d(${t.dx}px, 0, 0)`, opacity: item.style.opacity || "1" },
+          { transform: `translate3d(${destination}px, 0, 0)`, opacity: "0" },
+        ], { duration, easing: MOTION.exit, fill: "forwards" });
+        item._notifAnim = anim;
         let done = false;
         const runDismiss = () => {
           if (done) return;
           done = true;
           if (typeof dismiss === "function") dismiss();
         };
-        Promise.resolve(anim.finished).then(runDismiss).catch(runDismiss);
-        setTimeout(runDismiss, 230);
+        Promise.resolve(anim.finished).then(runDismiss, runDismiss);
+        setTimeout(runDismiss, duration + 90);
         return;
       }
       const anim = item.animate([
-        { transform: `translateX(${t.dx}px)`, opacity: item.style.opacity || "1" },
-        { transform: "translateX(0px)", opacity: "1" },
-      ], { duration: 200, easing: "cubic-bezier(0.05, 0.7, 0.1, 1)" });
-      anim.onfinish = () => { item.style.transform = ""; item.style.opacity = ""; };
+        { transform: `translate3d(${t.dx}px, 0, 0)`, opacity: item.style.opacity || "1" },
+        { transform: "translate3d(0, 0, 0)", opacity: 1 },
+      ], { duration: reduceMotion ? 1 : 230, easing: MOTION.enter, fill: "none" });
+      item._notifAnim = anim;
+      const settle = () => {
+        if (item._notifAnim === anim) {
+          item._notifAnim = null;
+          item.style.transform = "";
+          item.style.opacity = "";
+        }
+      };
+      Promise.resolve(anim.finished).then(settle, settle);
     };
     item.addEventListener("pointerup", (e) => endTrack(e, false));
     item.addEventListener("pointercancel", (e) => endTrack(e, true));
-    item.addEventListener("lostpointercapture", (e) => { if (track && e.pointerId === track.id) endTrack(e, true); });
+    // Touch already has implicit capture on the pressed child.  When we move
+    // that capture up to the card, Chromium announces the old target's loss;
+    // it bubbles here and must not be mistaken for losing the drag itself.
+    item.addEventListener("lostpointercapture", (e) => {
+      if (e.target !== item) return;
+      if (track && e.pointerId === track.id) endTrack(e, true);
+    });
   }
 
   // ------------------------------------------------------------ notification visibility
@@ -1052,6 +1378,12 @@
 
   // ------------------------------------------------------------ input / events
   renderPinDotsStatic(0);
+  el.btnShowUnlock.addEventListener("click", (event) => {
+    if (performance.now() < unlockGesture.suppressClickUntil) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
   el.btnShowUnlock.addEventListener("click", () => {
     if (state.unlock.enabled) openUnlockForm();
     else requestUnlockFromFooter();
@@ -1100,6 +1432,33 @@
   el.unlockInput.addEventListener("input", handleUnlockValueChange);
   el.btnOpenSettings.addEventListener("click", () => api.settings.request());
   el.idleSettings.addEventListener("click", () => api.settings.request());
+
+  window.addEventListener("pointerdown", handleUnlockPointerDown);
+  window.addEventListener("pointermove", handleUnlockPointerMove, { passive: false });
+  window.addEventListener("pointerup", handleUnlockPointerUp, true);
+  window.addEventListener("pointercancel", handleUnlockPointerUp, true);
+  // touch-action: auto leaves the clock inside a scroll container, and
+  // Chromium can start a native pan before our pointer handler sees the
+  // upward motion.  Claiming the vertical touchmove prevents that pan while
+  // still leaving horizontal media swipes and vertical list scrolling alone.
+  window.addEventListener("touchmove", (event) => {
+    const track = unlockGesture.track;
+    if (!track || track.mode === "ignored" || !event.cancelable) return;
+    if (event.touches && event.touches.length > 1) return;
+    if (track.mode === "dragging") { event.preventDefault(); return; }
+    const touch = event.touches && event.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - track.startX;
+    const dy = touch.clientY - track.startY;
+    if (dy < -8 && Math.abs(dy) >= Math.abs(dx) * 1.05) event.preventDefault();
+  }, { passive: false, capture: true });
+  document.addEventListener("lostpointercapture", (event) => {
+    const track = unlockGesture.track;
+    if (!track || track.captureTarget !== event.target) return;
+    if (track.pointerId !== event.pointerId || track.mode !== "dragging") return;
+    unlockGesture.track = null;
+    finishUnlockDrag(track, true);
+  });
 
   let edgeStep = 0;
   let edgeLast = 0;
@@ -1277,6 +1636,7 @@
       renderMessages();
       renderToasts();
       applyLockState(lock);
+      updatePrimaryFitState();
       refreshNetworkStatus();
       setInterval(refreshNetworkStatus, 10000);
       // Periodic refresh of relative times on the lock screen.
@@ -1296,5 +1656,6 @@
     renderLockInfo();
   }
 
+  observePrimaryFit();
   init();
 })();

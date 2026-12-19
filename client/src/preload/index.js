@@ -53,6 +53,11 @@ const api = {
     clear: () => ipcRenderer.invoke("toasts:clear"),
     onUpdated: (handler) => subscribe("toasts:updated", handler),
   },
+  media: {
+    list: () => ipcRenderer.invoke("media:list"),
+    command: (command) => ipcRenderer.invoke("media:command", command || {}),
+    onUpdated: (handler) => subscribe("media:updated", handler),
+  },
   system: {
     shutdown: () => ipcRenderer.invoke("system:shutdown"),
     restart: () => ipcRenderer.invoke("system:restart"),

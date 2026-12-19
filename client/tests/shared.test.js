@@ -9,6 +9,7 @@ const toastParser = require("../src/shared/toastParser");
 const schedule = require("../src/shared/schedule");
 const presets = require("../src/shared/presets");
 const { ToastCapture, parseNotificationAppIds } = require("../src/main/toast");
+const { normalizeSession, friendlyAppName } = require("../src/main/smtc");
 
 test("blocklist normalization matches server rules", () => {
   assert.strictEqual(bl.normalizePattern("www.bilibili.com"), "bilibili.com");
@@ -24,6 +25,59 @@ test("blocklist normalization matches server rules", () => {
   assert.deepStrictEqual(bl.extractHosts("hello world"), []);
   assert.ok(bl.extractHosts("哔哩哔哩 - bilibili.com").includes("bilibili.com"));
   assert.deepStrictEqual(bl.extractHosts("Version 1.2.3"), []);
+});
+
+test("SMTC fallbacks keep timeline presence and seek capability independent", () => {
+  const base = {
+    id: "cloudmusic.exe",
+    appId: "cloudmusic.exe",
+    title: "Song",
+    artist: "Artist",
+    playing: true,
+    playbackStatus: "playing",
+    controls: {
+      IsPlayEnabled: false, IsPauseEnabled: true, IsPlayPauseToggleEnabled: true,
+      IsNextEnabled: true, IsPreviousEnabled: true, IsPlaybackPositionEnabled: false,
+    },
+  };
+  // Some players expose no duration at all: the progress bar must disappear.
+  const noTimeline = normalizeSession({
+    ...base,
+    timeline: { HasProgress: false, StartMs: 0, EndMs: 0, PositionMs: 0, Seekable: false },
+  });
+  assert.strictEqual(noTimeline.timeline.hasProgress, false);
+  assert.strictEqual(noTimeline.timeline.seekable, false);
+  assert.strictEqual(noTimeline.timeline.endMs, 0);
+  assert.strictEqual(noTimeline.controls.toggle, true);
+  assert.strictEqual(noTimeline.appName, "网易云音乐");
+
+  // A player reports elapsed/remaining time but cannot seek: keep the bar,
+  // never let the UI drag it.
+  const noSeek = normalizeSession({
+    ...base,
+    timeline: { HasProgress: true, StartMs: 0, EndMs: 200000, PositionMs: 5000, Seekable: false },
+  });
+  assert.strictEqual(noSeek.timeline.hasProgress, true);
+  assert.strictEqual(noSeek.timeline.seekable, false);
+
+  const seekable = normalizeSession({
+    ...base,
+    controls: { ...base.controls, IsPlaybackPositionEnabled: true },
+    timeline: { HasProgress: true, StartMs: 0, EndMs: 200000, PositionMs: 5000, Seekable: true },
+  });
+  assert.strictEqual(seekable.timeline.hasProgress, true);
+  assert.strictEqual(seekable.timeline.seekable, true);
+
+  // Invalid/zero-length timelines can never become draggable.
+  const zeroLength = normalizeSession({
+    ...base,
+    timeline: { HasProgress: true, StartMs: 0, EndMs: 0, PositionMs: 0, Seekable: true },
+  });
+  assert.strictEqual(zeroLength.timeline.hasProgress, false);
+  assert.strictEqual(zeroLength.timeline.seekable, false);
+
+  assert.strictEqual(friendlyAppName("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "Spotify");
+  assert.strictEqual(friendlyAppName("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "媒体播放器");
 });
 
 test("toast xml parsing", () => {

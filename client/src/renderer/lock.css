@@ -98,6 +98,9 @@ body.light .wallpaper-dim { background: #fff; }
   transition: opacity 300ms linear;
 }
 .lock-root.bouncer-open .lock-layout { opacity: 0; pointer-events: none; }
+.lock-root.unlock-dragging .lock-layout {
+  transition: none; will-change: transform, opacity;
+}
 
 /* ------------------------------------------- status bar (KeyguardStatusBar) */
 .lock-top {
@@ -125,7 +128,7 @@ body.light .wallpaper-dim { background: #fff; }
 }
 .lock-primary {
   position: relative; min-height: 0; display: flex; flex-direction: column; align-items: center;
-  padding: clamp(16px, 5vh, 56px) 0 8px; overflow-y: auto; scrollbar-width: none;
+  padding: clamp(16px, 5vh, 56px) 0 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
 }
 .lock-primary::-webkit-scrollbar, .notif-list::-webkit-scrollbar { display: none; }
 
@@ -201,11 +204,219 @@ md-elevated-card.card { padding: 14px 18px 16px; }
 .next-progress > i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width 600ms var(--md-sys-motion-easing-emphasized-decelerate); }
 .empty-note { padding: 2px 0; color: var(--lock-text-3); font-size: 13px; }
 
+/* ------------------------------------------- now playing (LineageOS 22.2)
+ * Geometry and colours follow SystemUI's expanded MediaControlPanel
+ * (res/layout/media_session_view.xml + res/xml/media_session_expanded.xml):
+ *   184 dp card, 28 dp corners, 2 dp squiggly seek bar, 48 dp controls,
+ *   16sp title / 14sp artist, 4 dp vertical previous / next icons, and the
+ *   16 x 8 dp AOSP page indicator when more than one SMTC session exists.
+ * The card always uses the dark, artwork-derived scheme; it must not inherit
+ * the light wallpaper theme's text colour.
+ */
+.media-carousel {
+  flex: none; align-self: center; width: min(560px, 100%);
+  margin-top: clamp(14px, 2.8vh, 26px);
+}
+.media-viewport { position: relative; }
+.media-track {
+  display: flex; overflow-x: auto; overflow-y: hidden; width: 100%;
+  scroll-snap-type: x mandatory; overscroll-behavior: contain;
+  scrollbar-width: none; touch-action: pan-x; border-radius: var(--md-sys-shape-corner-extra-large);
+}
+.media-track::-webkit-scrollbar { display: none; }
+.media-track.dragging { scroll-snap-type: none; cursor: grabbing; }
+.media-card {
+  position: relative; flex: 0 0 100%; width: 100%; min-width: 100%; height: 184px;
+  overflow: hidden; isolation: isolate; text-align: left; color: #fff;
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  background:
+    linear-gradient(140deg,
+      color-mix(in srgb, var(--media-tint, #303542) 76%, #000),
+      color-mix(in srgb, var(--media-tint-2, #171a21) 52%, #05070b));
+  scroll-snap-align: start; scroll-snap-stop: always;
+  -webkit-tap-highlight-color: transparent;
+  --media-accent: color-mix(in srgb, var(--accent) 42%, white);
+}
+.media-art { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.media-art-img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center; opacity: 0;
+  transition: opacity 333ms ease; pointer-events: none; user-select: none;
+  transform: translateZ(0);
+}
+.media-art-img.show { opacity: 1; }
+.media-scrim {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background:
+    radial-gradient(125% 120% at 50% 32%, rgba(0, 0, 0, .08) 0%, rgba(0, 0, 0, .42) 60%, rgba(0, 0, 0, .78) 100%),
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--media-tint, #000) 16%, rgba(0, 0, 0, .36)) 0%,
+      rgba(0, 0, 0, .08) 32%,
+      color-mix(in srgb, var(--media-tint-2, #000) 32%, rgba(0, 0, 0, .58)) 68%,
+      color-mix(in srgb, var(--media-tint-2, #000) 44%, #000) 100%);
+}
+.media-app {
+  position: absolute; z-index: 2; left: 16px; top: 16px; width: 24px; height: 24px;
+  display: grid; place-items: center; pointer-events: none;
+}
+.media-app-tile {
+  width: 24px; height: 24px; display: grid; place-items: center; border-radius: 8px;
+  background: color-mix(in srgb, var(--media-accent) 22%, rgba(0, 0, 0, .38));
+  color: color-mix(in srgb, var(--media-accent) 72%, #fff);
+}
+.media-app-tile svg { display: block; }
+.media-output {
+  position: absolute; z-index: 2; top: 16px; right: 16px; height: 24px;
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 8px;
+  border-radius: var(--md-sys-shape-corner-full); pointer-events: none; white-space: nowrap;
+  background: color-mix(in srgb, var(--media-accent) 18%, rgba(0, 0, 0, .32));
+  color: rgba(255, 255, 255, .92); font-size: 12px; line-height: 16px; font-weight: 500;
+}
+.media-output svg { display: block; flex: none; }
+.media-info {
+  position: absolute; z-index: 2; left: 16px; right: 80px; bottom: 64px;
+  display: flex; flex-direction: column; align-items: flex-start; min-width: 0;
+  pointer-events: none;
+}
+.media-title {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: #fff; font-size: 16px; line-height: 22px; font-weight: 500;
+}
+.media-artist {
+  max-width: 100%; margin-top: var(--media-artist-gap, 2px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: rgba(255, 255, 255, .76); font-size: 14px; line-height: 20px; font-weight: 400;
+}
+.media-artist.hidden { display: none !important; }
+.media-play {
+  position: absolute; z-index: 3; right: 16px; bottom: 64px; width: 48px; height: 48px;
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  background: var(--media-accent); color: var(--media-on-accent, #101418); cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 150ms var(--md-sys-motion-easing-standard), opacity 150ms linear, background-color 180ms linear;
+}
+.media-play:hover:not(:disabled) { background: color-mix(in srgb, var(--media-accent) 88%, #000); }
+.media-play:active:not(:disabled) { transform: scale(.92); }
+.media-play:disabled { opacity: .38; cursor: default; }
+.media-play .mp-ic { grid-area: 1 / 1; transition: opacity 180ms ease-out, transform 200ms var(--md-sys-motion-easing-emphasized); }
+.media-play .mp-ic-play { opacity: 1; transform: scale(1); }
+.media-play .mp-ic-pause { opacity: 0; transform: scale(.72); }
+.media-card.is-playing .media-play .mp-ic-play { opacity: 0; transform: scale(.72); }
+.media-card.is-playing .media-play .mp-ic-pause { opacity: 1; transform: scale(1); }
+.media-play:focus-visible, .media-skip:focus-visible, .media-progress:focus-visible, .media-page:focus-visible {
+  outline: 2px solid #fff; outline-offset: 2px;
+}
+.media-bottom {
+  position: absolute; z-index: 3; left: 4px; right: 4px; bottom: 0; height: 48px;
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center;
+}
+.media-skip {
+  width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: transparent; color: rgba(255, 255, 255, .94);
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  transition: transform 150ms var(--md-sys-motion-easing-standard), opacity 150ms linear, background-color 150ms linear;
+}
+.media-skip.prev { grid-column: 1; grid-row: 1; }
+.media-skip.next { grid-column: 3; grid-row: 1; }
+.media-skip:hover:not(:disabled), .media-skip:focus-visible { background: rgba(255, 255, 255, .10); color: #fff; }
+.media-skip:active:not(:disabled) { transform: scale(.9); }
+.media-skip:disabled { opacity: .38; cursor: default; }
+.media-progress {
+  grid-column: 2; grid-row: 1; align-self: stretch; position: relative;
+  display: flex; align-items: center; min-width: 0; height: 48px; margin: 0 2px;
+  padding: 0; outline: none; cursor: pointer; touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.media-progress.not-seekable { cursor: default; }
+.mp-lines { position: relative; width: 100%; height: 8px; min-width: 0; }
+.mp-base, .mp-fill {
+  position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px;
+  border-radius: 2px; pointer-events: none;
+}
+.mp-base { background: rgba(255, 255, 255, .38); transition: opacity 180ms linear; }
+.mp-fill {
+  background: #fff; transform-origin: left center; transform: scaleX(var(--p, 0));
+  transition: transform 420ms linear, opacity 180ms linear;
+}
+.media-card.is-playing .mp-base, .media-card.is-playing .mp-fill { opacity: 0; }
+.mp-waves { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 180ms linear; }
+.media-card.is-playing .mp-waves { opacity: 1; }
+.mp-wave-clip { position: absolute; inset: 0; overflow: hidden; }
+.mp-active-clip { clip-path: inset(0 100% 0 0); transition: clip-path 420ms linear; will-change: clip-path; }
+.mp-wave-run {
+  position: absolute; left: 0; top: 0; width: calc(100% + 20px); height: 100%;
+  animation: mpWaveShift 2.5s linear infinite; animation-play-state: paused; will-change: transform;
+}
+.media-card.is-playing .mp-wave-run { animation-play-state: running; }
+.media-card.scrubbing .mp-wave-run { animation-play-state: paused; }
+.mp-wave {
+  position: absolute; inset: 0; background: rgba(255, 255, 255, .38);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='8' viewBox='0 0 20 8'%3E%3Cpath d='M0 4 C2.5 1.2 7.5 1.2 10 4 S17.5 6.8 20 4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='8' viewBox='0 0 20 8'%3E%3Cpath d='M0 4 C2.5 1.2 7.5 1.2 10 4 S17.5 6.8 20 4' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat-x; mask-repeat: repeat-x;
+  -webkit-mask-size: 20px 8px; mask-size: 20px 8px;
+}
+.mp-active-clip .mp-wave { background: #fff; }
+.mp-thumb {
+  position: absolute; left: 0; top: 50%; width: 4px; height: 16px; border-radius: 2px;
+  background: #fff; opacity: 0; pointer-events: none;
+  transform: translate3d(-2px, -50%, 0);
+  transition: transform 420ms linear, opacity 150ms linear; will-change: transform;
+}
+.media-card.seekable .mp-thumb { opacity: 1; }
+.media-card.scrubbing .mp-active-clip, .media-card.scrubbing .mp-thumb, .media-card.scrubbing .mp-fill { transition: none; }
+.media-card.scrubbing .mp-wave-run { animation-play-state: paused; }
+.media-card.scrubbing .media-skip { opacity: 0; visibility: hidden; }
+.media-card.scrubbing .media-time { opacity: 1; }
+.media-card.no-progress .media-progress { display: none; }
+.media-card.no-progress .media-time { display: none; }
+.media-time {
+  position: absolute; top: 0; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center;
+  z-index: 2; opacity: 0; pointer-events: none; color: #fff; font-size: 12px; line-height: 16px;
+  font-variant-numeric: tabular-nums; transition: opacity 150ms linear;
+}
+.media-time-elapsed { left: 0; }
+.media-time-total { right: 0; }
+@keyframes mpWaveShift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-20px, 0, 0); } }
+.media-pages {
+  display: flex; align-items: center; justify-content: center; height: 28px; margin-top: 4px; gap: 0;
+}
+.media-page {
+  width: 28px; height: 28px; padding: 0; border: 0; display: grid; place-items: center;
+  background: transparent; cursor: pointer; border-radius: 50%; -webkit-tap-highlight-color: transparent;
+}
+.media-page-dot {
+  width: 6px; height: 6px; border-radius: 999px; background: var(--lock-text); opacity: .46;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+  transform: scaleX(1); transition: transform 220ms var(--md-sys-motion-easing-emphasized), opacity 220ms linear;
+  will-change: transform;
+}
+.media-page.active .media-page-dot { transform: scaleX(2.6667); opacity: 1; }
+.media-page:hover .media-page-dot { opacity: .72; }
+.media-page.active:hover .media-page-dot { opacity: 1; }
+.media-page:focus-visible { outline-color: var(--lock-text); }
+
+/* Keep the now-playing card directly under the clock (AOSP places the media
+ * host in KeyguardStatusView below the clock) while the classroom glance cards
+ * stay anchored at the bottom of the split-shade pane. */
+.lock-root.has-media .lock-primary { justify-content: flex-start; }
+.lock-root.has-media .clock-wrap { flex: 0 0 auto; }
+.lock-root.has-media .lock-glance { margin-top: auto; }
+/* When the left pane has no vertical scroll range, take the clock and glance
+ * cards out of Chromium's scroll gesture recognizer so an upward touch always
+ * reaches the bouncer instead of racing a native pan. */
+.lock-root.primary-fits .clock-wrap,
+.lock-root.primary-fits .lock-glance { touch-action: none; }
+.lock-root:not(.has-notifications) .media-carousel { width: min(720px, 100%); }
+.lock-root.has-media:not(.has-notifications) .lock-primary { justify-content: flex-start; }
+.lock-root.has-media:not(.has-notifications) .lock-glance { margin-top: clamp(16px, 3vh, 28px); }
+.lock-root.bouncer-open .mp-wave-run, .lock-root.unlock-dragging .mp-wave-run { animation-play-state: paused; }
+
 /* ----------------------------------------- notification stack (right half) */
 .lock-notifications { min-height: 0; display: flex; flex-direction: column; padding: clamp(16px, 5vh, 56px) 0 8px; }
 .notif-list {
   flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px;
-  overflow-y: auto; padding: 0 8px 12px 0; scrollbar-width: none;
+  overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 12px 0; scrollbar-width: none;
 }
 .notif-group { display: flex; flex-direction: column; gap: 8px; }
 .notif-group-body { display: flex; flex-direction: column; gap: 8px; }
@@ -221,7 +432,12 @@ md-elevated-card.notif-card {
   animation: notifIn 300ms var(--md-sys-motion-easing-emphasized-decelerate) both;
   transition: background 200ms;
   touch-action: pan-y;
-  will-change: transform;
+}
+.notif-card.swiping {
+  animation: none !important;
+  transition: none !important;
+  cursor: grabbing;
+  will-change: transform, opacity;
 }
 @keyframes notifIn { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: none; } }
 .notif-card.expandable { cursor: pointer; }
@@ -264,7 +480,7 @@ md-elevated-card.notif-card {
 .notif-card:hover .notif-expand { color: var(--lock-text-2); }
 
 /* ---------------------------------------------------------- device entry */
-.lock-foot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 28px 16px; }
+.lock-foot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 28px 16px; touch-action: none; }
 .unlock-entry {
   display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 16px 6px 10px;
   border: 0; border-radius: var(--md-sys-shape-corner-full); background: transparent;
@@ -281,8 +497,20 @@ md-elevated-card.notif-card {
   opacity: 0; pointer-events: none; transition: opacity 250ms linear;
 }
 .bouncer.open { opacity: 1; pointer-events: auto; }
-.bouncer-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .54); backdrop-filter: blur(34px) saturate(1.15); -webkit-backdrop-filter: blur(34px) saturate(1.15); }
+.bouncer.dragging { opacity: 1; pointer-events: none; transition: none; }
+.bouncer.dragging .bouncer-content { transition: none; will-change: transform, opacity; }
+.bouncer.dragging .bouncer-backdrop { transition: none; will-change: opacity; }
+.bouncer-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .54); }
 body.light .bouncer-backdrop { background: rgba(255, 255, 255, .56); }
+/* Keep the expensive blur on its own layer and only reveal it after the
+ * gesture settles; during a drag the scrim follows the finger with opacity. */
+.bouncer-backdrop::before {
+  content: ""; position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  backdrop-filter: blur(34px) saturate(1.15); -webkit-backdrop-filter: blur(34px) saturate(1.15);
+  transition: opacity 200ms linear;
+}
+.bouncer.open .bouncer-backdrop::before { opacity: 1; }
+.bouncer.dragging .bouncer-backdrop::before { opacity: 0 !important; transition: none; }
 .bouncer-content {
   position: relative; z-index: 1; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 24px);
   overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -466,6 +694,9 @@ md-elevated-card.power-card {
   .lock-reason { text-align: center; }
   .lock-glance { margin-left: 0; width: min(560px, 100%); margin-top: 16px; }
   .lock-glance md-elevated-card { text-align: left; }
+  .media-carousel { width: min(560px, 100%); margin-top: 16px; }
+  .lock-root.has-media .lock-glance { margin-top: 16px; }
+  .lock-root:not(.has-notifications) .media-carousel { width: min(560px, 100%); }
   .lock-notifications { flex: none; overflow: visible; padding-top: 20px; }
   .notif-list { flex: none; overflow: visible; padding-right: 0; }
   .lock-root:not(.has-notifications) .lock-primary { padding-top: 24px; }
@@ -493,6 +724,11 @@ md-elevated-card.power-card {
   .clock-date { font-size: 15px; margin-bottom: 4px; }
   .lock-glance { margin-top: 14px; }
   .pin-pad { gap: 8px 18px; }
+}
+@media (max-height: 820px) and (min-width: 1101px) {
+  .lock-root.has-media .clock-wrap { --clock-size: clamp(96px, 16.5vh, 138px); }
+  .lock-root.has-media .lock-reason { margin-top: 14px; }
+  .lock-root.has-media .media-carousel { margin-top: clamp(10px, 2vh, 16px); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

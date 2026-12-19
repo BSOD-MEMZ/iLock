@@ -331,6 +331,9 @@ def test_unlock_request_reason_and_allow(server):
     headers, _ = api_login(server)
     dev = _enroll(server, headers, machine_id="UNLOCK-ALLOW")
     dev.ws.recv_until(lambda m: m["type"] == "lock")
+    httpx.post(f"{server.base}/api/devices/command", headers=headers,
+               json={"action": "lock", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is True)
     dev.ws.send({"type": "unlock:request", "requestId": "reason-1", "reason": "对下答案"})
     res = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:result" and m["requestId"] == "reason-1")
     assert res["ok"] is True
@@ -380,6 +383,88 @@ def test_unlock_request_reason_and_deny(server):
     st = httpx.get(f"{server.base}/api/state", headers=headers).json()
     assert st["devices"][0]["lock"]["locked"] is True
     assert not st["unlockRequests"]
+
+
+def _lock_device(server, headers, dev):
+    httpx.post(f"{server.base}/api/devices/command", headers=headers,
+               json={"action": "lock", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is True)
+
+
+def _pending_unlock_event(server, headers, dev, request_id, admin=None):
+    dev.ws.send({"type": "unlock:request", "requestId": request_id, "reason": "测试"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:result" and m["requestId"] == request_id)
+    assert res["ok"] is True
+    if admin is not None:
+        msg = admin.recv_until(lambda m: m["type"] == "event" and m["event"]["type"] == "unlock_request")
+        return msg["event"]
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    return next(e for e in st["events"] if e["type"] == "unlock_request" and e["data"]["requestId"] == request_id)
+
+
+def test_unlock_request_expires_after_password_unlock(server):
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "2468"})
+    admin = WsClient(server, f"/ws/admin?token={token}")
+    admin.recv_until(lambda m: m["type"] == "ready")
+    dev = _enroll(server, headers, machine_id="UNLOCK-EXPIRE-PW")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    _lock_device(server, headers, dev)
+    ev = _pending_unlock_event(server, headers, dev, "expire-pw", admin=admin)
+    pending = httpx.get(f"{server.base}/api/unlock-requests", headers=headers).json()["requests"]
+    assert [e["id"] for e in pending] == [ev["id"]]
+    # The student unlocks with the password instead; the pending request is
+    # no longer actionable and must disappear from the approval list.
+    dev.ws.send({"type": "unlock:attempt", "requestId": "pw-unlock", "password": "2468"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == "pw-unlock")
+    assert res["ok"] is True
+    dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is False)
+    updated = admin.recv_until(lambda m: m["type"] == "event_updated" and m["event"]["id"] == ev["id"])
+    assert updated["event"]["data"]["status"] == "expired"
+    assert updated["event"]["data"]["expiredReason"] == "password_unlock"
+    assert httpx.get(f"{server.base}/api/unlock-requests", headers=headers).json()["requests"] == []
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    stored = next(e for e in st["events"] if e["id"] == ev["id"])
+    assert stored["data"]["status"] == "expired"
+    admin.close()
+
+
+def test_unlock_request_expires_when_device_unlocks(server):
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    admin = WsClient(server, f"/ws/admin?token={token}")
+    admin.recv_until(lambda m: m["type"] == "ready")
+    dev = _enroll(server, headers, machine_id="UNLOCK-EXPIRE-TICK")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    _lock_device(server, headers, dev)
+    ev = _pending_unlock_event(server, headers, dev, "expire-tick", admin=admin)
+    # Dropping the locking override makes the device fall back to "unlocked";
+    # the ticker notices the state change and retires the request.
+    r = httpx.post(f"{server.base}/api/devices/clear-overrides", headers=headers)
+    assert r.status_code == 200
+    updated = admin.recv_until(lambda m: m["type"] == "event_updated" and m["event"]["id"] == ev["id"], timeout=6.0)
+    assert updated["event"]["data"]["status"] == "expired"
+    assert updated["event"]["data"]["expiredReason"] == "unlocked"
+    assert httpx.get(f"{server.base}/api/unlock-requests", headers=headers).json()["requests"] == []
+    admin.close()
+
+
+def test_unlock_request_expires_on_manual_unlock(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, headers, machine_id="UNLOCK-EXPIRE-MANUAL")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    _lock_device(server, headers, dev)
+    ev = _pending_unlock_event(server, headers, dev, "expire-manual")
+    r = httpx.post(f"{server.base}/api/devices/command", headers=headers,
+                   json={"action": "unlock", "deviceIds": [dev.id]})
+    assert r.status_code == 200
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["unlockRequests"] == []
+    stored = next(e for e in st["events"] if e["id"] == ev["id"])
+    assert stored["data"]["status"] == "expired"
+    assert stored["data"]["expiredReason"] == "manual_unlock"
 
 
 def _enroll(server, headers, machine_id="M1", name="学生机A"):

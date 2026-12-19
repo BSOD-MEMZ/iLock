@@ -366,6 +366,82 @@ class Runtime:
         out.reverse()
         return out
 
+    def _unlock_request_stale_reason(self, device_id: str | None,
+                                     schedules: list[dict] | None = None,
+                                     now: datetime | None = None) -> str | None:
+        """Why a pending request can no longer be fulfilled, or None if current.
+
+        A request belongs to one locked episode. As soon as the device has
+        unlocked again (schedule boundary, password, remote unlock, accident,
+        ...), approving it would have no meaning, so it is expired.
+        """
+        if not device_id:
+            return "device_missing"
+        row = self.get_device_row(device_id)
+        if row is None:
+            return "device_missing"
+        if schedules is None:
+            schedules = self.list_schedules()
+        if now is None:
+            now = self.now()
+        device = self.remove_stale_override(dict(row)) if row["override_state"] else dict(row)
+        if not compute_lock(device, schedules, now, self.tz).locked:
+            return "unlocked"
+        return None
+
+    async def _expire_unlock_event(self, event_id: int, reason: str,
+                                   force: bool = False) -> dict[str, Any] | None:
+        """Mark one pending request expired, unless it is being decided now."""
+        if not force and event_id in self._unlock_resolving:
+            return None
+        row = self.db.query_one("SELECT * FROM events WHERE id = ?", (event_id,))
+        if row is None or row["type"] != "unlock_request":
+            return None
+        event = self.event_public(row)
+        data = dict(event.get("data") or {})
+        if data.get("status") != "pending":
+            return event
+        data["status"] = "expired"
+        data["expiredAt"] = iso(self.now())
+        data["expiredReason"] = reason
+        return await self.update_event(event_id, data)
+
+    async def expire_unlock_requests_for_device(self, device_id: str | None,
+                                                reason: str = "unlocked") -> int:
+        """Expire every pending request for a device that just unlocked."""
+        if not device_id:
+            return 0
+        rows = self.db.query(
+            "SELECT * FROM events WHERE type = 'unlock_request' AND device_id = ? ORDER BY id DESC LIMIT 200",
+            (device_id,),
+        )
+        expired = 0
+        for row in rows:
+            event = self.event_public(row)
+            if ((event.get("data") or {}).get("status")) != "pending":
+                continue
+            updated = await self._expire_unlock_event(event["id"], reason)
+            if updated and (updated.get("data") or {}).get("status") == "expired":
+                expired += 1
+        return expired
+
+    async def expire_stale_unlock_requests(self) -> int:
+        """Expire pending requests whose device is no longer locked."""
+        pending = self.pending_unlock_requests(limit=200)
+        if not pending:
+            return 0
+        schedules = self.list_schedules()
+        now = self.now()
+        expired = 0
+        for event in pending:
+            reason = self._unlock_request_stale_reason(event.get("deviceId"), schedules, now)
+            if reason is None:
+                continue
+            updated = await self._expire_unlock_event(event["id"], reason)
+            if updated and (updated.get("data") or {}).get("status") == "expired":
+                expired += 1
+        return expired
+
     async def update_event(self, event_id: int, data: dict[str, Any] | None = None,
                            read: bool | None = None) -> dict[str, Any] | None:
         row = self.db.query_one("SELECT * FROM events WHERE id = ?", (event_id,))
@@ -407,9 +483,13 @@ class Runtime:
         self._unlock_resolving.add(event_id)
         try:
             device_id = row["device_id"]
+            stale = self._unlock_request_stale_reason(device_id)
+            if stale == "unlocked":
+                expired = await self._expire_unlock_event(event_id, stale, force=True)
+                return expired or event, "expired"
+            if action == "allow" and stale == "device_missing":
+                return event, "device_missing"
             if action == "allow":
-                if not device_id or self.get_device_row(device_id) is None:
-                    return event, "device_missing"
                 await self.command("unlock", [device_id], None, actor)
             else:
                 conn = self.connections.get(device_id) if device_id else None
@@ -752,6 +832,7 @@ class Runtime:
         )
         await self.evaluate_device(conn.device_id, force_payload_push=True)
         await self.push_device(conn.device_id)
+        await self.expire_unlock_requests_for_device(conn.device_id, "unlock")
 
     async def _handle_unlock_attempt(self, conn: DeviceConn, msg: dict) -> None:
         request_id = msg.get("requestId")
@@ -795,6 +876,7 @@ class Runtime:
         )
         await self.evaluate_device(conn.device_id, force_payload_push=True)
         await self.push_device(conn.device_id)
+        await self.expire_unlock_requests_for_device(conn.device_id, "password_unlock")
 
     async def _handle_web_report(self, conn: DeviceConn, msg: dict) -> None:
         if not self.cfg.get("web_monitor_enabled", True):
@@ -970,6 +1052,8 @@ class Runtime:
                     {"actor": actor, "durationMinutes": duration_minutes},
                     notify=False,
                 )
+                if action == "unlock":
+                    await self.expire_unlock_requests_for_device(device_id, "manual_unlock")
                 results.append({"id": device_id, "ok": True})
             else:
                 conn = self.connections.get(device_id)
@@ -1189,6 +1273,10 @@ class Runtime:
                 changed_devices.append(device["id"])
         for device_id in set(changed_devices):
             await self.push_device(device_id)
+        # Schedule boundaries (and any other lock-state change) make pending
+        # unlock requests stale; hide them from administrators once the device
+        # is no longer locked.
+        await self.expire_stale_unlock_requests()
 
     # --------------------------------------------------------------- lifecycle
     async def start(self) -> None:

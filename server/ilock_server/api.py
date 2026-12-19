@@ -529,6 +529,7 @@ def create_app(
     # --------------------------------------------------------------- state
     @app.get("/api/state")
     async def state(request: Request, session: dict = Depends(require_admin)):
+        await rt.expire_stale_unlock_requests()
         schedules = rt.list_schedules()
         devices = [rt.device_public(r, schedules) for r in db.query("SELECT * FROM devices ORDER BY first_seen")]
         events = [rt.event_public(r) for r in db.query("SELECT * FROM events ORDER BY id DESC LIMIT 80")]
@@ -770,6 +771,7 @@ def create_app(
     # -------------------------------------------------------- unlock requests
     @app.get("/api/unlock-requests")
     async def get_unlock_requests(session: dict = Depends(require_admin)):
+        await rt.expire_stale_unlock_requests()
         return {"requests": rt.pending_unlock_requests()}
 
     @app.post("/api/unlock-requests/{event_id}")
@@ -784,6 +786,8 @@ def create_app(
             raise HTTPException(status_code=409, detail="该申请已处理")
         if error == "device_missing":
             raise HTTPException(status_code=409, detail="设备记录不存在")
+        if error == "expired":
+            raise HTTPException(status_code=409, detail="该申请已过期")
         if error == "busy":
             raise HTTPException(status_code=409, detail="该申请正在处理中")
         unread = db.query_one("SELECT COUNT(*) AS c FROM events WHERE notify = 1 AND read = 0")
@@ -1091,6 +1095,8 @@ def create_app(
             return
         await ws.accept()
         admin = AdminConn(ws=ws, admin_id=session["adminId"], username=session["username"])
+        # Settle stale requests before the new connection gets its snapshot.
+        await rt.expire_stale_unlock_requests()
         rt.admins.add(admin)
         try:
             schedules = rt.list_schedules()

@@ -224,7 +224,8 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 ### 解锁申请与管理员提醒
 
 - 锁屏的「请求解锁」先打开理由面板：4 个预设（对下答案 / 回个消息 / 放个课件 / 还没下课）会填入可编辑的文本框，也允许留空直接发送。代理把理由随 `unlock:request` 转发给服务端。
-- 服务端把申请保存为高优先级 `unlock_request` 事件，`data` 中带 `requestId / reason / deviceName / status`（`pending / allowed / denied`）。管理面板通过 `GET /api/unlock-requests` 和 WebSocket 的 `event_updated` 保持待审批列表，`POST /api/unlock-requests/{eventId}` 以 `allow` 或 `deny` 审批；允许时复用正常的解锁指令与审计，拒绝时向学生端下发决定并在锁屏提示。
+- 服务端把申请保存为高优先级 `unlock_request` 事件，`data` 中带 `requestId / reason / deviceName / status`（`pending / allowed / denied / expired`）。管理面板通过 `GET /api/unlock-requests` 和 WebSocket 的 `event_updated` 保持待审批列表，`POST /api/unlock-requests/{eventId}` 以 `allow` 或 `deny` 审批；允许时复用正常的解锁指令与审计，拒绝时向学生端下发决定并在锁屏提示。
+- 申请只在发起时的那段锁定中有效：设备随后解锁（计划时段结束、学生用密码解锁、管理员手动解锁、意外解锁等）时，服务端会把仍为 `pending` 的申请标为 `expired` 并通过 `event_updated` 推送；常驻 snackbar、浏览器桌面通知与审批按钮随之消失，事件记录中显示「已过期」。管理员若在过期瞬间点击审批，接口返回 409「该申请已过期」。
 - 管理员面板在 `#unlock-request-root` 渲染常驻 snackbar（允许 / 拒绝 / 查看详情），不随页面切换消失；若此时打开了设置等模态框，snackbar 会被移入该模态框的 top layer 内容槽，确保可见且按钮可点。
 - 管理员焦点不在面板（页面隐藏或窗口失焦）时，可用浏览器 Notification API 在 Windows 弹出系统通知；命令栏的显示器图标用于开启/关闭，权限与开关状态保存在浏览器内。点击通知会回到面板并打开申请详情。
 

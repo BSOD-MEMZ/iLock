@@ -182,7 +182,10 @@ md-filled-card.stat.danger { --md-filled-card-container-color: var(--md-sys-colo
 .search-box { flex: 1 1 220px; width: 380px; min-width: 0; max-width: min(380px, 100%); overflow: hidden; }
 .search-box md-outlined-text-field {
   display: flex; width: 100%; min-width: 0; max-width: 100%;
-  --md-outlined-text-field-container-shape: var(--md-sys-shape-corner-full);
+  /* 28px is half the 56px field height. Do not use the 9999px "full" token
+     here: the vendored outlined field turns that radius into internal
+     horizontal padding, so its right end gets clipped off inside the box. */
+  --md-outlined-text-field-container-shape: 28px;
   --md-outlined-text-field-outline-color: var(--md-sys-color-outline-variant);
 }
 .monitor-bar > md-chip-set { flex: 0 0 auto; }

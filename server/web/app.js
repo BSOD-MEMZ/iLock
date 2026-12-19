@@ -310,6 +310,24 @@
     node.setAttribute("aria-hidden", "true");
     return node;
   };
+  // Material Symbols Rounded glyph "desktop_windows" (24px grid). The idle
+  // screen preview draws it as inline SVG: if the icon webfont has not been
+  // applied, its PUA codepoint falls back to a Chinese system font glyph.
+  const MONITOR_PATH = "M400-200v-80H160q-33 0-56.5-23.5T80-360v-400q0-33 23.5-56.5T160-840h640q33 0 56.5 23.5T880-760v400q0 33-23.5 56.5T800-280H560v80h40q17 0 28.5 11.5T640-160q0 17-11.5 28.5T600-120H360q-17 0-28.5-11.5T320-160q0-17 11.5-28.5T360-200h40ZM160-360h640v-400H160v400Zm0 0v-400 400Z";
+  function monitorGlyph(size = 28) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 -960 960 960");
+    svg.setAttribute("width", size);
+    svg.setAttribute("height", size);
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    svg.style.flex = "none";
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", MONITOR_PATH);
+    svg.append(path);
+    return svg;
+  }
   function m3SearchField(attrs) {
     const field = document.createElement("md-outlined-text-field");
     applyAttrs(field, attrs || {});
@@ -652,7 +670,7 @@
     const data = (ev && ev.data) || {};
     const reason = String(data.reason || "").trim();
     const status = data.status || "pending";
-    const statusLabel = status === "allowed" ? "已允许" : status === "denied" ? "已拒绝" : "";
+    const statusLabel = status === "allowed" ? "已允许" : status === "denied" ? "已拒绝" : status === "expired" ? "已过期" : "";
     const rows = [
       ["学生机", deviceNameFor(ev)],
       ["时间", fmtFull(ev.ts)],
@@ -1248,7 +1266,7 @@
     } else {
       thumb.dataset.mode = d.online ? "idle" : "offline";
       thumb.append(el("div", { class: "placeholder" },
-        icon("monitor", 32),
+        monitorGlyph(32),
         el("span", {}, d.online ? "实时画面未开启" : "设备离线")
       ));
     }
@@ -1553,7 +1571,7 @@
       box.append(el("div", { class: "empty-prev preview-loading" }, containedLoader(),
         el("span", {}, "正在获取实时画面…")));
     } else {
-      box.append(el("div", { class: "empty-prev" }, icon("monitor", 30),
+      box.append(el("div", { class: "empty-prev" }, monitorGlyph(30),
         el("span", {}, d.online ? "实时画面未开启" : "设备离线")));
     }
   }
@@ -2219,7 +2237,8 @@
         el("div", { class: "event-title" }, ev.title,
           el("span", { class: `pill ${ev.severity === "danger" ? "danger" : ev.severity === "warning" ? "warn" : "accent"}` }, meta.label),
           unlockStatus === "allowed" ? el("span", { class: "pill accent" }, "已允许")
-            : unlockStatus === "denied" ? el("span", { class: "pill danger" }, "已拒绝") : null,
+            : unlockStatus === "denied" ? el("span", { class: "pill danger" }, "已拒绝")
+              : unlockStatus === "expired" ? el("span", { class: "pill off" }, "已过期") : null,
           ev.notify && !ev.read ? el("span", { class: "pill accent" }, "未读") : null
         ),
         body, actions

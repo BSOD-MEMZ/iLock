@@ -34,6 +34,9 @@
     netWifi: $("#net-wifi"),
     netEthernet: $("#net-ethernet"),
     netText: $("#net-text"),
+    statusWeather: $("#status-weather"),
+    weatherIcon: $("#weather-icon"),
+    weatherTemp: $("#weather-temp"),
     clockTime: $("#clock-time"),
     clockDate: $("#clock-date"),
     lockNotice: $("#lock-notice"),
@@ -86,6 +89,7 @@
 
   const state = {
     lock: { locked: false, source: "none", nextChangeAt: null, nextLocked: null, override: null, overrideUntil: null, scheduleEnd: null, scheduleName: null, licenseNotice: "", schoolName: "iLock 课堂", scheduleActive: false },
+    weather: null,
     rawPrefs: presets.normalizePrefs({}),
     prefs: presets.normalizePrefs({}),
     policy: { personalizationLocked: false, globalWallpaper: null },
@@ -146,6 +150,37 @@
     updatePrimaryFitState();
   }
 
+  // ------------------------------------------------------------ weather
+  function setWeather(snapshot) {
+    state.weather = snapshot || null;
+    renderWeatherStatus();
+  }
+  function renderWeatherStatus() {
+    const box = el.statusWeather;
+    if (!box) return;
+    const current = state.weather && state.weather.current;
+    const show = Boolean(state.prefs.widgets.weather && current && Number.isFinite(Number(current.temperature)));
+    box.classList.toggle("hidden", !show);
+    if (!show) {
+      box.removeAttribute("title");
+      box.removeAttribute("aria-label");
+      return;
+    }
+    const lib = window.ILockWeather;
+    const icon = current.icon || (lib ? lib.condition(current.weatherCode, current.isDay).icon : "weather_not_available");
+    const url = lib ? lib.iconUrl(icon) : `weather/${icon}.svg`;
+    if (el.weatherIcon && el.weatherIcon.dataset.icon !== icon) {
+      el.weatherIcon.dataset.icon = icon;
+      el.weatherIcon.src = url;
+    }
+    const temp = Math.round(Number(current.temperature));
+    if (el.weatherTemp) el.weatherTemp.textContent = `${temp}°`;
+    const place = (state.weather.location && state.weather.location.name) || state.prefs.weatherCity || "";
+    const label = [place, current.label || "", `${temp}°`].filter(Boolean).join(" · ");
+    box.title = label;
+    box.setAttribute("aria-label", label);
+  }
+
   // ------------------------------------------------------------ appearance
   function applyPrefs(prefs) {
     state.rawPrefs = presets.normalizePrefs(prefs);
@@ -185,6 +220,8 @@
     el.lockReason.classList.toggle("hidden", !p.widgets.lockInfo);
     el.widgetNotice.classList.toggle("hidden", !p.widgets.notice || !state.lock.licenseNotice);
     el.widgetNext.classList.toggle("hidden", !p.widgets.nextChange);
+    el.root.classList.toggle("status-bottom", p.statusPosition === "bottom");
+    renderWeatherStatus();
     updateNotificationVisibility();
     el.root.classList.toggle("idle", !state.lock.locked);
     updateClock();
@@ -790,7 +827,7 @@
     if (state.requestReasonOpen || unlockGesture.track || unlockGesture.animating) return false;
     if (el.powerOverlay && !el.powerOverlay.classList.contains("hidden")) return false;
     if (!(target instanceof Element)) return false;
-    if (target.closest(".bouncer, .request-reason, .idle-bar, .notif-card, [data-no-unlock-swipe]")) return false;
+    if (target.closest(".bouncer, .request-reason, .volume-layer, .idle-bar, .notif-card, .status-weather, [data-no-unlock-swipe]")) return false;
     if (target.closest("input, textarea, select, label, md-dialog, md-menu, md-switch, md-slider, md-outlined-text-field, md-chip-set, md-filter-chip")) return false;
     const button = target.closest("button, a");
     if (button) {
@@ -1550,7 +1587,7 @@
     if (!state.lock.locked || event.button !== 0) return;
     if (state.unlockFormOpen || state.requestReasonOpen) return;
     const target = event.target;
-    if (target && target.closest && target.closest("button, a, input, md-dialog, md-menu, md-outlined-text-field, md-switch, md-slider, label")) return;
+    if (target && target.closest && target.closest("button, a, input, md-dialog, md-menu, md-outlined-text-field, md-switch, md-slider, label, .volume-layer")) return;
     const zone = Math.min(72, Math.min(window.innerWidth, window.innerHeight) * 0.12);
     let corner = "";
     if (event.clientX <= zone && event.clientY <= zone) corner = "tl";
@@ -1574,6 +1611,7 @@
   window.addEventListener("keydown", (e) => {
     if (!state.lock.locked) return;
     if (e.defaultPrevented) return;
+    if (window.ILockVolumePanel && window.ILockVolumePanel.isOpen()) return;
     const target = e.target;
     if (state.requestReasonOpen) {
       if (e.key === "Escape") { e.preventDefault(); closeReasonDialog(); }
@@ -1602,6 +1640,9 @@
   api.lock.onState((lock) => applyLockState(lock));
   if (api.lock && typeof api.lock.onRequestDecision === "function") {
     api.lock.onRequestDecision(handleRequestDecision);
+  }
+  if (api.weather && typeof api.weather.onUpdated === "function") {
+    api.weather.onUpdated(setWeather);
   }
   api.prefs.onUpdated((prefs) => applyPrefs(prefs));
   if (api.policy && typeof api.policy.onUpdated === "function") {
@@ -1694,9 +1735,13 @@
       const policyPromise = api.policy && typeof api.policy.get === "function"
         ? api.policy.get()
         : Promise.resolve(null);
-      const [info, prefs, lock, messages, toasts, unlockStatus, policy] = await Promise.all([
-        api.app.info(), api.prefs.get(), api.lock.state(), api.messages.list(), api.toasts.list(), api.lock.unlockStatus(), policyPromise,
+      const weatherPromise = api.weather && typeof api.weather.get === "function"
+        ? api.weather.get().catch(() => null)
+        : Promise.resolve(null);
+      const [info, prefs, lock, messages, toasts, unlockStatus, policy, weather] = await Promise.all([
+        api.app.info(), api.prefs.get(), api.lock.state(), api.messages.list(), api.toasts.list(), api.lock.unlockStatus(), policyPromise, weatherPromise,
       ]);
+      state.weather = weather || null;
       state.policy = Object.assign({ personalizationLocked: false, globalWallpaper: null }, policy || {});
       state.connected = Boolean(info && info.connected);
       state.serverUrl = (info && info.serverUrl) || "";

@@ -59,6 +59,17 @@ const api = {
     command: (command) => ipcRenderer.invoke("media:command", command || {}),
     onUpdated: (handler) => subscribe("media:updated", handler),
   },
+  audio: {
+    get: () => ipcRenderer.invoke("audio:get"),
+    setVolume: (percent) => ipcRenderer.invoke("audio:set-volume", Number(percent)),
+    setMute: (muted) => ipcRenderer.invoke("audio:set-mute", Boolean(muted)),
+    onUpdated: (handler) => subscribe("audio:updated", handler),
+  },
+  weather: {
+    get: () => ipcRenderer.invoke("weather:get"),
+    search: (query) => ipcRenderer.invoke("weather:search", String(query || "")),
+    onUpdated: (handler) => subscribe("weather:updated", handler),
+  },
   system: {
     shutdown: () => ipcRenderer.invoke("system:shutdown"),
     restart: () => ipcRenderer.invoke("system:restart"),

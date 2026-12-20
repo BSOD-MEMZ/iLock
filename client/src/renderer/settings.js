@@ -11,6 +11,9 @@
   let policy = { personalizationLocked: false, globalWallpaper: null };
   let info = {};
   let lockState = {};
+  let weather = null;
+  let weatherBusy = false;
+  let weatherResults = [];
   let connected = false;
   let connState = "";
   let connError = null;
@@ -28,6 +31,7 @@
     nextChange: "锁定计划卡片",
     messages: "老师消息卡片",
     notifications: "系统通知卡片",
+    weather: "天气",
   };
   let widgetToggles = {};
   let currentTheme = null;
@@ -177,7 +181,42 @@
     if (msgCard) msgCard.style.display = p.widgets.messages ? "" : "none";
     const sysCard = $("#pv-card-sys");
     if (sysCard) sysCard.style.display = p.widgets.notifications ? "" : "none";
+    const pvTop = $("#pv-top");
+    if (pvTop) pvTop.classList.toggle("status-bottom", p.statusPosition === "bottom");
+    renderPreviewWeather(p);
     A.renderNextCard($("#pv-next"), lockState && lockState.locked ? lockState : null, { preview: true });
+  }
+  function renderPreviewWeather(p) {
+    const box = $("#pv-weather");
+    if (!box) return;
+    const current = weather && weather.current;
+    const show = Boolean(p.widgets.weather && current && Number.isFinite(Number(current.temperature)));
+    box.classList.toggle("hidden", !show);
+    if (!show) {
+      box.removeAttribute("title");
+      box.removeAttribute("aria-label");
+      return;
+    }
+    const lib = window.ILockWeather;
+    const icon = current.icon || (lib ? lib.condition(current.weatherCode, current.isDay).icon : "weather_not_available");
+    const img = $("#pv-weather-icon");
+    if (img) img.src = lib ? lib.iconUrl(icon) : `weather/${icon}.svg`;
+    const temp = Math.round(Number(current.temperature));
+    const label = $("#pv-weather-temp");
+    if (label) label.textContent = `${temp}°`;
+    const place = (weather.location && weather.location.name) || p.weatherCity || "";
+    const text = [place, current.label || "", `${temp}°`].filter(Boolean).join(" · ");
+    box.title = text;
+    box.setAttribute("aria-label", text);
+  }
+  function renderStatusPosition() {
+    const seg = $("#status-pos-seg");
+    if (!seg) return;
+    $$("#status-pos-seg md-outlined-segmented-button").forEach((b) => {
+      b.selected = b.dataset.v === prefs.statusPosition;
+      setDisabled(b, !canEditPersonalization());
+    });
+    setDisabled(seg, !canEditPersonalization());
   }
   let serverCfgInfo = { schoolName: "iLock 课堂", licenseNotice: "" };
   function serverSchool() { return serverCfgInfo.schoolName; }
@@ -329,6 +368,104 @@
     setDisabled($("#t-clock24"), !canEditPersonalization());
     setDisabled($("#t-seconds"), !canEditPersonalization());
     setDisabled($("#custom-text"), !canEditPersonalization());
+    const weatherField = $("#weather-query");
+    if (weatherField) weatherField.value = prefs.weatherCity || "";
+    weatherResults = [];
+    setWeatherError("");
+    renderWeatherControls();
+  }
+  function setWeatherError(text) {
+    const node = $("#weather-error");
+    if (!node) return;
+    node.textContent = text || "";
+    node.classList.toggle("hidden", !text);
+  }
+  function renderWeatherResults() {
+    const list = $("#weather-results");
+    if (!list) return;
+    list.innerHTML = "";
+    const show = weatherResults.length > 0;
+    list.classList.toggle("hidden", !show);
+    if (!show) return;
+    for (const loc of weatherResults) {
+      const selected = loc.name === prefs.weatherCity &&
+        Math.abs(Number(loc.latitude) - Number(prefs.weatherLatitude)) < 0.0001 &&
+        Math.abs(Number(loc.longitude) - Number(prefs.weatherLongitude)) < 0.0001;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "weather-result";
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", selected ? "true" : "false");
+      const name = document.createElement("span");
+      name.className = "weather-result-name";
+      name.textContent = loc.name;
+      const meta = document.createElement("span");
+      meta.className = "weather-result-meta";
+      meta.textContent = [loc.admin1, loc.country].filter(Boolean).join(" · ");
+      button.append(name, meta);
+      if (selected) {
+        const check = document.createElement("span");
+        check.className = "mi mi-check";
+        check.style.fontSize = "18px";
+        check.setAttribute("aria-hidden", "true");
+        button.append(check);
+      }
+      button.addEventListener("click", () => chooseWeatherLocation(loc));
+      list.append(button);
+    }
+  }
+  function renderWeatherControls() {
+    const field = $("#weather-query");
+    const search = $("#weather-search");
+    const disabled = !canEditPersonalization() || weatherBusy;
+    setDisabled(field, disabled);
+    setDisabled(search, disabled);
+    renderWeatherResults();
+  }
+  function chooseWeatherLocation(loc) {
+    if (!canEditPersonalization()) return;
+    const field = $("#weather-query");
+    weatherResults = [];
+    setWeatherError("");
+    if (field) field.value = loc.name;
+    save({
+      weatherCity: loc.name,
+      weatherLatitude: loc.latitude,
+      weatherLongitude: loc.longitude,
+    }, true);
+    renderWeatherControls();
+  }
+  async function searchWeatherCity() {
+    if (weatherBusy || !canEditPersonalization()) return;
+    const field = $("#weather-query");
+    if (!field) return;
+    const query = String(field.value || "").trim();
+    if (!query) {
+      setWeatherError("请输入城市");
+      try { field.focus(); } catch (e) {}
+      return;
+    }
+    if (!api.weather || typeof api.weather.search !== "function") {
+      setWeatherError("天气服务尚未就绪");
+      return;
+    }
+    weatherBusy = true;
+    weatherResults = [];
+    setWeatherError("");
+    renderWeatherControls();
+    try {
+      const res = await api.weather.search(query);
+      if (!res || !res.ok || !Array.isArray(res.results) || !res.results.length) {
+        setWeatherError((res && res.error) || "未找到匹配的城市");
+        return;
+      }
+      weatherResults = res.results.slice(0, 6);
+    } catch (e) {
+      setWeatherError("城市查询失败");
+    } finally {
+      weatherBusy = false;
+      renderWeatherControls();
+    }
   }
   function renderBehavior() {
     $("#t-always-on-top").selected = Boolean(prefs.alwaysOnTop);
@@ -658,6 +795,32 @@
       save({ theme: value }, true);
       renderThemeAndAccents();
     });
+    const statusPosSeg = $("#status-pos-seg");
+    if (statusPosSeg) {
+      statusPosSeg.addEventListener("segmented-button-set-selection", (e) => {
+        if (!canEditPersonalization()) return;
+        const button = e.detail && e.detail.button;
+        const value = button && button.dataset && button.dataset.v;
+        if (value !== "top" && value !== "bottom") return;
+        save({ statusPosition: value }, true);
+        renderStatusPosition();
+      });
+    }
+    const weatherField = $("#weather-query");
+    if (weatherField) {
+      weatherField.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        searchWeatherCity();
+      });
+      weatherField.addEventListener("input", () => {
+        setWeatherError("");
+        weatherResults = [];
+        renderWeatherResults();
+      });
+    }
+    const weatherSearch = $("#weather-search");
+    if (weatherSearch) weatherSearch.addEventListener("click", () => searchWeatherCity());
     $("#s-blur").addEventListener("input", (e) => {
       if (!canEditPersonalization()) return;
       setSlider("s-blur", "o-blur", e.target.value, (v) => v + "px");
@@ -770,6 +933,12 @@
     applyPreview();
     if (document.querySelector('.st-panel[data-panel="status"]:not(.hidden)')) renderStatus();
   });
+  if (api.weather && typeof api.weather.onUpdated === "function") {
+    api.weather.onUpdated((snapshot) => {
+      weather = snapshot || null;
+      applyPreview();
+    });
+  }
   window.addEventListener("resize", () => applyPreview());
 
   // ------------------------------------------------------------ render & init
@@ -777,6 +946,7 @@
     renderPolicyBanner();
     renderWallpapers();
     renderThemeAndAccents();
+    renderStatusPosition();
     renderSliders();
     renderWidgetControls();
     renderBehavior();
@@ -802,6 +972,9 @@
       unlocked_pw_enabled = Boolean(u && u.enabled);
       unlocked_pw_minutes = (u && u.durationMinutes) || 15;
     } catch (e) {}
+    if (api.weather && typeof api.weather.get === "function") {
+      try { weather = await api.weather.get(); } catch (e) {}
+    }
     bindEvents();
     renderAll();
     renderHistory();

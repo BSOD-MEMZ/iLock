@@ -8,8 +8,10 @@ const bl = require("../src/shared/blocklist");
 const toastParser = require("../src/shared/toastParser");
 const schedule = require("../src/shared/schedule");
 const presets = require("../src/shared/presets");
+const weatherShared = require("../src/shared/weather");
+const weatherMain = require("../src/main/weather");
 const { ToastCapture, parseNotificationAppIds } = require("../src/main/toast");
-const { normalizeSession, friendlyAppName } = require("../src/main/smtc");
+const { SmtcMedia, normalizeSession, friendlyAppName, normalizeAudio } = require("../src/main/smtc");
 
 test("blocklist normalization matches server rules", () => {
   assert.strictEqual(bl.normalizePattern("www.bilibili.com"), "bilibili.com");
@@ -254,4 +256,159 @@ test("presets normalization", () => {
   assert.strictEqual(presets.normalizePrefs({ accent: "rose" }).accent, "monet");
   assert.strictEqual(presets.MONET_ACCENT.id, "monet");
   assert.strictEqual(presets.ACCENT_OPTIONS[0].id, "monet");
+});
+
+test("status position and weather location preferences normalize safely", () => {
+  const d = presets.normalizePrefs(null);
+  assert.strictEqual(d.statusPosition, "top");
+  assert.strictEqual(d.weatherCity, "株洲");
+  assert.ok(Math.abs(d.weatherLatitude - 27.83333) < 0.0001);
+  assert.ok(Math.abs(d.weatherLongitude - 113.15) < 0.0001);
+  assert.strictEqual(d.widgets.weather, true);
+  const p = presets.normalizePrefs({
+    statusPosition: "bottom",
+    weatherCity: "  长沙  ",
+    weatherLatitude: 28.2,
+    weatherLongitude: 112.9,
+    widgets: { weather: false },
+  });
+  assert.strictEqual(p.statusPosition, "bottom");
+  assert.strictEqual(p.weatherCity, "长沙");
+  assert.strictEqual(p.weatherLatitude, 28.2);
+  assert.strictEqual(p.weatherLongitude, 112.9);
+  assert.strictEqual(p.widgets.weather, false);
+  assert.strictEqual(presets.normalizePrefs({ statusPosition: "middle" }).statusPosition, "top");
+  assert.strictEqual(presets.normalizePrefs({ statusPosition: "bottom" }).widgets.weather, true);
+  const clamped = presets.normalizePrefs({ weatherLatitude: 999, weatherLongitude: -999, weatherCity: "x".repeat(80) });
+  assert.strictEqual(clamped.weatherLatitude, 90);
+  assert.strictEqual(clamped.weatherLongitude, -180);
+  assert.strictEqual(clamped.weatherCity.length, 40);
+});
+
+test("weather codes map to WeatherMaster icons and labels", () => {
+  assert.deepStrictEqual(weatherShared.condition(0, true), { icon: "weather_clear_day", label: "晴" });
+  assert.strictEqual(weatherShared.condition(0, false).icon, "weather_clear_night");
+  assert.strictEqual(weatherShared.condition(1, true).icon, "weather_mostly_clear_day");
+  assert.strictEqual(weatherShared.condition(2, false).icon, "weather_partly_cloudy_night");
+  assert.strictEqual(weatherShared.condition(3, true).icon, "weather_overcast");
+  assert.strictEqual(weatherShared.condition(45, true).icon, "weather_haze_fog_dust_smoke");
+  assert.strictEqual(weatherShared.condition(51, true).icon, "weather_light_rain");
+  assert.strictEqual(weatherShared.condition(56, true).label, "冻毛毛雨");
+  assert.strictEqual(weatherShared.condition(61, true).icon, "weather_rain");
+  assert.strictEqual(weatherShared.condition(73, false).icon, "weather_light_snow_night");
+  assert.strictEqual(weatherShared.condition(82, true).icon, "weather_heavy_rain");
+  assert.strictEqual(weatherShared.condition(86, true).icon, "weather_heavy_snow");
+  assert.strictEqual(weatherShared.condition(95, true).icon, "weather_thunderstorm");
+  assert.strictEqual(weatherShared.condition(99, true).label, "雷暴伴冰雹");
+  assert.deepStrictEqual(weatherShared.condition(1234, true), { icon: "weather_not_available", label: "天气未知" });
+  assert.strictEqual(weatherShared.iconUrl("weather_clear_day"), "weather/weather_clear_day.svg");
+  for (const code of [0, 1, 2, 3, 45, 51, 61, 73, 82, 86, 95, 99, 1234]) {
+    const icon = weatherShared.condition(code, true).icon;
+    const file = path.join(__dirname, "..", "src", "renderer", weatherShared.iconUrl(icon));
+    assert.ok(fs.existsSync(file), `missing weather icon ${icon}`);
+  }
+});
+
+test("Open-Meteo forecast payload normalizes for the lock screen", () => {
+  const location = { name: "株洲", latitude: 27.83333, longitude: 113.15, admin1: "湖南", country: "中国" };
+  const url = new URL(weatherMain.forecastUrl(location));
+  assert.strictEqual(url.origin + url.pathname, "https://api.open-meteo.com/v1/forecast");
+  assert.strictEqual(url.searchParams.get("latitude"), "27.83333");
+  assert.strictEqual(url.searchParams.get("longitude"), "113.15");
+  assert.match(url.searchParams.get("current"), /weather_code/);
+  assert.strictEqual(url.searchParams.get("forecast_days"), "1");
+  const current = weatherMain.normalizeForecast({
+    current: {
+      temperature_2m: 2.14, apparent_temperature: -2.1, relative_humidity_2m: 67,
+      wind_speed_10m: 11.1, weather_code: 0, is_day: 0,
+    },
+    daily: { temperature_2m_max: [6.3], temperature_2m_min: [-2.9] },
+  }, location);
+  assert.strictEqual(current.location.name, "株洲");
+  assert.strictEqual(current.current.temperature, 2.1);
+  assert.strictEqual(current.current.isDay, false);
+  assert.strictEqual(current.current.icon, "weather_clear_night");
+  assert.strictEqual(current.current.label, "晴");
+  assert.strictEqual(current.current.high, 6.3);
+  assert.strictEqual(current.current.low, -2.9);
+  assert.throws(() => weatherMain.normalizeForecast({ current: {} }, location));
+});
+
+test("weather service fetches, caches, and searches cities without renderer access", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ilock-weather-test-"));
+  const cachePath = path.join(dir, "weather.json");
+  const location = { name: "长沙", latitude: 28.2, longitude: 112.9, admin1: "湖南", country: "中国" };
+  const requests = [];
+  const payload = {
+    current: { temperature_2m: 9.4, weather_code: 3, is_day: 1, apparent_temperature: 8.2, relative_humidity_2m: 70, wind_speed_10m: 8.5 },
+    daily: { temperature_2m_max: [12], temperature_2m_min: [5] },
+  };
+  const fakeFetch = async (url) => {
+    requests.push(String(url));
+    if (String(url).includes("geocoding-api.open-meteo.com")) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          results: [
+            { name: "长沙", latitude: 28.2282, longitude: 112.9388, admin1: "湖南", country: "中国" },
+            { name: "长沙县", latitude: 28.2468, longitude: 113.08, admin1: "湖南", country: "中国" },
+            { name: "长沙", latitude: 28.2282, longitude: 112.9388, admin1: "湖南", country: "中国" },
+          ],
+        }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => payload };
+  };
+  try {
+    const service = new weatherMain.WeatherService({ location, cachePath, fetchImpl: fakeFetch });
+    const state = await service.refresh();
+    assert.strictEqual(state.status, "ok");
+    assert.strictEqual(state.current.temperature, 9.4);
+    assert.strictEqual(state.current.icon, "weather_overcast");
+    assert.strictEqual(requests.length, 1);
+    assert.ok(requests[0].startsWith("https://api.open-meteo.com/v1/forecast?"));
+    const cached = new weatherMain.WeatherService({ location, cachePath, fetchImpl: fakeFetch });
+    assert.strictEqual(cached.getState().status, "ok");
+    assert.strictEqual(cached.getState().current.temperature, 9.4);
+    assert.strictEqual(cached.getState().location.name, "长沙");
+    assert.strictEqual(cached.getState().current.label, "阴");
+    const found = await service.search("长沙");
+    assert.strictEqual(found.ok, true);
+    assert.strictEqual(found.results.length, 2, "duplicate candidates are removed");
+    assert.strictEqual(found.results[0].name, "长沙");
+    assert.strictEqual(found.results[1].name, "长沙县");
+    assert.ok(requests.some((url) => url.includes("count=8")));
+    assert.ok(requests.some((url) => url.includes(encodeURIComponent("长沙市"))));
+    const missing = await service.search("");
+    assert.strictEqual(missing.ok, false);
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+  }
+});
+
+test("Windows master volume snapshots normalize and stay in range", () => {
+  assert.deepStrictEqual(normalizeAudio({ available: true, volume: 18, muted: false }), { available: true, volume: 18, muted: false });
+  assert.deepStrictEqual(normalizeAudio({ available: true, volume: 250, muted: "yes" }), { available: true, volume: 100, muted: true });
+  assert.deepStrictEqual(normalizeAudio(null), { available: false, volume: 0, muted: false });
+  assert.deepStrictEqual(normalizeAudio({ available: 1, volume: -5 }), { available: true, volume: 0, muted: false });
+});
+
+test("SMTC poller exposes the audio snapshot with media state", () => {
+  const updates = [];
+  const smtc = new SmtcMedia({ onUpdate: (snapshot) => updates.push(snapshot) });
+  try {
+    smtc._handlePollerLine(JSON.stringify({
+      type: "state", sessions: [], currentId: null,
+      audio: { available: true, volume: 44, muted: true },
+    }));
+    assert.deepStrictEqual(smtc.getState().audio, { available: true, volume: 44, muted: true });
+    assert.strictEqual(updates.length, 1);
+    smtc._handlePollerLine(JSON.stringify({
+      type: "state", sessions: [], currentId: null,
+      audio: { available: false, volume: 1, muted: false },
+    }));
+    assert.deepStrictEqual(smtc.getState().audio, { available: false, volume: 1, muted: false });
+  } finally {
+    smtc.stop();
+  }
 });

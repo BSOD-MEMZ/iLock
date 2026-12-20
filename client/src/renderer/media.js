@@ -10,7 +10,8 @@
  *   - 184 px card with 28 px corners, full-bleed artwork and radial scrim
  *   - 24 px app glyph tinted accentPrimary, 16sp title / 14sp artist
  *   - 48 px accent play/pause button above prev / squiggly seek bar / next
- *   - a static "这台电脑" chip using qs_media_seamless_background geometry
+ *   - a "这台电脑" output chip using qs_media_seamless_background geometry;
+ *     pressing it opens the shared LineageOS media-output volume card
  *   - multiple SMTC sessions become pages with the SystemUI page indicator
  *   - card colours come from the artwork's dark Monet scheme
  *
@@ -119,11 +120,16 @@
     app.setAttribute("aria-hidden", "true");
     app.innerHTML = PAGE_ICON.note;
 
-    // SMTC does not expose the source app's icon or an output-switch action.
-    // Keep the AOSP slot with its ic_music_note fallback and the seamless
-    // output chip styling, without pretending the chip can switch outputs.
-    const output = document.createElement("span");
+    // SMTC does not expose the source app's icon. The seamless output chip
+    // keeps its ic_music_note fallback; pressing it morphs into the shared
+    // media-output volume card (LineageOS MediaOutputDialog geometry).
+    const output = document.createElement("button");
+    output.type = "button";
     output.className = "media-output";
+    output.setAttribute("aria-label", "音量与输出");
+    output.setAttribute("aria-haspopup", "dialog");
+    output.setAttribute("aria-expanded", "false");
+    output.title = "音量与输出";
     output.innerHTML = `${PAGE_ICON.devices}<span>这台电脑</span>`;
 
     const info = document.createElement("div");
@@ -195,6 +201,7 @@
       prev,
       next,
       close,
+      output,
       progress,
       activeClip: lines.querySelector(".mp-active"),
       thumb: lines.querySelector(".mp-thumb"),
@@ -799,6 +806,11 @@
       command(ref, "next");
     });
     ref.close.addEventListener("click", () => hideCard(ref));
+    ref.output.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (!window.ILockVolumePanel) return;
+      window.ILockVolumePanel.open({ source: ref.output, session: ref.session });
+    });
     bindProgress(ref);
   }
 

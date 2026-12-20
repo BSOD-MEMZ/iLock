@@ -63,6 +63,16 @@ function clampNumber(value, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function normalizeAudio(raw) {
+  const a = raw && typeof raw === "object" ? raw : {};
+  const volume = Number(a.volume);
+  return {
+    available: Boolean(a.available),
+    volume: Number.isFinite(volume) ? Math.min(100, Math.max(0, Math.round(volume))) : 0,
+    muted: Boolean(a.muted),
+  };
+}
+
 function normalizeSession(raw) {
   const s = raw && typeof raw === "object" ? raw : {};
   const controls = s.controls && typeof s.controls === "object" ? s.controls : {};
@@ -119,7 +129,8 @@ class SmtcMedia {
     this.pollerBuffer = "";
     this.commandBuffer = "";
     this.rawState = { sessions: [], currentId: null };
-    this.state = { sessions: [], currentId: null, available: this.available };
+    this.rawAudio = { available: false, volume: 0, muted: false };
+    this.state = { sessions: [], currentId: null, available: this.available, audio: { ...this.rawAudio } };
     this.artCache = new Map();       // session id -> { hash, url, seed }
     this.artByHash = new Map();      // hash -> { url, seed }
     this.lastErrorLog = 0;
@@ -203,6 +214,7 @@ class SmtcMedia {
     this.pollerBuffer = "";
     this.commandBuffer = "";
     this.rawState = { sessions: [], currentId: null };
+    this.rawAudio = { available: false, volume: 0, muted: false };
     this.artCache.clear();
     this.artByHash.clear();
     this._cleanupArtDir();
@@ -261,7 +273,8 @@ class SmtcMedia {
   }
 
   _emitUnavailable() {
-    this.state = { sessions: [], currentId: null, available: false };
+    this.rawAudio = { available: false, volume: 0, muted: false };
+    this.state = { sessions: [], currentId: null, available: false, audio: { ...this.rawAudio } };
     try { this.onUpdate(this.state); } catch (e) {}
   }
 
@@ -321,6 +334,7 @@ class SmtcMedia {
     }
     if (msg.type === "state") {
       this.available = true;
+      this.rawAudio = normalizeAudio(msg.audio);
       const sessions = Array.isArray(msg.sessions) ? msg.sessions : [];
       const normalized = sessions.map(normalizeSession);
       this.rawState = {
@@ -410,6 +424,7 @@ class SmtcMedia {
       sessions,
       currentId: this.rawState.currentId,
       available: this.available,
+      audio: { ...this.rawAudio },
     };
     try { this.onUpdate(this.state); } catch (e) {}
   }
@@ -422,7 +437,8 @@ class SmtcMedia {
     if (this.unavailable || !this.started) return { ok: false, error: "当前系统不支持媒体控制" };
     const action = String((command && command.action) || "");
     const id = String((command && command.id) || "");
-    if (!id || !["toggle", "play", "pause", "next", "previous", "seek"].includes(action)) {
+    const audioAction = action === "audio-volume" || action === "audio-mute";
+    if (!audioAction && (!id || !["toggle", "play", "pause", "next", "previous", "seek"].includes(action))) {
       return { ok: false, error: "无效的媒体控制操作" };
     }
     const token = String(++this.commandSeq);
@@ -432,12 +448,35 @@ class SmtcMedia {
       if (!Number.isFinite(positionMs) || positionMs < 0) return { ok: false, error: "无效的播放位置" };
       payload.positionMs = positionMs;
     }
+    if (action === "audio-volume") {
+      const volume = Number(command.value);
+      if (!Number.isFinite(volume)) return { ok: false, error: "无效的音量" };
+      payload.value = Math.min(100, Math.max(0, Math.round(volume)));
+    }
+    if (action === "audio-mute") {
+      payload.muted = Boolean(command.muted);
+    }
     this._startCommandProcess();
     if (!this.commandProc) return { ok: false, error: "媒体控制服务尚未就绪" };
     return new Promise((resolve) => {
       const pending = {
         token,
-        resolve: (reply) => resolve(reply && typeof reply === "object" ? reply : { ok: false, error: "媒体控制失败" }),
+        resolve: (reply) => {
+          const out = reply && typeof reply === "object" ? reply : { ok: false, error: "媒体控制失败" };
+          if (out.ok && action === "audio-volume") {
+            const volume = payload.value;
+            this.rawAudio = {
+              available: true,
+              volume,
+              muted: volume > 0 ? false : this.rawAudio.muted,
+            };
+            this.emitState();
+          } else if (out.ok && action === "audio-mute") {
+            this.rawAudio = { ...this.rawAudio, available: true, muted: payload.muted };
+            this.emitState();
+          }
+          resolve(out);
+        },
         timer: null,
       };
       pending.timer = setTimeout(() => {
@@ -458,4 +497,4 @@ class SmtcMedia {
   }
 }
 
-module.exports = { SmtcMedia, friendlyAppName, normalizeSession };
+module.exports = { SmtcMedia, friendlyAppName, normalizeSession, normalizeAudio };

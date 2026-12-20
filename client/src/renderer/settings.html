@@ -58,9 +58,17 @@
               <div class="preview-canvas">
                 <div class="wp"><div class="wallpaper"></div><div class="wallpaper-dim"></div></div>
                 <div class="pv-content">
-                  <div class="pv-top">
+                  <div class="pv-top" id="pv-top">
                     <span></span>
-                    <span class="pv-status"><span class="mi mi-wifi" style="font-size:9px" aria-hidden="true"></span></span>
+                    <span class="pv-status">
+                      <span class="pv-weather hidden" id="pv-weather">
+                        <img id="pv-weather-icon" src="weather/weather_not_available.svg" alt="" width="12" height="12">
+                        <span id="pv-weather-temp"></span>
+                      </span>
+                      <svg class="pv-volume" viewBox="0 0 24 24" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                      <span class="mi mi-wifi" style="font-size:9px" aria-hidden="true"></span>
+                      <span class="mi mi-settings" style="font-size:9px" aria-hidden="true"></span>
+                    </span>
                   </div>
                   <div class="pv-main">
                     <div class="pv-left">
@@ -129,6 +137,14 @@
               <label class="slider-field"><span>壁纸压暗</span><md-slider id="s-dim" min="0" max="85" step="1" aria-label="壁纸压暗"></md-slider><output id="o-dim"></output></label>
             </div>
           </md-elevated-card>
+
+          <md-elevated-card class="st-section">
+            <h3>状态栏</h3>
+            <md-outlined-segmented-button-set id="status-pos-seg" aria-label="状态栏图标位置">
+              <md-outlined-segmented-button data-v="top" label="右上" selected></md-outlined-segmented-button>
+              <md-outlined-segmented-button data-v="bottom" label="右下"></md-outlined-segmented-button>
+            </md-outlined-segmented-button-set>
+          </md-elevated-card>
         </section>
 
         <!-- 锁屏组件 -->
@@ -136,6 +152,18 @@
           <md-elevated-card class="st-section">
             <h3>显示在锁屏上的组件</h3>
             <div class="toggle-list" id="widget-toggles"></div>
+          </md-elevated-card>
+          <md-elevated-card class="st-section">
+            <h3>天气</h3>
+            <div class="st-field inline">
+              <span>城市</span>
+              <div class="weather-search">
+                <md-outlined-text-field id="weather-query" type="text" aria-label="搜索城市" placeholder="输入城市名称"></md-outlined-text-field>
+                <md-filled-tonal-button class="st-btn tonal sm" id="weather-search">搜索</md-filled-tonal-button>
+              </div>
+            </div>
+            <div class="weather-results hidden" id="weather-results" role="listbox" aria-label="城市候选"></div>
+            <p class="st-hint hidden" id="weather-error" role="alert"></p>
           </md-elevated-card>
           <md-elevated-card class="st-section">
             <h3>时钟</h3>
@@ -237,6 +265,7 @@
   <script src="../shared/blocklist.js"></script>
   <script src="../shared/schedule.js"></script>
   <script src="../shared/presets.js"></script>
+  <script src="../shared/weather.js"></script>
   <script src="appearance.js"></script>
   <script src="settings.js"></script>
 </body>

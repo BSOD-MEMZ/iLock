@@ -115,6 +115,16 @@ body.light .wallpaper-dim { background: #fff; }
   width: 40px; height: 40px; color: var(--lock-text-2);
 }
 .status-network svg { display: block; }
+.status-weather {
+  display: inline-flex; align-items: center; gap: 1px; flex: none; height: 40px; padding: 0 4px;
+  color: var(--lock-text-2);
+}
+.status-weather-icon { display: block; width: 26px; height: 26px; object-fit: contain; }
+.status-weather-temp {
+  color: var(--lock-text); font-size: 14px; line-height: 20px; font-weight: 500;
+  font-variant-numeric: tabular-nums; letter-spacing: .01em; white-space: nowrap;
+}
+.volume-glyph { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .icon-button {
   width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%;
@@ -122,6 +132,16 @@ body.light .wallpaper-dim { background: #fff; }
   transition: background 150ms, color 150ms;
 }
 .icon-button:hover { background: color-mix(in srgb, var(--lock-text) 12%, transparent); color: var(--lock-text); }
+.icon-button.is-muted { color: var(--lock-text-3); }
+.icon-button.unavailable { opacity: .55; }
+
+/* Settings can dock the whole status group bottom-right. The empty top row's
+   44 px stays reserved on the main column so the split shade does not move. */
+.lock-root.status-bottom .lock-top {
+  position: absolute; top: auto; right: 28px; bottom: 18px; z-index: 12; height: auto; padding: 0;
+}
+.lock-root.status-bottom .lock-main { padding-top: 44px; }
+.lock-root.status-bottom .lock-top .status-icons { pointer-events: auto; }
 
 /* ------------------------------------------------------- split shade shell */
 .lock-main { flex: 1; min-height: 0; display: flex; align-items: stretch; padding: 0 28px; }
@@ -276,11 +296,14 @@ md-elevated-card.card { padding: 14px 18px 16px; }
 .media-app svg { display: block; }
 .media-output {
   position: absolute; z-index: 3; top: 16px; right: 16px; box-sizing: border-box; height: 24px;
-  display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 24px;
-  pointer-events: none; white-space: nowrap; background: var(--media-pill-bg); color: var(--media-pill-text);
-  font-size: 12px; line-height: 16px; font-weight: 500;
-  transition: background-color 333ms ease-in-out, color 333ms ease-in-out;
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: 24px;
+  cursor: pointer; white-space: nowrap; background: var(--media-pill-bg); color: var(--media-pill-text);
+  font-family: var(--font); font-size: 12px; line-height: 16px; font-weight: 500;
+  transition: background-color 333ms ease-in-out, color 333ms ease-in-out, filter 150ms linear;
 }
+.media-output:hover { filter: brightness(1.06); }
+.media-output:active { filter: brightness(.94); }
+.media-output:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .media-output svg { display: block; flex: none; width: 12px; height: 12px; }
 .media-info {
   position: absolute; z-index: 3; left: 16px; right: 80px; bottom: 80px;
@@ -653,6 +676,129 @@ body.light .request-reason-backdrop { background: rgba(255, 255, 255, .56); }
 }
 .request-reason-error { margin: 0; color: var(--md-sys-color-error); font-size: 13px; line-height: 18px; }
 .request-reason-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+
+/* -------------------------------------- LineageOS media output volume card
+ * Geometry: 472dp window, 28dp corners, 16dp header inset, 72dp album art,
+ * 20dp app icon, 64dp active device row (30dp corners), 8dp list top inset,
+ * 24dp/18dp footer padding and a 28dp-radius Done pill.  Colours approximate
+ * MediaSwitchingController's dark/light local colour scheme with the active
+ * Monet roles. */
+.volume-layer {
+  --vol-dialog-bg: var(--md-sys-color-surface);
+  --vol-item-bg: var(--md-sys-color-surface-container);
+  --vol-active-bg: var(--md-sys-color-secondary-container);
+  --vol-progress: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--md-sys-color-secondary-container));
+  --vol-content: var(--md-sys-color-primaryFixed);
+  --vol-title: var(--md-sys-color-on-surface);
+  --vol-button-bg: var(--md-sys-color-primary);
+  --vol-button-text: var(--md-sys-color-on-primary);
+  --vol-meta: var(--md-sys-color-on-surface-variant);
+  position: absolute; inset: 0; z-index: 56; display: grid; place-items: center; overflow: hidden;
+  color: var(--vol-content); font-family: var(--font); pointer-events: auto;
+}
+body.light .volume-layer {
+  --vol-item-bg: var(--md-sys-color-surface-container-low);
+  --vol-active-bg: var(--md-sys-color-primary-container);
+  --vol-progress: color-mix(in srgb, var(--md-sys-color-primary) 30%, var(--md-sys-color-primary-container));
+  --vol-content: var(--md-sys-color-primary);
+  --vol-title: var(--md-sys-color-on-surface);
+}
+.volume-layer.closing { pointer-events: none; }
+.volume-layer.opening .volume-card { pointer-events: none; }
+.volume-source-hidden { visibility: hidden !important; }
+.volume-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .38); }
+body.light .volume-scrim { background: rgba(0, 0, 0, .26); }
+.volume-source-ghost {
+  position: absolute; z-index: 3; display: none; pointer-events: none;
+  transform-origin: center center; will-change: transform, opacity;
+}
+.volume-layer.morphing .volume-source-ghost { display: block; }
+.volume-source-clone {
+  position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
+  margin: 0 !important; pointer-events: none !important;
+}
+.volume-card {
+  position: relative; z-index: 2; width: min(472px, calc(100vw - 32px)); overflow: hidden;
+  border-radius: 28px; background: var(--vol-dialog-bg); color: var(--vol-content);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .36); text-align: left; transform-origin: center center;
+}
+.volume-layer.animating .volume-card { will-change: transform; }
+.volume-content { display: flex; flex-direction: column; }
+.volume-header { display: flex; align-items: center; gap: 12px; padding: 16px; }
+.volume-art-wrap {
+  position: relative; flex: none; width: 88px; height: 72px; padding-right: 16px; box-sizing: border-box;
+}
+.volume-art, .volume-art-fallback {
+  display: block; width: 72px; height: 72px; border-radius: 16px; object-fit: cover;
+}
+.volume-art-fallback { display: grid; place-items: center; background: var(--vol-item-bg); color: var(--vol-content); }
+.volume-art.hidden, .volume-art-fallback.hidden, .volume-subtitle.hidden,
+.volume-app-glyph.hidden { display: none !important; }
+.volume-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.volume-app-glyph { display: block; width: 20px; height: 20px; margin-bottom: 1px; color: var(--vol-content); }
+.volume-app-glyph svg { display: block; width: 20px; height: 20px; }
+.volume-title {
+  overflow: hidden; color: var(--vol-title); font-size: 16px; line-height: 22px; font-weight: 500;
+  white-space: nowrap; text-overflow: ellipsis;
+}
+.volume-subtitle {
+  overflow: hidden; color: var(--vol-meta); font-size: 14px; line-height: 20px;
+  white-space: nowrap; text-overflow: ellipsis;
+}
+.volume-devices { padding: 8px 16px 0; }
+.volume-device {
+  position: relative; height: 64px; margin-bottom: 12px; overflow: hidden; isolation: isolate;
+  border-radius: 30px; background: var(--vol-active-bg);
+}
+.volume-device.unavailable { opacity: .6; }
+.volume-device-icon {
+  position: absolute; left: 0; top: 0; z-index: 1; width: 64px; height: 64px; display: grid; place-items: center;
+  border-radius: 30px 0 0 30px; background: var(--vol-progress); color: var(--vol-content);
+}
+.volume-device-glyph {
+  position: relative; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px;
+  color: var(--vol-content); transition: opacity 120ms linear;
+}
+.volume-device-glyph svg { display: block; }
+.volume-value {
+  position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; opacity: 0; pointer-events: none;
+  color: var(--vol-content); font-size: 16px; line-height: 20px; font-weight: 500;
+  font-variant-numeric: tabular-nums; transition: opacity 120ms linear;
+}
+.volume-device.dragging .volume-device-glyph, .volume-device.show-value .volume-device-glyph { opacity: 0; }
+.volume-device.dragging .volume-value, .volume-device.show-value .volume-value { opacity: 1; }
+/* The SeekBar starts after the 64dp icon area (android:paddingStart="64dp"),
+   so its progress never covers the volume glyph or the percentage text. */
+.volume-track { position: absolute; left: 64px; right: 0; top: 0; bottom: 0; z-index: 1; pointer-events: none; }
+.volume-track-fill {
+  position: absolute; inset: 0; border-radius: 0 30px 30px 0; background: var(--vol-progress);
+  clip-path: inset(0 calc(100% - var(--vol-fill, 100%)) 0 0);
+  transition: clip-path 500ms linear;
+}
+.volume-device.dragging .volume-track-fill { transition: none; }
+.volume-device-title {
+  position: absolute; z-index: 2; left: 72px; right: 56px; top: 0; bottom: 0; display: flex; align-items: center;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; pointer-events: none;
+  color: var(--vol-content); font-size: 16px; line-height: 24px; font-weight: 500;
+}
+.volume-slider {
+  position: absolute; z-index: 3; left: 64px; right: 0; top: 0; bottom: 0; cursor: pointer;
+  border-radius: 0 30px 30px 0; touch-action: none;
+}
+.volume-slider:focus-visible { outline: 2px solid var(--vol-content); outline-offset: -4px; }
+.volume-device.unavailable .volume-slider { cursor: default; }
+.volume-footer { display: flex; justify-content: flex-end; padding: 4px 24px 18px; }
+.volume-done {
+  height: 40px; min-width: 64px; padding: 0 24px; border: 0; border-radius: 28px; cursor: pointer;
+  background: var(--vol-button-bg); color: var(--vol-button-text); font-family: var(--font);
+  font-size: 14px; line-height: 20px; font-weight: 500; transition: filter 150ms linear;
+}
+.volume-done:hover { filter: brightness(1.06); }
+.volume-done:active { filter: brightness(.94); }
+.volume-done:focus-visible { outline: 2px solid var(--vol-content); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .volume-card { width: min(348px, calc(100vw - 32px)); }
+}
 
 /* ---------------------------------------------------------- power overlay */
 .power-overlay {

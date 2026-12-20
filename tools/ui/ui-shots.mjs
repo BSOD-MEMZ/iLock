@@ -30,7 +30,18 @@ const iso = (ms) => new Date(ms).toISOString();
 const prefs = {
   wallpaper: 'preset:main', wallpaperRev: 0, wallpaperBlur: 0, wallpaperDim: 0.28, theme: 'auto', accent: 'monet',
   glass: 0.42, alwaysOnTop: false, keepFocus: true, showSeconds: false, clock24: true, customText: '',
-  widgets: { clock: true, date: true, notice: true, lockInfo: true, nextChange: true, messages: true, notifications: true },
+  statusPosition: 'top', weatherCity: '株洲', weatherLatitude: 27.83333, weatherLongitude: 113.15,
+  widgets: { clock: true, date: true, notice: true, lockInfo: true, nextChange: true, messages: true, notifications: true, weather: true },
+};
+const weatherFixture = {
+  location: { name: '株洲', latitude: 27.83333, longitude: 113.15, admin1: '湖南', country: '中国' },
+  status: 'ok',
+  current: {
+    temperature: 2.1, apparentTemperature: -2.1, humidity: 67, windSpeed: 11.1,
+    weatherCode: 0, isDay: false, high: 6.3, low: -2.9, icon: 'weather_clear_night', label: '晴',
+  },
+  error: null,
+  updatedAt: now,
 };
 const lockState = {
   locked: true, source: 'schedule', scheduleName: '晚自习', scheduleActive: true,
@@ -120,7 +131,12 @@ const mediaFixture = {
 function bridgeInit(data) {
   const lock = data.locked ? data.lockState : { locked: false, source: 'none', schoolName: data.lockState.schoolName, licenseNotice: data.lockState.licenseNotice };
   let messageListener = null;
+  let audioListener = null;
+  let mediaListener = null;
+  let weatherListener = null;
   const mediaState = data.mediaState || { sessions: [], currentId: null, available: true };
+  const audioState = data.audioState || { available: true, volume: 18, muted: false };
+  const weatherState = data.weatherState || null;
   const api = {
     app: {
       info: async () => ({ connected: true, serverUrl: 'http://192.168.1.10:8000', deviceId: 'demo', deviceName: 'STUDENT-PC', connState: 'connected', connError: null }),
@@ -156,7 +172,36 @@ function bridgeInit(data) {
         data.lastMediaCommand = command;
         return { ok: true, id: command && command.id, action: command && command.action };
       },
-      onUpdated: () => {},
+      onUpdated: (cb) => { mediaListener = cb; },
+    },
+    audio: {
+      get: async () => ({ ...audioState }),
+      setVolume: async (value) => {
+        audioState.volume = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+        if (audioState.volume > 0) audioState.muted = false;
+        if (audioListener) audioListener({ ...audioState });
+        return { ok: true };
+      },
+      setMute: async (muted) => {
+        audioState.muted = Boolean(muted);
+        if (audioListener) audioListener({ ...audioState });
+        return { ok: true };
+      },
+      onUpdated: (cb) => { audioListener = cb; },
+    },
+    weather: {
+      get: async () => JSON.parse(JSON.stringify(weatherState)),
+      search: async (query) => {
+        const name = String(query || '株洲');
+        return {
+          ok: true,
+          results: [
+            { name, latitude: 28.2282, longitude: 112.9388, admin1: '湖南', country: '中国' },
+            { name: name + '县', latitude: 28.2468, longitude: 113.08, admin1: '湖南', country: '中国' },
+          ],
+        };
+      },
+      onUpdated: (cb) => { weatherListener = cb; },
     },
     config: { onUpdated: () => {} },
     connection: {
@@ -181,7 +226,10 @@ function bridgeInit(data) {
 }
 
 function pageData(extra = {}) {
-  return { prefs, lockState, messages, toasts, locked: true, empty: false, ...extra };
+  return {
+    prefs, lockState, messages, toasts, locked: true, empty: false,
+    weatherState: weatherFixture, audioState: { available: true, volume: 18, muted: false }, ...extra,
+  };
 }
 
 async function renderStatic(browser, { file, name, width, height, dark = true, data, after }) {
@@ -409,6 +457,227 @@ try {
         prefs: { ...prefs, wallpaper: 'preset:card_1506_normal', theme: 'light', wallpaperDim: 0.1 },
       }),
     });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-media', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-output').first().click();
+        await page.waitForTimeout(700);
+        const state = await page.evaluate(() => {
+          const layer = document.getElementById('volume-layer');
+          const card = document.getElementById('volume-card');
+          const source = document.querySelector('.media-output');
+          const scheme = window.ILockMonet.schemeFromSeed('#1f6370', true);
+          return {
+            open: window.ILockVolumePanel.isOpen(),
+            title: document.getElementById('volume-title').textContent,
+            opacity: Number(getComputedStyle(document.getElementById('volume-content')).opacity),
+            transform: getComputedStyle(card).transform,
+            animating: layer.classList.contains('animating'),
+            morphing: layer.classList.contains('morphing'),
+            ghost: Boolean(document.querySelector('.volume-source-ghost')),
+            sourceHidden: source.classList.contains('volume-source-hidden'),
+            expanded: source.getAttribute('aria-expanded'),
+            dialogBg: layer.style.getPropertyValue('--vol-dialog-bg').trim().toLowerCase(),
+            smtcBg: scheme.colors.surface.toLowerCase(),
+          };
+        });
+        if (!state.open || state.title !== '分かっちゃいないね (feat. 花隈千冬)' ||
+            Math.abs(state.opacity - 1) > 0.01 || state.transform !== 'none' || state.animating ||
+            state.morphing || state.ghost || !state.sourceHidden || state.expanded !== 'true') {
+          throw new Error('volume card did not open from the media output chip: ' + JSON.stringify(state));
+        }
+        if (state.dialogBg !== state.smtcBg) {
+          throw new Error('volume card palette did not follow the SMTC artwork: ' + JSON.stringify(state));
+        }
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-opening', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-output').first().click();
+        await page.waitForTimeout(180);
+        const state = await page.evaluate(() => {
+          const layer = document.getElementById('volume-layer');
+          const card = document.getElementById('volume-card');
+          const source = document.querySelector('.media-output');
+          const ghost = document.querySelector('.volume-source-ghost');
+          return {
+            animating: layer.classList.contains('animating'),
+            morphing: layer.classList.contains('morphing'),
+            ghost: Boolean(ghost && ghost.querySelector('.media-output')),
+            ghostOpacity: ghost ? Number(getComputedStyle(ghost).opacity) : 1,
+            transform: getComputedStyle(card).transform,
+            opacity: Number(getComputedStyle(document.getElementById('volume-content')).opacity),
+            sourceHidden: source.classList.contains('volume-source-hidden'),
+          };
+        });
+        if (!state.animating || !state.morphing || !state.ghost || !state.sourceHidden ||
+            state.transform === 'none' || Math.abs(state.opacity - 1) > 0.01 ||
+            !(state.ghostOpacity > 0 && state.ghostOpacity < 1)) {
+          throw new Error('volume card is not morphing as one whole card: ' + JSON.stringify(state));
+        }
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-opening-early', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-output').first().click();
+        await page.waitForTimeout(80);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-dragged', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-output').first().click();
+        await page.waitForTimeout(700);
+        const slider = page.locator('#volume-slider');
+        const box = await slider.boundingBox();
+        if (!box) throw new Error('volume slider has no bounding box');
+        await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2, { steps: 8 });
+        await page.waitForTimeout(150);
+        const during = await page.evaluate(() => ({
+          valueOpacity: Number(getComputedStyle(document.getElementById('volume-value')).opacity),
+          glyphOpacity: Number(getComputedStyle(document.getElementById('volume-device-glyph')).opacity),
+          valueText: document.getElementById('volume-value').textContent,
+          glyph: Boolean(document.querySelector('#volume-device-glyph svg')),
+        }));
+        if (!(during.valueOpacity > 0.5) || during.glyphOpacity > 0.5 ||
+            !/^\d+%$/.test(during.valueText) || !during.glyph) {
+          throw new Error('volume percentage / glyph feedback is hidden while dragging: ' + JSON.stringify(during));
+        }
+        await page.mouse.up();
+        await page.waitForTimeout(250);
+        const value = Number(await slider.getAttribute('aria-valuenow'));
+        if (value < 55 || value > 65) throw new Error('volume drag did not follow the pointer: ' + value);
+        const iconTitle = await page.locator('#btn-volume').getAttribute('title');
+        if (!/^音量 \d+%$/.test(iconTitle || '')) throw new Error('status volume icon did not follow the slider: ' + iconTitle);
+        const after = await page.evaluate(() => ({
+          valueOpacity: Number(getComputedStyle(document.getElementById('volume-value')).opacity),
+          glyphOpacity: Number(getComputedStyle(document.getElementById('volume-device-glyph')).opacity),
+          glyph: Boolean(document.querySelector('#volume-device-glyph svg')),
+        }));
+        if (after.valueOpacity > 0.01 || after.glyphOpacity < 0.99 || !after.glyph) {
+          throw new Error('volume glyph did not return after dragging: ' + JSON.stringify(after));
+        }
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-closing-mid', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-output').first().click();
+        await page.waitForTimeout(700);
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(250);
+        const mid = await page.evaluate(() => {
+          const layer = document.getElementById('volume-layer');
+          const card = document.getElementById('volume-card');
+          const ghost = document.querySelector('.volume-source-ghost');
+          return {
+            closing: layer.classList.contains('closing'),
+            animating: layer.classList.contains('animating'),
+            transform: getComputedStyle(card).transform,
+            ghost: Boolean(ghost),
+            ghostOpacity: ghost ? Number(getComputedStyle(ghost).opacity) : -1,
+          };
+        });
+        if (!mid.closing || !mid.animating || !mid.ghost || mid.transform === 'none' ||
+            !(mid.ghostOpacity > 0 && mid.ghostOpacity < 1)) {
+          throw new Error('close animation is not cross-dissolving at mid-flight: ' + JSON.stringify(mid));
+        }
+        await page.waitForTimeout(350);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-closing-late', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-output').first().click();
+        await page.waitForTimeout(700);
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(450);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-closed', width: 1920, height: 1080,
+      data: pageData({ mediaState: mediaFixture }),
+      after: async (page) => {
+        await page.locator('.media-output').first().click();
+        await page.waitForTimeout(700);
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(700);
+        let state = await page.evaluate(() => {
+          const source = document.querySelector('.media-output');
+          return {
+            open: window.ILockVolumePanel.isOpen(),
+            hidden: document.getElementById('volume-layer').classList.contains('hidden'),
+            expanded: source.getAttribute('aria-expanded'),
+            focused: document.activeElement === source,
+            sourceVisible: !source.classList.contains('volume-source-hidden'),
+            ghost: Boolean(document.querySelector('.volume-source-ghost')),
+          };
+        });
+        if (state.open || !state.hidden || state.expanded !== 'false' || !state.focused ||
+            !state.sourceVisible || state.ghost) {
+          throw new Error('volume card did not close back to the media chip: ' + JSON.stringify(state));
+        }
+        await page.locator('#btn-volume').click();
+        await page.waitForTimeout(700);
+        await page.locator('#volume-done').click();
+        await page.waitForTimeout(700);
+        state = await page.evaluate(() => ({
+          open: window.ILockVolumePanel.isOpen(),
+          hidden: document.getElementById('volume-layer').classList.contains('hidden'),
+          expanded: document.getElementById('btn-volume').getAttribute('aria-expanded'),
+          sourceVisible: !document.getElementById('btn-volume').classList.contains('volume-source-hidden'),
+        }));
+        if (state.open || !state.hidden || state.expanded !== 'false' || !state.sourceVisible) {
+          throw new Error('volume card did not close from its Done pill: ' + JSON.stringify(state));
+        }
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-media-light', width: 1920, height: 1080, dark: false,
+      data: pageData({
+        mediaState: mediaFixture,
+        prefs: { ...prefs, wallpaper: 'preset:card_1506_normal', theme: 'light', wallpaperDim: 0.1 },
+      }),
+      after: async (page) => {
+        await page.locator('.media-output').first().click();
+        await page.waitForTimeout(700);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-volume-icon', width: 1920, height: 1080,
+      data: pageData(),
+      after: async (page) => {
+        await page.locator('#btn-volume').click();
+        await page.waitForTimeout(700);
+        const state = await page.evaluate(() => ({
+          open: window.ILockVolumePanel.isOpen(),
+          title: document.getElementById('volume-title').textContent,
+          expanded: document.getElementById('btn-volume').getAttribute('aria-expanded'),
+          now: document.getElementById('volume-slider').getAttribute('aria-valuenow'),
+        }));
+        if (!state.open || state.title !== '媒体' || state.expanded !== 'true' || state.now !== '18') {
+          throw new Error('volume card did not open from the status icon: ' + JSON.stringify(state));
+        }
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-status-bottom', width: 1920, height: 1080,
+      data: pageData({ prefs: { ...prefs, statusPosition: 'bottom' } }),
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-status-bottom-1366', width: 1366, height: 768,
+      data: pageData({ prefs: { ...prefs, statusPosition: 'bottom' } }),
+    });
   }
   if (want('lock-light')) {
     await renderStatic(browser, {
@@ -427,6 +696,51 @@ try {
     await renderStatic(browser, {
       file: 'client/src/renderer/settings.html', name: 'settings-widgets', width: 1000, height: 760, data: pageData(),
       after: async (page) => { await page.locator('.st-tab[data-panel="widgets"]').click(); await page.waitForTimeout(300); },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/settings.html', name: 'settings-weather-applied', width: 1000, height: 760, data: pageData(),
+      after: async (page) => {
+        await page.locator('.st-tab[data-panel="widgets"]').click();
+        await page.waitForTimeout(200);
+        await page.locator('#weather-query input').fill('长沙');
+        await page.locator('#weather-search').click();
+        await page.waitForTimeout(350);
+        const options = await page.locator('#weather-results .weather-result').allTextContents();
+        if (options.length !== 2 || !options[0].includes('长沙') || !options[1].includes('长沙县')) {
+          throw new Error('city search did not return the candidate list: ' + JSON.stringify(options));
+        }
+        await page.locator('#weather-results .weather-result').nth(1).click();
+        await page.waitForTimeout(350);
+        const saved = await page.evaluate(() => window.ILock.prefs.get());
+        if (saved.weatherCity !== '长沙县') throw new Error('chosen city was not saved: ' + saved.weatherCity);
+        const city = await page.locator('#weather-query').evaluate((el) => el.value);
+        if (city !== '长沙县') throw new Error('weather field did not keep the chosen city: ' + city);
+        const listHidden = await page.locator('#weather-results').evaluate((el) => el.classList.contains('hidden'));
+        if (!listHidden) throw new Error('city candidate list should close after choosing one');
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/settings.html', name: 'settings-weather-search', width: 1000, height: 760, data: pageData(),
+      after: async (page) => {
+        await page.locator('.st-tab[data-panel="widgets"]').click();
+        await page.waitForTimeout(200);
+        await page.locator('#weather-query input').fill('长沙');
+        await page.locator('#weather-search').click();
+        await page.waitForTimeout(350);
+        const count = await page.locator('#weather-results .weather-result').count();
+        if (count !== 2) throw new Error('city candidate list did not render: ' + count);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/settings.html', name: 'settings-status-bottom', width: 1000, height: 760, data: pageData(),
+      after: async (page) => {
+        await page.locator('#status-pos-seg md-outlined-segmented-button[data-v="bottom"]').click();
+        await page.waitForTimeout(300);
+        const saved = await page.evaluate(() => window.ILock.prefs.get());
+        if (saved.statusPosition !== 'bottom') throw new Error('status position was not saved: ' + saved.statusPosition);
+        const preview = await page.evaluate(() => document.getElementById('pv-top').classList.contains('status-bottom'));
+        if (!preview) throw new Error('status position did not move the settings preview');
+      },
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/settings.html', name: 'settings-connection-gate', width: 1000, height: 760, data: pageData(),

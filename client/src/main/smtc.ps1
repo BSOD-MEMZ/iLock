@@ -24,6 +24,104 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 [Console]::InputEncoding = $utf8
 $OutputEncoding = $utf8
 
+# Windows Core Audio (IMMDeviceEnumerator -> IAudioEndpointVolume) for the
+# lock-screen volume card shared by the status-bar volume icon and the media
+# card's output chip.  Kept in the same helper as SMTC so the lock screen does
+# not need another long-lived PowerShell process.
+Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public sealed class ILockAudioState {
+  public int volume;
+  public bool muted;
+  public bool available;
+}
+public static class ILockAudioBridge {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+  private class MMDeviceEnumeratorComObject { }
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  private interface IMMDeviceEnumerator {
+    int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+    int GetDevice(string id, out IMMDevice device);
+    int RegisterEndpointNotificationCallback(IntPtr client);
+    int UnregisterEndpointNotificationCallback(IntPtr client);
+  }
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  private interface IMMDevice {
+    int Activate(ref Guid iid, int clsCtx, IntPtr activationParams,
+      [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+    int OpenPropertyStore(int access, out IntPtr props);
+    int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    int GetState(out int state);
+  }
+  [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  private interface IAudioEndpointVolume {
+    int RegisterControlChangeNotify(IntPtr notify);
+    int UnregisterControlChangeNotify(IntPtr notify);
+    int GetChannelCount(out int count);
+    int SetMasterVolumeLevel(float levelDb, ref Guid ctx);
+    int SetMasterVolumeLevelScalar(float level, ref Guid ctx);
+    int GetMasterVolumeLevel(out float levelDb);
+    int GetMasterVolumeLevelScalar(out float level);
+    int SetChannelVolumeLevel(uint channel, float levelDb, ref Guid ctx);
+    int SetChannelVolumeLevelScalar(uint channel, float level, ref Guid ctx);
+    int GetChannelVolumeLevel(uint channel, out float levelDb);
+    int GetChannelVolumeLevelScalar(uint channel, out float level);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid ctx);
+    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    int GetVolumeStepInfo(out uint step, out uint stepCount);
+    int VolumeStepUp(ref Guid ctx);
+    int VolumeStepDown(ref Guid ctx);
+    int QueryHardwareSupport(out uint mask);
+    int GetVolumeRange(out float minDb, out float maxDb, out float incDb);
+  }
+  private static IAudioEndpointVolume Open() {
+    var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+    IMMDevice device;
+    Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 1, out device));
+    Guid iid = typeof(IAudioEndpointVolume).GUID;
+    object iface;
+    Marshal.ThrowExceptionForHR(device.Activate(ref iid, 23, IntPtr.Zero, out iface));
+    return (IAudioEndpointVolume)iface;
+  }
+  public static ILockAudioState GetState() {
+    var state = new ILockAudioState();
+    try {
+      var ep = Open();
+      float level;
+      bool muted;
+      Marshal.ThrowExceptionForHR(ep.GetMasterVolumeLevelScalar(out level));
+      Marshal.ThrowExceptionForHR(ep.GetMute(out muted));
+      state.volume = (int)Math.Round(level * 100f);
+      state.muted = muted;
+      state.available = true;
+    } catch {
+      state.available = false;
+    }
+    return state;
+  }
+  public static bool SetVolume(int percent) {
+    try {
+      var ep = Open();
+      Guid ctx = Guid.Empty;
+      float level = Math.Max(0, Math.Min(100, percent)) / 100f;
+      Marshal.ThrowExceptionForHR(ep.SetMasterVolumeLevelScalar(level, ref ctx));
+      if (percent > 0) Marshal.ThrowExceptionForHR(ep.SetMute(false, ref ctx));
+      return true;
+    } catch { return false; }
+  }
+  public static bool SetMute(bool muted) {
+    try {
+      var ep = Open();
+      Guid ctx = Guid.Empty;
+      Marshal.ThrowExceptionForHR(ep.SetMute(muted, ref ctx));
+      return true;
+    } catch { return false; }
+  }
+}
+'@
+
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
 [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
@@ -87,6 +185,20 @@ function Get-BoolProperty {
   $property = $Object.PSObject.Properties[$Name]
   if ($null -eq $property) { return $false }
   try { return [bool]$property.Value } catch { return $false }
+}
+
+function Get-AudioState {
+  try {
+    $state = [ILockAudioBridge]::GetState()
+    if ($null -ne $state -and $state.available) {
+      return [pscustomobject]@{
+        available = $true
+        volume = [int]$state.volume
+        muted = [bool]$state.muted
+      }
+    }
+  } catch {}
+  return [pscustomobject]@{ available = $false; volume = 0; muted = $false }
 }
 
 function Read-Thumbnail {
@@ -385,6 +497,7 @@ function Invoke-PollLoop {
         type = 'state'
         sessions = $sessions.ToArray()
         currentId = $currentId
+        audio = Get-AudioState
       }
       if ($sessions.Count -gt 0) {
         $nextSleepMs = 1000
@@ -418,13 +531,27 @@ function Find-Session {
 
 function Invoke-Command {
   param(
-    [Parameter(Mandatory = $true)]$Manager,
+    $Manager,
     [Parameter(Mandatory = $true)]$Command
   )
   $key = [string]$Command.id
   $action = [string]$Command.action
   $token = $null
   try { if ($null -ne $Command.token) { $token = [string]$Command.token } } catch {}
+  if ($action -eq 'audio-volume') {
+    $percent = 0
+    try { $percent = [int]$Command.value } catch {}
+    $ok = [ILockAudioBridge]::SetVolume($percent)
+    return [pscustomobject]@{ ok = [bool]$ok; action = $action; token = $token }
+  }
+  if ($action -eq 'audio-mute') {
+    $muted = [bool]$Command.muted
+    $ok = [ILockAudioBridge]::SetMute($muted)
+    return [pscustomobject]@{ ok = [bool]$ok; action = $action; token = $token }
+  }
+  if ($action -like 'audio-*') {
+    return [pscustomobject]@{ ok = $false; action = $action; token = $token; error = 'unsupported action' }
+  }
   $session = Find-Session $Manager $key
   if ($null -eq $session) { return [pscustomobject]@{ ok = $false; id = $key; action = $action; token = $token; error = 'session not found' } }
   try {
@@ -467,7 +594,11 @@ function Invoke-CommandLoop {
     $reply = $null
     try {
       $command = $line | ConvertFrom-Json
-      $manager = Get-Manager
+      $action = [string]$command.action
+      $manager = $null
+      if ($action -notlike 'audio-*') {
+        $manager = Get-Manager
+      }
       $reply = Invoke-Command $manager $command
     } catch {
       $action = ''

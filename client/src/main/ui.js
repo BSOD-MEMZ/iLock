@@ -26,6 +26,8 @@ const { getNetworkStatus } = require("./network");
 const { MessagePopup } = require("./messagePopup");
 const { ToastCapture } = require("./toast");
 const { SmtcMedia } = require("./smtc");
+const { WeatherService } = require("./weather");
+const sharedWeather = require("../shared/weather");
 const system = require("./system");
 const { extractSeedFromBitmap } = require("./vendor/monet-node.cjs");
 const pkg = require("../../package.json");
@@ -56,7 +58,8 @@ const state = {
   prefs: presets.normalizePrefs({}),
   messages: [],
   toasts: [],
-  media: { sessions: [], currentId: null, available: true },
+  media: { sessions: [], currentId: null, available: true, audio: { available: false, volume: 0, muted: false } },
+  weather: { location: { ...sharedWeather.DEFAULT_LOCATION }, status: "loading", current: null, error: null, updatedAt: 0 },
 };
 let messagesInitialized = false;
 
@@ -66,6 +69,7 @@ let confirmWindow = null;
 let messagePopup = null;
 let toastCapture = null;
 let smtcMedia = null;
+let weatherService = null;
 let quitting = false;
 const monetSeedCache = new Map();
 
@@ -192,6 +196,7 @@ function handleAgentLine(line) {
     case "prefs":
       state.prefs = presets.normalizePrefs(msg.data || {});
       syncLockWindowLevel();
+      syncWeatherLocation();
       broadcast("prefs:updated", state.prefs);
       break;
     case "messages": {
@@ -593,6 +598,35 @@ function syncLockWindowLevel() {
 }
 
 // ------------------------------------------------------------ lock window
+let lastAudioKey = "";
+function audioKeyOf(audio) {
+  const a = audio && typeof audio === "object" ? audio : {};
+  return `${Boolean(a.available)}|${Number(a.volume) || 0}|${Boolean(a.muted)}`;
+}
+function weatherLocationFromPrefs(prefs) {
+  return sharedWeather.normalizeLocation({
+    name: prefs && prefs.weatherCity,
+    latitude: prefs && prefs.weatherLatitude,
+    longitude: prefs && prefs.weatherLongitude,
+  });
+}
+function syncWeatherLocation() {
+  if (!weatherService) return;
+  weatherService.setLocation(weatherLocationFromPrefs(state.prefs));
+}
+function createWeatherService() {
+  if (weatherService) return weatherService;
+  weatherService = new WeatherService({
+    cachePath: path.join(DATA_DIR, "weather-cache.json"),
+    location: weatherLocationFromPrefs(state.prefs),
+    onUpdate: (snapshot) => {
+      state.weather = snapshot;
+      broadcast("weather:updated", snapshot);
+    },
+  });
+  state.weather = weatherService.getState();
+  return weatherService;
+}
 function startMediaCapture() {
   if (!smtcMedia) {
     smtcMedia = new SmtcMedia({
@@ -600,6 +634,12 @@ function startMediaCapture() {
       artDir: path.join(DATA_DIR, "media-art"),
       onUpdate: (snapshot) => {
         state.media = snapshot;
+        const audio = snapshot && snapshot.audio ? snapshot.audio : { available: false, volume: 0, muted: false };
+        const key = audioKeyOf(audio);
+        if (key !== lastAudioKey) {
+          lastAudioKey = key;
+          broadcast("audio:updated", audio);
+        }
         if (!lockWindowAlive()) return;
         try { lockWindow.webContents.send("media:updated", snapshot); } catch (e) {}
       },
@@ -610,7 +650,10 @@ function startMediaCapture() {
 
 function stopMediaCapture() {
   if (smtcMedia) smtcMedia.stop();
-  state.media = smtcMedia ? smtcMedia.getState() : { sessions: [], currentId: null, available: false };
+  state.media = smtcMedia
+    ? smtcMedia.getState()
+    : { sessions: [], currentId: null, available: false, audio: { available: false, volume: 0, muted: false } };
+  lastAudioKey = "";
 }
 
 function createLockWindow() {
@@ -1043,6 +1086,7 @@ function registerIpc() {
     const saved = await agentResult("prefs.set", { prefs: normalized });
     state.prefs = enforceAdminPolicy(saved || normalized, normalized);
     syncLockWindowLevel();
+    syncWeatherLocation();
     broadcast("prefs:updated", state.prefs);
     return state.prefs;
   });
@@ -1051,6 +1095,7 @@ function registerIpc() {
     const saved = await agentResult("prefs.set", { prefs: normalized });
     state.prefs = enforceAdminPolicy(saved || normalized, normalized);
     syncLockWindowLevel();
+    syncWeatherLocation();
     broadcast("prefs:updated", state.prefs);
     return state.prefs;
   });
@@ -1073,6 +1118,7 @@ function registerIpc() {
         const saved = await agentResult("prefs.set", { prefs: normalized });
         state.prefs = enforceAdminPolicy(saved || normalized, normalized);
         syncLockWindowLevel();
+        syncWeatherLocation();
         broadcast("prefs:updated", state.prefs);
       } catch (e) {}
     }
@@ -1099,6 +1145,21 @@ function registerIpc() {
   ipcMain.handle("media:command", async (event, command) => {
     if (!smtcMedia) return { ok: false, error: "媒体服务尚未就绪" };
     return smtcMedia.command(command && typeof command === "object" ? command : {});
+  });
+  ipcMain.handle("audio:get", () => (state.media && state.media.audio) ||
+    { available: false, volume: 0, muted: false });
+  ipcMain.handle("audio:set-volume", async (event, percent) => {
+    if (!smtcMedia) return { ok: false, error: "音量服务尚未就绪" };
+    return smtcMedia.command({ action: "audio-volume", value: Number(percent) });
+  });
+  ipcMain.handle("audio:set-mute", async (event, muted) => {
+    if (!smtcMedia) return { ok: false, error: "音量服务尚未就绪" };
+    return smtcMedia.command({ action: "audio-mute", muted: Boolean(muted) });
+  });
+  ipcMain.handle("weather:get", () => (weatherService ? weatherService.getState() : state.weather));
+  ipcMain.handle("weather:search", async (event, query) => {
+    if (!weatherService) return { ok: false, error: "天气服务尚未就绪" };
+    return weatherService.search(query);
   });
   ipcMain.handle("system:shutdown", async () => {
     try { return await agentResult("system.shutdown", {}, 30000); }
@@ -1244,6 +1305,7 @@ app.on("before-quit", () => {
   clearTimeout(lockBlurTimer);
   try { if (toastCapture) toastCapture.stop(); } catch (e) {}
   try { if (smtcMedia) smtcMedia.stop(); } catch (e) {}
+  try { if (weatherService) weatherService.stop(); } catch (e) {}
   try { if (messagePopup) messagePopup.destroy(); } catch (e) {}
   unregisterLockShortcuts();
   stopPowerBlocker();
@@ -1277,6 +1339,9 @@ app.whenReady().then(() => {
       },
     });
     toastCapture.init();
+    const weather = createWeatherService();
+    syncWeatherLocation();
+    weather.start();
     messagePopup = new MessagePopup({
       preload: PRELOAD_PATH,
       onClosed: () => {

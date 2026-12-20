@@ -16,8 +16,18 @@
     <div class="lock-layout">
       <!-- Android 15 / LineageOS 22 status bar: icons right. The carrier label
            is intentionally omitted on the iLock lock screen. -->
-      <header class="lock-top">
-        <div class="status-icons">
+      <header class="lock-top" id="lock-top">
+        <div class="status-icons" id="status-icons">
+          <!-- Weather icons come from WeatherMaster (renderer/weather). Kept
+               left of the volume icon; the whole status group can dock
+               bottom-right from Settings. -->
+          <span class="status-weather hidden" id="status-weather" role="img" data-no-unlock-swipe="1">
+            <img class="status-weather-icon" id="weather-icon" src="weather/weather_not_available.svg" alt="" width="26" height="26" draggable="false">
+            <span class="status-weather-temp" id="weather-temp"></span>
+          </span>
+          <button class="icon-button" id="btn-volume" title="音量" aria-label="音量" aria-haspopup="dialog" aria-expanded="false">
+            <svg class="volume-glyph" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"></svg>
+          </button>
           <span class="status-network hidden" id="status-network" title="网络连接">
             <!-- LineageOS 22.2 status bar Wi-Fi: ic_wifi_signal_1..4 from
                  core/res/res/drawable (filled sector fan, three inner levels). -->
@@ -148,6 +158,47 @@
       </div>
     </section>
 
+    <!-- LineageOS 22.2 MediaOutputDialog port. The clicked chip/icon is
+         hidden and its ghost flies out with the whole card; the active device
+         row mirrors media_output_list_item_advanced. Opened by the status-bar
+         volume icon and the media card's output chip. -->
+    <div class="volume-layer hidden" id="volume-layer" aria-hidden="true">
+      <div class="volume-scrim" id="volume-scrim"></div>
+      <section class="volume-card" id="volume-card" role="dialog" aria-modal="true" aria-label="音量与输出">
+        <div class="volume-content" id="volume-content">
+          <header class="volume-header">
+            <div class="volume-art-wrap">
+              <img class="volume-art" id="volume-art" alt="" draggable="false">
+              <span class="volume-art-fallback" id="volume-art-fallback" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor" aria-hidden="true"><path d="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z"/></svg>
+              </span>
+            </div>
+            <div class="volume-meta">
+              <span class="volume-app-glyph" id="volume-app-glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z"/></svg>
+              </span>
+              <div class="volume-title" id="volume-title">媒体</div>
+              <div class="volume-subtitle hidden" id="volume-subtitle"></div>
+            </div>
+          </header>
+          <div class="volume-devices">
+            <div class="volume-device" id="volume-device">
+              <div class="volume-device-icon" aria-hidden="true">
+                <span class="volume-device-glyph" id="volume-device-glyph"></span>
+                <span class="volume-value" id="volume-value">0%</span>
+              </div>
+              <div class="volume-track" id="volume-track" aria-hidden="true"><div class="volume-track-fill"></div></div>
+              <div class="volume-device-title">这台电脑</div>
+              <div class="volume-slider" id="volume-slider" role="slider" tabindex="0" aria-label="音量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+            </div>
+          </div>
+          <div class="volume-footer">
+            <button type="button" class="volume-done" id="volume-done">完成</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
     <div class="power-overlay hidden" id="power-overlay">
       <md-elevated-card class="power-card">
         <span class="contained-loader" role="status" aria-label="正在执行电源操作">
@@ -166,11 +217,13 @@
   <script src="../shared/blocklist.js"></script>
   <script src="../shared/schedule.js"></script>
   <script src="../shared/presets.js"></script>
+  <script src="../shared/weather.js"></script>
   <script src="vendor/material-web.js"></script>
   <script src="vendor/monet.js"></script>
   <script src="pin-shapes-data.js"></script>
   <script src="pin-shapes.js"></script>
   <script src="appearance.js"></script>
+  <script src="volume.js"></script>
   <script src="media.js"></script>
   <script src="lock.js"></script>
 </body>

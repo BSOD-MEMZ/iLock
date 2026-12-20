@@ -1,0 +1,13 @@
+The SVG files in this directory are converted from the Android vector
+drawables of WeatherMaster:
+
+  https://github.com/PranshulGG/WeatherMaster
+  commit d5e9311af40f6b9bcc8559f5624ec28e7e04e303
+
+Source files: app/src/main/res/drawable/weather_*.xml
+
+WeatherMaster is licensed under the GNU General Public License, version 3.
+The full license text is in LICENSE-WeatherMaster.txt. The conversion tool is
+tools/weather-icons/convert.py in this repository. The icons keep their
+original WeatherMaster artwork; only the container was changed from Android
+VectorDrawable to SVG.

@@ -76,6 +76,13 @@
     showSeconds: false,
     clock24: true,
     customText: "",
+    // Which corner the lock-screen status icons dock to: top | bottom.
+    statusPosition: "top",
+    // Open-Meteo location; 株洲 is the default. Settings writes the geocoded
+    // result here so the lock screen never has to call the geocoder itself.
+    weatherCity: "株洲",
+    weatherLatitude: 27.83333,
+    weatherLongitude: 113.15,
     widgets: {
       clock: true,
       date: true,
@@ -84,6 +91,7 @@
       nextChange: true,
       messages: true,
       notifications: true,
+      weather: true,
     },
   };
 
@@ -120,6 +128,11 @@
     out.showSeconds = Boolean(src.showSeconds);
     out.clock24 = src.clock24 !== false;
     out.customText = typeof src.customText === "string" ? src.customText.slice(0, 60) : "";
+    if (src.statusPosition === "bottom" || src.statusPosition === "top") out.statusPosition = src.statusPosition;
+    out.weatherCity = typeof src.weatherCity === "string" && src.weatherCity.trim()
+      ? src.weatherCity.trim().slice(0, 40) : out.weatherCity;
+    out.weatherLatitude = num(src.weatherLatitude, -90, 90, out.weatherLatitude);
+    out.weatherLongitude = num(src.weatherLongitude, -180, 180, out.weatherLongitude);
     if (src.widgets && typeof src.widgets === "object") {
       for (const k of Object.keys(out.widgets)) {
         if (typeof src.widgets[k] === "boolean") out.widgets[k] = src.widgets[k];

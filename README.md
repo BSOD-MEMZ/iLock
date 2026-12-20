@@ -43,7 +43,7 @@
 | 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 / 配置文件 分页 |
 | 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控；无需安装密钥或人工审核。安装脚本同时写入开机自启动、开始菜单与桌面快捷方式，并在「设置 → 应用」注册卸载项 |
 | 退出与卸载保护 | 学生右键托盘「退出 iLock」或从控制面板卸载时，必须输入当前锁屏密码；即使密码正确并执行了操作，管理员仍会收到不可忽略的 `client_exit` / `client_uninstall` 通知（实时 toast、未读徽标、通知中心，页面隐藏时还尝试系统桌面通知） |
-| 首次使用向导 | 管理端首次登录自动打开全屏使用向导（之后可从右上角用户菜单「使用向导」重看）；欢迎页按 PixelMusic 的 Compose SetupScreen 布局 1:1 移植，复用其 `welcome_art` 矢量插画、标题/测试版胶囊、双层动态正弦波和随步骤形变旋转的扩展 FAB 底栏，并用逐步卡片教老师安装学生端、设置解锁密码、新建计划和日常使用 |
+| 首次使用向导 | 管理端首次登录自动打开全屏使用向导（之后可从右上角用户菜单「使用向导」重看）；欢迎页沿用 PixelMusic 的 Compose SetupScreen 布局语言（标题/测试版胶囊、双层动态正弦波和随步骤形变旋转的扩展 FAB 底栏），插画改为 iLock 原创的「教师控制台锁定学生机」矢量场景，并用逐步卡片教老师安装学生端、设置解锁密码、新建计划和日常使用 |
 | 管理员配置文件 | 「系统设置 → 配置文件」可导出/导入 JSON：系统设置、锁屏计划、网站警报规则和全局壁纸随文件迁移；导入前确认覆盖，登录密码/学生解锁密码哈希不写入配置文件 |
 | 原生学生端 | `iLockAgent.exe` 是唯一常驻进程：原生 C++17，无 GUI，负责托盘、WebSocket、离线计划与锁屏状态、设置同步、屏幕采集，以及按需启动/销毁 Electron UI；`iLockClient.exe` 仅在需要窗口时运行 |
 | 锁屏界面 | 按 LineageOS 22.2（Android 15）SystemUI 的 tablet split-shade 几何还原：左侧双行大时钟与日期、右侧通知堆栈（28dp 不透明通知卡、无 blur、无栏目标题/分组标题）、无通知且无媒体时大时钟居中；单栏/双栏切换有过渡动画。正在播放卡片位于右栏顶部，含播放/暂停、进度、上/下一首与隐藏叉号；切歌时标题/艺术家滑动切换，播放键形变，操作按钮带卡片级 ripple。通知支持滑动删除与展开/收起；新通知直接进入列表，不再弹顶部提示。解锁使用 Android 15 PIN bouncer（无自造标题/图标/返回箭头、AOSP 形变 PIN 点与退格动画、Material You 键盘、紧急呼叫位替换为请求解锁）；右下角「安全键盘」开关会把 3×4 键盘缩到 30%、移到屏幕底部居中并打乱数字顺序；锁屏 → bouncer 带过渡动画。锁屏为覆盖主显示器的无边框窗口，不强制置顶；锁定期间原生代理会隐藏 Windows 任务栏；学生可自定义壁纸、组件、明暗主题、时钟等；主题色固定使用与壁纸联动的莫奈取色 |
@@ -212,7 +212,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - **字体**：整套界面改用 Android / Pixel 字体栈，全部离线内嵌：Roboto（正文，Apache-2.0）、Noto Sans SC（中文，101 个 `unicode-range` 分片，SIL OFL）、Roboto Mono（IP/时间等等宽值，SIL OFL）、Google Sans Flex（品牌标题与展示字，可变轴 `opsz` / `wght` / `ROND`，SIL OFL）。中文不再回落到 Windows 的 Microsoft YaHei 等本机字体（仅在缺少对应分片时作为最后兜底）。
 - **锁屏大时钟**：使用 Pixel 的 Google Sans Flex，`font-variation-settings: "ROND" 100`（最大圆角）、字重 500，并让 `opsz` 随字号自动变化；学生端设置预览使用同一字体设置。
 - **应用图标**：重新设计为 Google 自家产品风格——Google Blue 渐变圆角方形、白色 Material 实心锁与四色 Google 锁孔；母版在 `tools/icons/icon.svg`，生成脚本为 `tools/make_icon.py`（需要 `pillow` 与 `resvg-py`），会同时更新 `tools/icons/`、学生端渲染进程与服务器静态目录，并供 `pack.js` 嵌入可执行文件。
-- **首次使用向导**：`server/web/welcome-art.js` 内嵌了从 PixelMusic（GPL-3.0）`welcome_art.xml` 转换得到的矢量插画；`welcome-root` 的页面结构、标题/胶囊、双层正弦波、分页滑动、随 `page % 3` 形变的底栏 FAB 以及 `page * 360°` 旋转/反向旋转图标都按 PixelMusic 的 Compose `SetupScreen` 和 `SetupBottomBar` 硬写 CSS 还原。首次登录后自动打开，右上角关闭或最后一步完成后写入 `localStorage["ilock.welcomeDone"]`，之后可从用户菜单「使用向导」重看。
+- **首次使用向导**：`server/web/welcome-art.js` 内嵌 iLock 原创矢量插画：教师控制台上的大锁标志通过虚线连接三台已锁定的学生屏幕，配合时钟、绿植和书本点出课堂场景；颜色全部引用当前主题的 Material 3 color roles，亮暗主题自动适配。`welcome-root` 的页面结构、标题/胶囊、双层正弦波、分页滑动、随 `page % 3` 形变的底栏 FAB 以及 `page * 360°` 旋转/反向旋转图标都按 PixelMusic 的 Compose `SetupScreen` 和 `SetupBottomBar` 硬写 CSS 还原。首次登录后自动打开，右上角关闭或最后一步完成后写入 `localStorage["ilock.welcomeDone"]`，之后可从用户菜单「使用向导」重看。
 
 ### 锁定状态机
 

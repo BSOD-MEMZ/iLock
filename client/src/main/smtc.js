@@ -176,7 +176,9 @@ class SmtcMedia {
     this.stopping = false;
     this._ensureArtDir();
     this._startPoller();
-    this._startCommandProcess();
+    // The command helper is a second PowerShell process (~70 MB). Most lock
+    // screens never touch media controls, so start it lazily on the first
+    // command() call instead of holding it for the entire locked period.
   }
 
   stop() {

@@ -75,7 +75,8 @@ const api = {
   },
   connection: {
     reconnect: () => ipcRenderer.invoke("connection:reconnect"),
-    setServer: (url) => ipcRenderer.invoke("connection:set-server", String(url || "")),
+    setServer: (urls) => ipcRenderer.invoke("connection:set-server",
+      Array.isArray(urls) ? urls.map((url) => String(url || "")) : String(urls || "")),
     onState: (handler) => subscribe("conn:state", handler),
   },
   config: {

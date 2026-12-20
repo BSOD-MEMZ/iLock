@@ -166,9 +166,22 @@ def mask_password(value: str) -> str:
     return "•" * 8 if value else ""
 
 
-def build_install_script(server_url: str, client_version: str = "0.1.0") -> str:
+def _ps_quote(value: str) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def build_install_script(server_url: str, client_version: str = "0.1.0",
+                         server_urls: list[str] | None = None) -> str:
     server_url = server_url.rstrip("/")
+    urls: list[str] = []
+    for candidate in [server_url, *(server_urls or [])]:
+        url = str(candidate or "").strip().rstrip("/")
+        if url and url not in urls:
+            urls.append(url)
+    if not urls:
+        urls = [server_url]
     safe_url = server_url.replace("'", "''")
+    safe_urls = ", ".join(_ps_quote(url) for url in urls)
     return f"""# iLock 学生端静默安装脚本 (client {client_version})
 # 用法: irm {server_url}/install.ps1 -UseBasicParsing | iex
 $ErrorActionPreference = 'Stop'
@@ -178,6 +191,9 @@ try {{
 }} catch {{ }}
 
 $server = '{safe_url}'
+# Candidate addresses of the same server (Wi-Fi / Ethernet / DNS name). The
+# agent tries them in order and keeps this list in bootstrap.json.
+[string[]]$servers = @({safe_urls})
 # The native agent is the resident autostart entry; iLockClient.exe is the
 # on-demand Electron UI that the agent starts for lock/settings/messages.
 $exeName = 'iLockAgent.exe'
@@ -202,8 +218,14 @@ $zipPath = Join-Path $env:TEMP ('iLockClient-' + [guid]::NewGuid().ToString('N')
 $extractDir = Join-Path $env:TEMP ('iLockClient-' + [guid]::NewGuid().ToString('N'))
 
 try {{
-    Invoke-WebRequest -Uri ($server + '/download/client') -OutFile $zipPath -UseBasicParsing
-    if (-not (Test-Path $zipPath) -or (Get-Item $zipPath).Length -lt 1024) {{ throw '下载学生端安装包失败：服务器未提供安装包' }}
+    $downloaded = $false
+    foreach ($candidate in $servers) {{
+        try {{
+            Invoke-WebRequest -Uri ($candidate + '/download/client') -OutFile $zipPath -UseBasicParsing
+            if ((Test-Path $zipPath) -and (Get-Item $zipPath).Length -ge 1024) {{ $downloaded = $true; break }}
+        }} catch {{ }}
+    }}
+    if (-not $downloaded) {{ throw '下载学生端安装包失败：服务器未提供安装包' }}
     Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
     if (-not (Test-Path (Join-Path $extractDir $exeName))) {{ throw '安装包内容不完整（缺少 $exeName）' }}
     if (-not (Test-Path (Join-Path $extractDir $uiExeName))) {{ throw '安装包内容不完整（缺少 $uiExeName）' }}
@@ -213,7 +235,7 @@ try {{
     if ($existing) {{ $existing | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }}
     Copy-Item -Path (Join-Path $extractDir '*') -Destination $installDir -Recurse -Force
 
-    $bootstrap = @{{ serverUrl = $server }} | ConvertTo-Json -Compress
+    $bootstrap = @{{ serverUrl = $server; serverUrls = $servers }} | ConvertTo-Json -Compress
     [System.IO.File]::WriteAllText((Join-Path $installDir 'bootstrap.json'), $bootstrap, (New-Object System.Text.UTF8Encoding($false)))
 
     $exePath = Join-Path $installDir $exeName
@@ -392,6 +414,31 @@ def create_app(
             return str(request.base_url).rstrip("/")
         return "http://127.0.0.1:8000"
 
+    def server_url_candidates(request: Request) -> list[str]:
+        """Addresses a student may use for this server, in preferred order.
+
+        The address the admin used comes first; the server's other LAN IPv4
+        addresses are appended so a Wi-Fi or Ethernet address change does not
+        disconnect everyone. A configured public URL is used alone (the LAN
+        address may not be reachable from outside or may be behind a proxy).
+        """
+        base = server_base_url(request).rstrip("/")
+        urls = [base]
+        if str(cfg.get("public_server_url") or "").strip():
+            return urls
+        parsed = urlparse(base)
+        if parsed.scheme != "http" or not parsed.hostname:
+            return urls
+        try:
+            port = f":{parsed.port}" if parsed.port else ""
+        except ValueError:
+            return urls
+        for ip in local_ipv4_addresses():
+            url = f"http://{ip}{port}"
+            if url not in urls:
+                urls.append(url)
+        return urls
+
     def blocklist_public() -> dict[str, Any]:
         return {
             "enabled": bool(cfg.get("web_monitor_enabled", True)),
@@ -404,6 +451,7 @@ def create_app(
         zip_path = downloads_dir / CLIENT_ZIP_NAME
         return {
             "serverUrl": base,
+            "serverUrls": server_url_candidates(request),
             "installPs1Url": f"{base}/install.ps1",
             "psCommand": f"irm {base}/install.ps1 -UseBasicParsing | iex",
             "cmdCommand": build_install_cmd(base),
@@ -608,6 +656,7 @@ def create_app(
             except Exception:
                 pass
             rt.connections.pop(device_id, None)
+        rt.forget_device(device_id)
         db.execute("DELETE FROM devices WHERE id = ?", (device_id,))
         db.execute("DELETE FROM message_deliveries WHERE device_id = ?", (device_id,))
         await rt.add_event("device_deleted", "学生机记录已删除", f"管理员删除了设备 {row['name']} 的记录。",
@@ -845,50 +894,54 @@ def create_app(
     # -------------------------------------------------------------- settings
     @app.put("/api/settings")
     async def put_settings(body: SettingsBody, request: Request, session: dict = Depends(require_admin)):
+        # Validate every supplied field before writing anything. The admin UI
+        # posts the whole form at once, so a validation error on a later field
+        # must not leave earlier fields half-saved (and un-pushed to clients).
+        updates: dict[str, Any] = {}
         changed: list[str] = []
+        screen_changed = False
         if body.timezone is not None and body.timezone != cfg.get("timezone"):
             try:
                 ZoneInfo(body.timezone)
             except ZoneInfoNotFoundError:
                 raise HTTPException(status_code=400, detail="时区无效")
-            cfg.set("timezone", body.timezone)
+            updates["timezone"] = body.timezone
             changed.append("timezone")
         if body.lockNotice is not None and body.lockNotice.strip() != cfg.get("lock_notice"):
-            cfg.set("lock_notice", body.lockNotice.strip()[:200])
+            updates["lock_notice"] = body.lockNotice.strip()[:200]
             changed.append("lockNotice")
         if body.schoolName is not None and body.schoolName.strip() != cfg.get("school_name"):
-            cfg.set("school_name", body.schoolName.strip()[:60])
+            updates["school_name"] = body.schoolName.strip()[:60]
             changed.append("schoolName")
         if body.lockPersonalization is not None and bool(body.lockPersonalization) != bool(cfg.get("lock_personalization", False)):
-            cfg.set("lock_personalization", bool(body.lockPersonalization))
+            updates["lock_personalization"] = bool(body.lockPersonalization)
             changed.append("lockPersonalization")
         if body.unlockDurationMinutes is not None and body.unlockDurationMinutes != cfg.get("unlock_duration_minutes"):
             if not 1 <= body.unlockDurationMinutes <= 1440:
                 raise HTTPException(status_code=400, detail="解锁时长需在 1~1440 分钟之间")
-            cfg.set("unlock_duration_minutes", body.unlockDurationMinutes)
+            updates["unlock_duration_minutes"] = body.unlockDurationMinutes
             changed.append("unlockDurationMinutes")
         if body.offlineTimeoutSeconds is not None and body.offlineTimeoutSeconds != cfg.get("offline_timeout_seconds"):
-            if not 10 <= body.offlineTimeoutSeconds <= 300:
-                raise HTTPException(status_code=400, detail="离线判定时间需在 10~300 秒之间")
-            cfg.set("offline_timeout_seconds", body.offlineTimeoutSeconds)
+            if not 20 <= body.offlineTimeoutSeconds <= 300:
+                raise HTTPException(status_code=400, detail="离线判定时间需在 20~300 秒之间")
+            updates["offline_timeout_seconds"] = body.offlineTimeoutSeconds
             changed.append("offlineTimeoutSeconds")
-        screen_changed = False
         if body.screenIntervalMs is not None and body.screenIntervalMs != cfg.get("screen_interval_ms"):
             if not 300 <= body.screenIntervalMs <= 10000:
                 raise HTTPException(status_code=400, detail="画面刷新间隔需在 300~10000 毫秒之间")
-            cfg.set("screen_interval_ms", body.screenIntervalMs)
+            updates["screen_interval_ms"] = body.screenIntervalMs
             changed.append("screenIntervalMs")
             screen_changed = True
         if body.screenWidth is not None and body.screenWidth != cfg.get("screen_width"):
             if not 160 <= body.screenWidth <= 640:
                 raise HTTPException(status_code=400, detail="缩略图宽度需在 160~640 之间")
-            cfg.set("screen_width", body.screenWidth)
+            updates["screen_width"] = body.screenWidth
             changed.append("screenWidth")
             screen_changed = True
         if body.screenQuality is not None and body.screenQuality != cfg.get("screen_quality"):
             if not 20 <= body.screenQuality <= 50:
                 raise HTTPException(status_code=400, detail="画面质量需在 20~50 之间")
-            cfg.set("screen_quality", body.screenQuality)
+            updates["screen_quality"] = body.screenQuality
             changed.append("screenQuality")
             screen_changed = True
         if body.publicServerUrl is not None and body.publicServerUrl.strip() != (cfg.get("public_server_url") or ""):
@@ -897,8 +950,10 @@ def create_app(
                 parsed = urlparse(url)
                 if parsed.scheme not in ("http", "https") or not parsed.netloc:
                     raise HTTPException(status_code=400, detail="服务器对外地址应为 http(s)://主机:端口 形式")
-            cfg.set("public_server_url", url)
+            updates["public_server_url"] = url
             changed.append("publicServerUrl")
+        for key, value in updates.items():
+            cfg.set(key, value)
         if changed:
             await rt.push_config()
             if screen_changed:
@@ -1005,7 +1060,7 @@ def create_app(
     @app.get("/install.ps1")
     async def install_ps1(request: Request):
         base = server_base_url(request)
-        script = build_install_script(base, __version__)
+        script = build_install_script(base, __version__, server_url_candidates(request))
         return PlainTextResponse(script, media_type="text/plain; charset=utf-8",
                                  headers={"Cache-Control": "no-store"})
 
@@ -1106,11 +1161,11 @@ def create_app(
                 elif t == "screen:subscribe":
                     ids = msg.get("deviceIds")
                     if isinstance(ids, list):
-                        await rt.subscribe_screens(admin, [str(i) for i in ids][:64])
+                        await rt.subscribe_screens(admin, [str(i) for i in ids][:1024])
                 elif t == "screen:unsubscribe":
                     ids = msg.get("deviceIds")
                     if isinstance(ids, list):
-                        await rt.unsubscribe_screens(admin, [str(i) for i in ids][:256])
+                        await rt.unsubscribe_screens(admin, [str(i) for i in ids][:1024])
         except WebSocketDisconnect:
             pass
         except Exception:

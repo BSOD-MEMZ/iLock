@@ -31,7 +31,7 @@
 
 | 模块 | 说明 |
 | --- | --- |
-| 设备监控 | 顶部 commandbar + 左侧缩略图网格，右侧显示选中学生机的详细属性；仅当管理员打开监控页面时才向学生机请求画面（**不是 VNC**，画面在浏览器里渲染）。右侧栏可用右上角叉号收起，选中设备后恢复 |
+| 设备监控 | 顶部 commandbar + 左侧缩略图网格，右侧显示选中学生机的详细属性（含当前连接 IP 与客户端上报的全部本机 IP）；仅当管理员打开监控页面时才向学生机请求画面（**不是 VNC**，画面在浏览器里渲染）。右侧栏可用右上角叉号收起，选中设备后恢复 |
 | 用户中心 | 管理员可修改登录用户名与头像（头像在浏览器内裁剪压缩为 192×192），入口在右上角用户菜单 |
 | 锁定计划 | 可创建多个计划（星期 + 时间段，支持跨午夜），可绑定到指定学生机；计划在服务端计算并推送，客户端缓存并在离线时按时执行 |
 | 远程控制 | 锁定 / 解锁（可设临时解锁时长）、远程关机、远程重启、禁用设备、删除设备记录 |
@@ -106,8 +106,7 @@ py -3 -m venv .venv
 > **便携启动**：账号、设置、设备、计划、通知和事件全部在 `server/data/` 内。把整个 `server`
 > 目录拷到普通老师电脑或 U 盘后，在装有 Python 3.10+ 的机器上双击 `start.bat` 即可继续使用，
 > 不需要重新配置账号、计划或设备；若拷贝过来的 `.venv` 在当前机器不可用，脚本会自动重建它。
-> 如果换了机器/网卡导致局域网 IP 变化，学生端配置的服务器地址需要指向新地址（离线期间已安装
-> 学生端仍会按缓存计划按时锁屏）。
+> 安装脚本会把服务器当前的局域网 IPv4 地址一并写入学生端的 `serverUrls` 列表（访问管理面板所用的地址排第一），学生端按顺序逐个尝试连接。如果换了机器/网卡导致这些地址全部失效，已安装学生端仍需要在新的可用地址上重新安装或手动更新服务器地址；离线期间学生端仍会按缓存计划按时锁屏。多个地址应指向同一台服务端（同一份数据）。
 
 > 服务器 API 本身是明文 HTTP。如果学生机与服务器不在同一可信局域网，请在前面加一层
 > HTTPS 反向代理（例如 Caddy / nginx），并在管理面板「系统设置」里把「服务器对外地址」填成 https 地址，
@@ -145,7 +144,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 1. 下载 `/download/client` 的 zip 到临时目录并解压；
 2. 以**管理员身份**运行时复制到 `C:\Program Files\iLockClient`（写入 HKLM 开机启动，所有用户可用）；
    没有管理员权限时安装到 `%LOCALAPPDATA%\Programs\iLockClient`（写入 HKCU 开机启动，仅当前用户）；
-3. 写入 `bootstrap.json`（仅服务器地址）——无需学生输入任何信息；
+3. 写入 `bootstrap.json`（服务器地址列表，包含服务端当前所有局域网 IPv4 地址，学生端按顺序逐个尝试）——无需学生输入任何信息；
 4. 写入开机自启动（HKCU/HKLM 的 Run 项，指向 `iLockAgent.exe`），创建开始菜单快捷方式（指向 `iLockAgent.exe --settings`，再次点击会通知常驻代理打开设置）；
 5. 静默启动 `iLockAgent.exe` 常驻托盘；代理连接服务器后自动登记并出现在管理面板。Electron 不再随登录启动。
 
@@ -172,7 +171,7 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
   - 时区（锁屏计划按此时区计算，默认 `Asia/Shanghai`）
   - 学生密码解锁时长（分钟，默认 15）
   - 解锁密码只允许 4~64 位 ASCII 数字（服务端 `PUT /api/unlock-password` 严格校验，旧的非数字密码无法再通过校验）
-  - 离线判定时间（秒，默认 25）
+  - 离线判定时间（秒，默认 25，可设 20~300；不得短于学生端心跳口径，否则会把正常在线的学生机误判为离线）
   - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度（默认 480，最高 640）与 JPEG 质量（默认 42，最高 50）；学生端还会强制把每帧缩放到高度不超过 500px 再发送
   - 锁屏寄语、学校名称、服务器对外地址
 - 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`policy.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。`state.json` 里的 `lastScheduleCache` 保存离线计划、`messageCache` 保存最近 50 条老师消息；`policy.json` 缓存最近一次服务端下发的全局壁纸/个性化策略，供离线启动时回退使用；`wallpapers/global-<version>.*` 是下载后的全局壁纸。
@@ -186,8 +185,9 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。
 - **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
 - **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录。安装脚本同时校验并停止/替换两个进程，同时清理旧版 `iLockClient` 的登录启动项。
-- **包与 UI 通信**：`iLockClient.exe` 始终通过固定管道连接；初次连接发送 `ui-hello`，代理按 `info → conn → lock → config → prefs → messages → toasts` 顺序发送快照，再发送排队的 `open lock / settings / message` 命令。UI 的 `prefs.set` 会写回代理，托盘开关与设置窗口共享同一份状态；设置窗口的「连接」页通过 `connection.set-server` 更新代理的服务器地址并立即重连。
-- **离线与重连**：学生端离线时使用 `lastScheduleCache` 继续按时锁屏，并使用 `messageCache` 展示最近的老师消息；服务端为每台设备记录消息投递队列，离线（或发送后未确认）的消息在重连 `welcome` 之后立即补发。代理注册网络接口变化通知，网络恢复时跳过重连退避立即连接，`welcome/config` 中的最新计划与策略随即生效。
+- **身份与网络地址**：服务端首次登记时为每台学生机生成唯一 `deviceId` 和 `deviceSecret`（保存在 `state.json`），另在 `device.json` 中保存稳定的 `machineId`。**IP 不是身份的一部分**：学生机 IP 变化后重连仍按 `deviceId`/`deviceSecret` 识别为同一台设备，只更新 IP 字段；凭据失效时服务端按 `machineId` 复用原记录并轮换密钥。代理在 `hello` 中上报所有活动适配器的本机 IPv4（`ips`），网络接口变化时再发送 `ips` 更新；服务端存库并在设备属性中显示“本机 IP”。`bootstrap.json`/`state.json` 支持有序的 `serverUrls` 列表，连接器按顺序逐个尝试，一个地址失败立即尝试下一个，所有地址都失败后才进入重连退避；多个地址应指向同一台服务端，新增/移除同一服务端的地址不会清除设备凭据，切换到完全不同的地址集合才会重新登记。
+- **包与 UI 通信**：`iLockClient.exe` 始终通过固定管道连接；初次连接发送 `ui-hello`，代理按 `info → conn → lock → config → prefs → messages → toasts` 顺序发送快照，再发送排队的 `open lock / settings / message` 命令。UI 的 `prefs.set` 会写回代理，托盘开关与设置窗口共享同一份状态；设置窗口的「连接」页通过 `connection.set-server` 更新代理的服务器地址列表并立即重连。
+- **离线与重连**：学生端离线时使用 `lastScheduleCache` 继续按时锁屏，并使用 `messageCache` 展示最近的老师消息；服务端为每台设备记录消息投递队列，离线（或发送后未确认）的消息在重连 `welcome` 之后立即补发。代理注册网络接口变化通知，网络恢复时跳过重连退避立即连接，并同步上报最新的本机 IP 列表；`welcome/config` 中的最新计划与策略随即生效。
 - **系统 Toast 捕获**：旧版常驻 Electron 里的「读取 Windows 通知数据库展示系统 Toast」没有搬进 C++ 代理，而是留在按需启动的 Electron UI 进程：每次锁屏/设置窗口启动时只读打开 `wpndatabase.db`（必要时读取 db/WAL/SHM 的私有快照），把当前通知中心里仍有效的 Toast 展示在锁屏上，并每 5 秒轮询；代理无需运行该后台能力。旧版 Electron 的「浏览器历史 / DNS 缓存 / 前台窗口网站警报」仍**未迁移**，网页警报服务端规则与接口保留。详见「已知限制」。
 
 ### 界面设计
@@ -216,10 +216,9 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
    一秒又被重新锁上。
 4. 学生用密码解锁等价于一次有时长（管理员配置，默认 15 分钟）的手动解锁，并会记录
    `password_unlock` 事件通知管理员。
-5. 学生端在断网时会用本地缓存的上次计划继续计算（与服务端规则一致），并按 `nextChangeAt` 设置边界定时器；因此即使服务器关机或被带走，学生机也会在计划时间点按时锁屏，重连后再同步状态。
+5. 学生端在断网时会用本地缓存的上次计划继续计算（与服务端规则一致，且只缓存适用于本机或未绑定设备的计划），并按 `nextChangeAt` 设置边界定时器；因此即使服务器关机或被带走，学生机也会在计划时间点按时锁屏，重连后再同步状态。
 6. 服务端每 1.5 秒重新评估所有设备，状态变化即向客户端推送 `lock` 消息；客户端每 5 秒本地刷新（另加上述边界定时器提高精度）。
-7. 客户端会定期上报自己的锁定状态；如果与期望不一致（超过宽限期），服务端会产生
-   `lock_tamper` 高危事件。注意：这只是尽力而为的检测，无法阻止学生通过任务管理器结束进程。
+7. 客户端会在锁定状态变化及连接后上报自己的锁定状态；服务端持续比对最近一次上报与期望状态，超过宽限期仍不一致时产生 `lock_tamper` 高危事件（即使客户端在那之后不再上报）。注意：这只是尽力而为的检测，无法阻止学生通过任务管理器结束进程。
 
 ### 解锁申请与管理员提醒
 
@@ -294,7 +293,7 @@ WebSocket 上报 `web:report`。它不会修改 hosts/防火墙/DNS，不拦截�
   系统通知卡片均可开关；24 小时制、显示秒数、自定义短句。
 - **锁屏行为**：置顶显示、尽量保持焦点、解锁状态、快捷关机/重启。
 - **运行状态**：连接与设备信息、最近老师消息与系统通知。
-- **连接**：可手动填写服务器地址（例如直接启动打包目录、临时切换服务端）。每次进入「连接」页都必须先输入锁屏密码，由服务端只读校验（不会解锁设备或产生事件）；离开该页后验证失效，未配置服务器地址时可直接设置。代理通过 `connection.set-server` 立即切换连接并把新地址写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）；正常安装仍由安装脚本下发服务器地址。设置窗口不再提供「应用」页。
+- **连接**：可手动填写一个或多个服务器地址（每行一个，按顺序逐个尝试；例如直接启动打包目录、临时切换服务端）。每次进入「连接」页都必须先输入锁屏密码，由服务端只读校验（不会解锁设备或产生事件）；离开该页后验证失效，未配置服务器地址时可直接设置。代理通过 `connection.set-server` 立即按新地址列表重连，并把 `serverUrl`/`serverUrls` 写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）；正常安装仍由安装脚本下发服务器地址列表。设置窗口不再提供「应用」页。
 
 ## 测试
 
@@ -314,6 +313,7 @@ node tests/mock_ui.js
 node tests/integration_test.js
 node tests/unlock_verify_test.js
 node tests/server_config_test.js
+node tests/multi_server_test.js
 
 # 打包学生端（会重新编译 agent，并把两个 exe 一起放进 dist 与 server/static/downloads）
 cd ..
@@ -334,10 +334,22 @@ python tools/make_icon.py
 
 `tools/ui/ui-shots.mjs` 通过 `window.ILock` 的确定性 mock 渲染真实的锁屏、设置、老师消息页面，并登录管理面板截图；默认使用本机 Edge，可用 `EDGE_PATH` 指定浏览器，用 `ILOCK_URL` 指定服务端地址。输出在 `tools/ui/shots/`。
 
+多学生机模拟（真实服务端子进程 + 按代理协议说话的模拟学生机）在仓库根目录运行：
+
+```powershell
+# 完整业务流（40 台，含篡改宽限期检查）
+server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario full --devices 40 --tamper
+# 规模/性能（300 台，全部实时画面 + 断线重连风暴）
+server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices 300
+```
+
+结果与结论见 [docs/load-test-report.md](docs/load-test-report.md)，工具说明见 [tools/sim/README.md](tools/sim/README.md)。
+
 服务端测试覆盖：计划引擎（跨午夜、校验、边界）、锁状态（手动覆盖优先、解锁到下一次计划、
 绑定设备、重叠窗口）、黑名单匹配、以及基于真实 uvicorn + WebSocket 的集成测试
 （登记/重连、指令与状态上报、密码解锁与限速、网站上报去重、计划推送、消息、画面转发、
-事件已读、安装脚本、篡改检测等）。
+事件已读、安装脚本、篡改检测、实时画面重连恢复、跨重连解锁限速、设置原子更新、
+设备绑定计划在客户端缓存中的过滤、多网卡本机 IP 上报与安装脚本地址列表等）。
 
 - 右侧栏仅在「设备监控」中显示；切换到其它页面时侧栏自动隐藏。
 - 系统设置弹窗顶部有 基础 / 锁屏与个性化 / 实时画面 三个 tab；上传/移除全局壁纸是即时生效的独立操作，「锁定学生个性化功能」随「保存设置」提交。服务端会把全局壁纸与个性化策略随 `config`/`lock` 推送给学生端，并在每次锁屏/设置窗口启动时由 Electron 读取。

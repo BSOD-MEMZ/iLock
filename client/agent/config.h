@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 // Paths and JSON persistence helpers. All data lives in
@@ -10,6 +11,9 @@
 // ignored because devices register automatically.
 struct BootstrapConfig {
   std::string serverUrl;
+  // Ordered fallback list (serverUrl first when both are present). Each entry
+  // normally points at the same server through a different local address.
+  std::vector<std::string> serverUrls;
   std::string deviceName;
 };
 

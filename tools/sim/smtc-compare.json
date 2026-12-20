@@ -1,0 +1,24 @@
+{
+  "old": {
+    "available": true,
+    "duration_s": 7.81,
+    "avg_cpu_pct": 13.2,
+    "peak_cpu_pct": 68.11,
+    "peak_rss_mb": 211.85,
+    "final_rss_mb": 192.09,
+    "peak_private_mb": 194.13,
+    "samples": 39,
+    "warmup_s": 3.0
+  },
+  "new": {
+    "available": true,
+    "duration_s": 7.82,
+    "avg_cpu_pct": 2.6,
+    "peak_cpu_pct": 60.84,
+    "peak_rss_mb": 206.15,
+    "final_rss_mb": 187.02,
+    "peak_private_mb": 189.0,
+    "samples": 39,
+    "warmup_s": 3.0
+  }
+}

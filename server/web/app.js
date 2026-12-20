@@ -1054,7 +1054,7 @@
         if (d.online && (state.screenSubs.has(d.id) || state.liveAll) && state.ws && state.ws.readyState === WebSocket.OPEN) {
           // Device came back online (or "实时画面" is on): subscribe so the stream resumes.
           if (!state.screenSubs.has(d.id)) state.screenSubs.add(d.id);
-          state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: [d.id] }));
+          sendScreenMessage("screen:subscribe", [d.id]);
           syncLiveCheckbox();
         }
         if (!d.online) {
@@ -1127,10 +1127,20 @@
     }
   }
   function cssEscape(s) { return (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/[^a-zA-Z0-9_-]/g, "_"); }
+  // Older servers accept at most 64 device ids per screen message, and
+  // "实时画面" can cover every online device. Batch instead of letting the
+  // tail of a large class be silently dropped.
+  function sendScreenMessage(type, ids) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    const chunk = type === "screen:subscribe" ? 64 : 256;
+    for (let i = 0; i < ids.length; i += chunk) {
+      state.ws.send(JSON.stringify({ type, deviceIds: ids.slice(i, i + chunk) }));
+    }
+  }
   function resubscribeScreens() {
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
     const ids = Array.from(state.screenSubs).filter((id) => state.devices.has(id));
-    if (ids.length) state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: ids }));
+    if (ids.length) sendScreenMessage("screen:subscribe", ids);
   }
 
   // ------------------------------------------------------------ navigation
@@ -1228,7 +1238,8 @@
       if (filter === "offline" && d.online) continue;
       if (filter === "locked" && !(d.lock && d.lock.locked)) continue;
       if (q) {
-        const hay = `${d.name} ${d.ip || ""} ${d.hostname || ""} ${d.username || ""}`.toLowerCase();
+        const localIps = Array.isArray(d.localIps) ? d.localIps.join(" ") : "";
+        const hay = `${d.name} ${d.ip || ""} ${localIps} ${d.hostname || ""} ${d.username || ""}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       out.push(d);
@@ -1452,12 +1463,12 @@
       if (prev && prev !== id && state.screenSubs.has(prev)) {
         state.screenSubs.delete(prev);
         state.screens.delete(prev);
-        if (wsOpen) state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: [prev] }));
+        if (wsOpen) sendScreenMessage("screen:unsubscribe", [prev]);
       }
       const d = state.devices.get(id);
       if (d && d.online && !state.screenSubs.has(id)) {
         state.screenSubs.add(id);
-        if (wsOpen) state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: [id] }));
+        if (wsOpen) sendScreenMessage("screen:subscribe", [id]);
       }
     }
     syncLiveCheckbox();
@@ -1467,7 +1478,7 @@
   function subscribeAllScreens() {
     const ids = state.deviceOrder.filter((id) => state.devices.get(id)?.online);
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: ids }));
+      sendScreenMessage("screen:subscribe", ids);
       state.screenSubs = new Set(ids);
       state.liveAll = ids.length > 0;
       if (ids.length) {
@@ -1489,7 +1500,7 @@
     state.screenSubs.clear();
     state.liveAll = false;
     if (state.ws && state.ws.readyState === WebSocket.OPEN && ids.length) {
-      state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: ids }));
+      sendScreenMessage("screen:unsubscribe", ids);
     }
     syncLiveCheckbox();
     state.screens.clear();
@@ -1497,10 +1508,10 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       if (state.ws && state.ws.readyState === WebSocket.OPEN && state.screenSubs.size) {
-        state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: Array.from(state.screenSubs) }));
+        sendScreenMessage("screen:unsubscribe", Array.from(state.screenSubs));
       }
     } else if (state.ws && state.ws.readyState === WebSocket.OPEN && state.screenSubs.size) {
-      state.ws.send(JSON.stringify({ type: "screen:subscribe", deviceIds: Array.from(state.screenSubs) }));
+      sendScreenMessage("screen:subscribe", Array.from(state.screenSubs));
     }
   });
 
@@ -1550,7 +1561,7 @@
       state.screenSubs.delete(prev);
       state.screens.delete(prev);
       if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: [prev] }));
+        sendScreenMessage("screen:unsubscribe", [prev]);
       }
     }
     syncLiveCheckbox();
@@ -1611,9 +1622,11 @@
       !lock.locked && !lock.nextChangeAt ? el("div", { class: "m3e-type-body-small muted" }, "没有启用的锁定计划") : null
     );
     body.append(lockSection);
+    const localIps = Array.isArray(d.localIps) ? d.localIps : [];
     const rows = [
       ["设备 ID", d.id, true],
       ["IP 地址", d.ip || "—", true],
+      ...(localIps.length ? [["本机 IP", localIps.join("、"), true]] : []),
       ["主机名", d.hostname || "—"],
       ["登录用户", d.username || "—"],
       ["操作系统", d.osInfo || "—"],
@@ -1671,7 +1684,8 @@
     const body = el("div", {},
       el("div", { class: "kv-grid" },
         kv("设备名称", d.name), kv("状态", d.online ? "在线" : "离线"),
-        kv("IP 地址", d.ip || "—"), kv("主机名", d.hostname || "—"),
+        kv("IP 地址", d.ip || "—"),
+        kv("本机 IP", (Array.isArray(d.localIps) && d.localIps.join("、")) || "—"), kv("主机名", d.hostname || "—"),
         kv("当前锁定", lock.locked ? (lock.source === "manual" ? "手动锁定" : `计划锁定（${lock.scheduleName || "计划"}）`) : "未锁定"),
         kv("下次状态变化", lock.nextChangeAt ? `${fmtFull(lock.nextChangeAt)}${lock.nextLocked ? " 锁定" : " 解锁"}` : "—"),
         kv("客户端版本", d.clientVersion || "—"), kv("设备 ID", d.id)
@@ -2434,7 +2448,7 @@
     themeSel.addEventListener("change", () => applyTheme(themeSel.value));
     const lockNotice = el("input", { class: "input", type: "text", value: s.lockNotice || "", maxlength: "200" });
     const unlockDur = el("input", { class: "input", type: "number", min: "1", max: "1440", value: s.unlockDurationMinutes || 15 });
-    const timeout = el("input", { class: "input", type: "number", min: "10", max: "300", value: s.offlineTimeoutSeconds || 25 });
+    const timeout = el("input", { class: "input", type: "number", min: "20", max: "300", value: s.offlineTimeoutSeconds || 25 });
     const screenInterval = el("input", { class: "input", type: "number", min: "300", max: "10000", step: "100", value: s.screenIntervalMs || 1500 });
     const screenWidth = el("input", { class: "input", type: "number", min: "160", max: "640", step: "10", value: s.screenWidth || 480 });
     const screenQuality = el("input", { class: "input", type: "number", min: "20", max: "50", step: "1", value: s.screenQuality || 42 });
@@ -2663,7 +2677,8 @@
         el("button", { class: "btn xs ghost", type: "button", onclick: () => copyText(e.cmdCommand || "") }, icon("copy", 12), "复制")),
       el("div", { class: "code-box" }, e.cmdCommand || ""),
       el("div", { class: "code-label" }, el("span", {}, "当前服务器地址")),
-      el("div", { class: "code-box" }, e.serverUrl || ""),
+      el("div", { class: "code-box" },
+        (Array.isArray(e.serverUrls) && e.serverUrls.length ? e.serverUrls : [e.serverUrl || ""]).join("\n")),
       el("div", { class: "divider" }),
       el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
         el("a", { class: "btn sm ghost", href: "/download/client?download=1", download: e.clientZipName || "iLockClient-win32-x64.zip" }, "下载学生端压缩包" + (e.clientZipSize ? `（${(e.clientZipSize / 1048576).toFixed(1)} MB）` : "")),
@@ -2852,7 +2867,7 @@
     $("#menu-logout").addEventListener("click", () => { closeProfileMenu(); doLogout(); });
     window.addEventListener("beforeunload", () => {
       if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        try { state.ws.send(JSON.stringify({ type: "screen:unsubscribe", deviceIds: Array.from(state.screenSubs) })); } catch (err) {}
+        try { sendScreenMessage("screen:unsubscribe", Array.from(state.screenSubs)); } catch (err) {}
       }
     });
     // periodic: refresh lock display text in sidebar/bulkbar/stat row

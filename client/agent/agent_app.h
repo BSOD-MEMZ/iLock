@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 #include "capture.h"
@@ -125,9 +126,11 @@ class AgentApp {
   void DrainConnectionMessages();
   void ApplyConnectionState(Connection::State state, const std::string& error, bool forceEvent);
   void ReconnectConnection();
-  bool ConfigureServer(const std::string& serverUrl, nlohmann::json& result, std::string& error);
+  bool ConfigureServer(const std::vector<std::string>& serverUrls, nlohmann::json& result,
+                       std::string& error);
   bool IsConnectedNow() const;
   std::string ConnStateName() const;
+  std::string ActiveServerUrl() const;
   void HandleWelcome(const nlohmann::json& msg);
   void HandleServerMessage(const nlohmann::json& msg);
   void HandleServerError(const std::string& code, const std::string& message);
@@ -221,6 +224,8 @@ class AgentApp {
   std::string machineId_;
   std::string windowsVersion_;
   std::string serverUrl_;
+  // Ordered fallback addresses of one server (Wi-Fi / Ethernet / DNS name).
+  std::vector<std::string> serverUrls_;
   ServerConfig serverConfig_;
 
   LockState lockState_;

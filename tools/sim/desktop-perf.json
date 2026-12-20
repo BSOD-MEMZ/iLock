@@ -1,0 +1,92 @@
+{
+  "network_query_0": {
+    "available": true,
+    "duration_s": 0.15,
+    "avg_cpu_pct": 153.98,
+    "peak_cpu_pct": 244.41,
+    "peak_rss_mb": 69.87,
+    "final_rss_mb": 69.87,
+    "peak_private_mb": 64.19,
+    "samples": 6,
+    "wall_s": 0.17
+  },
+  "network_query_1": {
+    "available": true,
+    "duration_s": 0.15,
+    "avg_cpu_pct": 173.91,
+    "peak_cpu_pct": 244.99,
+    "peak_rss_mb": 71.68,
+    "final_rss_mb": 71.68,
+    "peak_private_mb": 65.83,
+    "samples": 6,
+    "wall_s": 0.17
+  },
+  "network_query_2": {
+    "available": true,
+    "duration_s": 0.16,
+    "avg_cpu_pct": 130.28,
+    "peak_cpu_pct": 274.9,
+    "peak_rss_mb": 71.17,
+    "final_rss_mb": 71.17,
+    "peak_private_mb": 63.08,
+    "samples": 6,
+    "wall_s": 0.17
+  },
+  "smtc_poll_startup": {
+    "available": true,
+    "duration_s": 11.97,
+    "avg_cpu_pct": 7.44,
+    "peak_cpu_pct": 119.57,
+    "peak_rss_mb": 206.2,
+    "final_rss_mb": 187.05,
+    "peak_private_mb": 189.32,
+    "samples": 59,
+    "wall_s": 12.03
+  },
+  "smtc_poll_steady": {
+    "available": true,
+    "duration_s": 8.02,
+    "avg_cpu_pct": 1.95,
+    "peak_cpu_pct": 45.35,
+    "peak_rss_mb": 206.15,
+    "final_rss_mb": 48.13,
+    "peak_private_mb": 189.02,
+    "samples": 40,
+    "wall_s": 11.04,
+    "warmup_s": 3.0
+  },
+  "smtc_command_steady": {
+    "available": true,
+    "duration_s": 7.83,
+    "avg_cpu_pct": 0.0,
+    "peak_cpu_pct": 0.0,
+    "peak_rss_mb": 72.48,
+    "final_rss_mb": 72.48,
+    "peak_private_mb": 66.16,
+    "samples": 39,
+    "wall_s": 11.03,
+    "warmup_s": 3.0
+  },
+  "reg_query_0": {
+    "available": true,
+    "duration_s": 0.0,
+    "avg_cpu_pct": 0.0,
+    "peak_cpu_pct": 0.0,
+    "peak_rss_mb": 1.97,
+    "final_rss_mb": 1.97,
+    "peak_private_mb": 0.67,
+    "samples": 1,
+    "wall_s": 0.04
+  },
+  "reg_query_1": {
+    "available": true,
+    "duration_s": 0.0,
+    "avg_cpu_pct": 0.0,
+    "peak_cpu_pct": 0.0,
+    "peak_rss_mb": 1.98,
+    "final_rss_mb": 1.98,
+    "peak_private_mb": 0.68,
+    "samples": 1,
+    "wall_s": 0.02
+  }
+}

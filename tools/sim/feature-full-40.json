@@ -1,0 +1,394 @@
+{
+  "checks": [
+    {
+      "name": "onboard: all devices welcomed",
+      "ok": true,
+      "detail": "0 failed []"
+    },
+    {
+      "name": "onboard: unique device ids",
+      "ok": true,
+      "detail": "40 unique"
+    },
+    {
+      "name": "onboard: all online in /api/state",
+      "ok": true,
+      "detail": "40 online"
+    },
+    {
+      "name": "onboard: no duplicate rows",
+      "ok": true,
+      "detail": "40 rows"
+    },
+    {
+      "name": "onboard: initial state unlocked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "onboard: welcome carries config",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ips: every device reports all local IPs",
+      "ok": true,
+      "detail": "sample=['10.0.0.2', '192.168.10.2']"
+    },
+    {
+      "name": "ips: adapter change updates the device while online",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reconnect: same device id",
+      "ok": true,
+      "detail": "dZd2maASPVmX"
+    },
+    {
+      "name": "reconnect: valid creds do not rotate secret",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reconnect: no duplicate device row",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stale creds: same record reused",
+      "ok": true,
+      "detail": "d9P9yg5gOnD"
+    },
+    {
+      "name": "stale creds: secret rotated",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stale creds: no duplicate row",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stale creds: new secret accepted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "password: config pushed to all devices",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "schedule: all devices locked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "schedule: source is schedule",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "schedule: config pushed with schedule",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "schedule: client config keeps deviceIds for offline cache",
+      "ok": true,
+      "detail": "keys=['days', 'deviceIds', 'enabled', 'endTime', 'id', 'name', 'startTime']"
+    },
+    {
+      "name": "report: devices report locked state",
+      "ok": true,
+      "detail": "40/40"
+    },
+    {
+      "name": "manual unlock: all results ok",
+      "ok": true,
+      "detail": "40 results"
+    },
+    {
+      "name": "manual unlock: all devices unlocked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "manual unlock: override carries expiry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "manual lock: all devices locked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "manual lock: source manual",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "clear overrides: schedule lock returns",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "password unlock: accepted",
+      "ok": true,
+      "detail": "{'type': 'unlock:result', 'requestId': '8863f92c83c943bdbf74445ba94e5597', 'ok': True, 'unlockUntil': '2026-12-20T03:00:11.853Z'}"
+    },
+    {
+      "name": "password unlock: device unlocks",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "password unlock: audit event",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "name": "verify: correct password ok",
+      "ok": true,
+      "detail": "{'type': 'unlock:verify:result', 'requestId': 'b88b6dbd19354b05896aee1f2c4457d0', 'ok': True}"
+    },
+    {
+      "name": "verify: wrong password rejected",
+      "ok": true,
+      "detail": "{'type': 'unlock:verify:result', 'requestId': '83150dd50dae4ee586518f12850e2834', 'ok': False, 'error': '密码不正确'}"
+    },
+    {
+      "name": "verify: does not unlock",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "verify: no audit event",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "password throttle: survives reconnect",
+      "ok": true,
+      "detail": "10 wrong attempts across one reconnect -> throttled=True"
+    },
+    {
+      "name": "unlock request: accepted",
+      "ok": true,
+      "detail": "{'type': 'unlock:request:result', 'requestId': '9fd9da48292049639daa6e5bca8dbc6f', 'ok': True, 'message': '已通知老师，请稍候'}"
+    },
+    {
+      "name": "unlock request: admin gets pending event",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "unlock request: listed as pending",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "unlock request: rate limited per device",
+      "ok": true,
+      "detail": "{'type': 'unlock:request:result', 'requestId': '58a9b6f2356349498805c46e22dd9045', 'ok': False, 'error': '已向老师发送过申请，请稍候'}"
+    },
+    {
+      "name": "unlock request: allow returns ok",
+      "ok": true,
+      "detail": "{'ok': True, 'request': {'id': 140, 'ts': '2026-12-20T02:45:12.929Z', 'type': 'unlock_request', 'severity': 'warning', 'title': '学生请求解锁', 'body': '模拟学生机-007 在锁屏界面请求解锁：放个课件', 'deviceId': 'dGvVJpSJt1ZG5', 'data': {'requestId': '9fd9da48292049639daa6e5bca8dbc6f', 'reason': '放个课件', 'deviceName': '模拟学生机-007', 'status': 'allowed', 'resolvedAt': '2026-12-20T02:45:12.938Z', 'resolvedBy': 'admin'}, 'notify': True, 'read': True}, 'unreadCount': 7}"
+    },
+    {
+      "name": "unlock request: device unlocked after allow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "unlock request: removed from pending after allow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "unlock request: deny sends decision",
+      "ok": true,
+      "detail": "{'type': 'unlock:request:decision', 'requestId': 'd27bb232f73e4517bbe3d9d669f31797', 'allowed': False, 'actor': 'admin'}"
+    },
+    {
+      "name": "unlock request: device stays locked after deny",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "unlock request: re-decide returns 409",
+      "ok": true,
+      "detail": "{'detail': '该申请已处理'}"
+    },
+    {
+      "name": "unlock request: expires after manual unlock",
+      "ok": true,
+      "detail": "{'requestId': '2251109f89974131b690bb283ae7233d', 'reason': '对下答案', 'deviceName': '模拟学生机-009', 'status': 'expired', 'expiredAt': '2026-12-20T02:45:12.964Z', 'expiredReason': 'manual_unlock'}"
+    },
+    {
+      "name": "unlock request: expired request leaves pending list",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "unlock request: concurrent decisions have one winner",
+      "ok": true,
+      "detail": "[200, 409]"
+    },
+    {
+      "name": "unlock request: final state matches winner",
+      "ok": true,
+      "detail": "{'requestId': '2e1452649755460f994599e0c4e518e9', 'reason': '并发审批', 'deviceName': '模拟学生机-010', 'status': 'denied', 'resolvedAt': '2026-12-20T02:45:12.992Z', 'resolvedBy': 'admin'}"
+    },
+    {
+      "name": "message: delivered count excludes offline",
+      "ok": true,
+      "detail": "delivered=37 queued=3"
+    },
+    {
+      "name": "message: queued count correct",
+      "ok": true,
+      "detail": "3"
+    },
+    {
+      "name": "message: online devices received",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "message: online deliveries marked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "message: offline devices get queued message on reconnect",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "message: acks recorded for all devices",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "message: history shows delivered count",
+      "ok": true,
+      "detail": "40"
+    },
+    {
+      "name": "message: acked message not replayed",
+      "ok": true,
+      "detail": "1 -> 1"
+    },
+    {
+      "name": "message: targeted only to selected device",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "screen: frames relayed to subscribed admin",
+      "ok": true,
+      "detail": "a=2 b=2"
+    },
+    {
+      "name": "screen: stream resumes after device reconnect",
+      "ok": true,
+      "detail": "new screen:start=1"
+    },
+    {
+      "name": "screen: second admin keeps stream when first unsubscribes",
+      "ok": true,
+      "detail": "second admin frames 2 -> 5"
+    },
+    {
+      "name": "screen: stop sent after last subscriber leaves",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "disable: connected device is blocked",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "disable: no spurious offline alarm",
+      "ok": true,
+      "detail": "0 notify offline events"
+    },
+    {
+      "name": "disable: reconnect rejected as disabled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "enable: device can reconnect",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "delete: old record is gone",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "delete: client auto-enrolls again as a new device (by design)",
+      "ok": true,
+      "detail": "dGlIH5y7LFyzh -> dLxUp3burC"
+    },
+    {
+      "name": "schedule delete: devices unlock",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "schedule binding: only bound device locks",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "unlock request: rejected when device is unlocked",
+      "ok": true,
+      "detail": "ok=False error=设备当前未处于锁定状态 events=0"
+    },
+    {
+      "name": "settings: rejected update is atomic",
+      "ok": true,
+      "detail": "lockNotice '上课时间，请专注课堂' -> '上课时间，请专注课堂' despite HTTP 400"
+    },
+    {
+      "name": "tamper: wrong state report raises event",
+      "ok": true,
+      "detail": "1"
+    }
+  ],
+  "metrics": {
+    "onboard_ms": 50.1,
+    "onboard_ms_per_device": 1.3,
+    "schedule_create_ms": 25.9,
+    "schedule_lock_all_ms": 0.0,
+    "command_unlock_all_ms": 28.5,
+    "command_lock_all_ms": 24.8,
+    "clear_overrides_ms": 21.4,
+    "message_broadcast_ms": 8.4,
+    "server_resource_final": {
+      "available": true,
+      "duration_s": 40.49,
+      "avg_cpu_pct": 5.21,
+      "peak_cpu_pct": 93.12,
+      "peak_rss_mb": 64.48,
+      "final_rss_mb": 64.48,
+      "peak_private_mb": 50.08,
+      "samples": 81
+    }
+  },
+  "elapsed_s": 41.7,
+  "passed": 73,
+  "failed": 0,
+  "scenario": "full",
+  "devices": 40
+}

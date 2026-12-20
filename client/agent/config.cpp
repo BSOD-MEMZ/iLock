@@ -3,6 +3,7 @@
 #include "util.h"
 
 #include <shlobj.h>
+#include <algorithm>
 #include <fstream>
 #include <system_error>
 
@@ -178,6 +179,17 @@ BootstrapConfig ReadBootstrap(const std::filesystem::path& exeDir) {
   if (data.contains("serverUrl") && data["serverUrl"].is_string()) out.serverUrl = data["serverUrl"].get<std::string>();
   // `enrollmentKey` from older installers is deliberately ignored.
   if (data.contains("deviceName") && data["deviceName"].is_string()) out.deviceName = data["deviceName"].get<std::string>();
+  if (!out.serverUrl.empty()) out.serverUrls.push_back(out.serverUrl);
+  if (data.contains("serverUrls") && data["serverUrls"].is_array()) {
+    for (const auto& item : data["serverUrls"]) {
+      if (!item.is_string()) continue;
+      const std::string url = item.get<std::string>();
+      if (url.empty()) continue;
+      if (std::find(out.serverUrls.begin(), out.serverUrls.end(), url) == out.serverUrls.end()) {
+        out.serverUrls.push_back(url);
+      }
+    }
+  }
   return out;
 }
 

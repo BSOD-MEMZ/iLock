@@ -3,6 +3,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 // Thread-safe holder for the hello JSON that the server connection sends.
@@ -25,7 +26,7 @@ class Connection {
   using StateCallback = std::function<void(State, const std::string&)>;
   using MessageCallback = std::function<void(const std::string&)>;
 
-  Connection(std::string serverUrl, std::shared_ptr<HelloStore> hello,
+  Connection(std::vector<std::string> serverUrls, std::shared_ptr<HelloStore> hello,
              StateCallback onState, MessageCallback onMessage);
   ~Connection();
   Connection(const Connection&) = delete;
@@ -40,6 +41,8 @@ class Connection {
   bool send(const nlohmann::json& message);
   State state() const;
   std::string lastError() const;
+  // URL of the active session, or of the next address to try while connecting.
+  std::string currentUrl() const;
   // Sets the shutdown flag, wakes both threads and joins them.
   void shutdown();
 

@@ -164,6 +164,10 @@ function handleAgentLine(line) {
       if (state.info && typeof state.info === "object") {
         state.info.connected = Boolean(state.conn.connected);
         if (state.conn.serverUrl) state.info.serverUrl = state.conn.serverUrl;
+        if (Array.isArray(state.conn.serverUrls)) state.info.serverUrls = state.conn.serverUrls;
+        if (typeof state.conn.connectedServerUrl === "string") {
+          state.info.connectedServerUrl = state.conn.connectedServerUrl;
+        }
       }
       broadcast("conn:state", state.conn);
       if (state.policy.globalWallpaper && state.conn.serverUrl &&
@@ -894,7 +898,10 @@ function copyWallpaper(src) {
 function registerIpc() {
   ipcMain.handle("app:info", () => ({
     version: state.info.version || APP_VERSION,
-    serverUrl: state.conn.serverUrl || state.info.serverUrl || "",
+    serverUrl: state.info.serverUrl || state.conn.serverUrl || "",
+    serverUrls: Array.isArray(state.info.serverUrls) ? state.info.serverUrls
+      : (Array.isArray(state.conn.serverUrls) ? state.conn.serverUrls : []),
+    connectedServerUrl: state.conn.connectedServerUrl || state.info.connectedServerUrl || "",
     connected: Boolean(state.conn.connected || state.info.connected),
     deviceId: state.info.deviceId || "",
     hostname: state.info.hostname || os.hostname(),
@@ -1064,11 +1071,26 @@ function registerIpc() {
     try { await agentResult("connection.reconnect", {}); return { ok: true }; }
     catch (e) { return { ok: false, error: e.message || "重连失败" }; }
   });
-  ipcMain.handle("connection:set-server", async (event, url) => {
+  ipcMain.handle("connection:set-server", async (event, urls) => {
     try {
+      const source = Array.isArray(urls) ? urls : [urls];
+      const list = [];
+      for (const item of source) {
+        for (const line of String(item == null ? "" : item).split(/\r?\n/)) {
+          const value = line.trim();
+          if (value) list.push(value);
+        }
+      }
+      // Include the legacy primary field so an older agent (which only knows
+      // serverUrl) can still save the first address during a mixed-version run.
       const result = await agentResult("connection.set-server", {
-        serverUrl: String(url || ""),
+        serverUrls: list,
+        serverUrl: list[0] || "",
       });
+      if (result && Array.isArray(result.serverUrls)) {
+        state.info.serverUrls = result.serverUrls;
+        state.conn.serverUrls = result.serverUrls;
+      }
       if (result && result.serverUrl) {
         state.info.serverUrl = result.serverUrl;
         state.conn.serverUrl = result.serverUrl;

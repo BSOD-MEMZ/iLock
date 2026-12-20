@@ -8,10 +8,11 @@ SQLite calls are short and synchronous.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import time
-from collections import defaultdict, deque
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,7 @@ from .db import Database
 from .lock_state import (
     compute_lock,
     override_expired,
+    parse_id_list,
     payload_for_client,
     relevant_schedules,
 )
@@ -47,7 +49,6 @@ class DeviceConn:
     last_seen: float = field(default_factory=time.monotonic)
     connected_at: float = field(default_factory=time.monotonic)
     screen_active: bool = False
-    unlock_attempts: deque = field(default_factory=lambda: deque(maxlen=32))
     last_state_report: dict | None = None
     lock_since: float = field(default_factory=time.monotonic)
     # New agents acknowledge teacher messages so the server can replay a
@@ -74,6 +75,41 @@ def _row_dict(row) -> dict:
     return dict(row) if row is not None else {}
 
 
+def _clean_ip_list(raw) -> list[str] | None:
+    """Validate a client-reported local-IP list (None when the field is absent).
+
+    A student machine can have several active adapters (Wi-Fi + Ethernet, plus
+    virtual adapters). The server keeps these only as informational data; the
+    device identity is still its device id / secret / machine id.
+    """
+    if not isinstance(raw, list):
+        return None
+    out: list[str] = []
+    for item in raw[:32]:
+        if not isinstance(item, str):
+            continue
+        try:
+            addr = ipaddress.ip_address(item.strip())
+        except ValueError:
+            continue
+        if addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast:
+            continue
+        text = str(addr)
+        if text not in out:
+            out.append(text)
+    return out
+
+
+def _json_ip_list(raw) -> list[str]:
+    try:
+        data = json.loads(raw) if raw else []
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(item) for item in data if isinstance(item, str)]
+
+
 class Runtime:
     def __init__(self, db: Database, cfg: Config, data_dir: Path, downloads_dir: Path | None = None):
         self.db = db
@@ -91,7 +127,10 @@ class Runtime:
         self._lock_state_since: dict[str, float] = {}
         self._unlock_request_seen: dict[str, float] = {}
         self._unlock_resolving: set[int] = set()
-        self._unlock_rate: dict[str, list[float]] = defaultdict(list)
+        # Failed unlock-password timestamps, keyed by device id. Keeping this
+        # on the device (not the WebSocket connection) means reconnecting no
+        # longer resets the brute-force throttle.
+        self._unlock_rate: dict[str, list[float]] = {}
         self._accident_seen: dict[str, float] = {}
         self._screen_subs: dict[str, set[AdminConn]] = defaultdict(set)
         self._stopping = False
@@ -117,18 +156,23 @@ class Runtime:
                 "filename": stored,
                 "name": str(self.cfg.get("global_wallpaper_name") or stored),
             }
+        client_schedules = []
+        for s in schedules:
+            # deviceIds lets an offline agent filter its cached schedules to
+            # the ones that actually apply to it. Without this field every
+            # device would enforce every device-bound schedule while offline.
+            bound = parse_id_list(s.get("device_ids"))
+            client_schedules.append({
+                "id": s["id"],
+                "name": s["name"],
+                "days": sorted(schedule_engine.parse_days(s["days"])),
+                "startTime": s["start_time"],
+                "endTime": s["end_time"],
+                "enabled": bool(s["enabled"]),
+                "deviceIds": sorted(bound) if bound is not None else None,
+            })
         return {
-            "schedules": [
-                {
-                    "id": s["id"],
-                    "name": s["name"],
-                    "days": sorted(schedule_engine.parse_days(s["days"])),
-                    "startTime": s["start_time"],
-                    "endTime": s["end_time"],
-                    "enabled": bool(s["enabled"]),
-                }
-                for s in schedules
-            ],
+            "schedules": client_schedules,
             "timezone": self.cfg.get("timezone", "Asia/Shanghai"),
             "lockNotice": self.cfg.get("lock_notice", ""),
             "webMonitor": {
@@ -241,6 +285,7 @@ class Runtime:
             "username": device.get("username"),
             "osInfo": device.get("os_info"),
             "ip": device.get("ip"),
+            "localIps": _json_ip_list(device.get("local_ips")),
             "clientVersion": device.get("client_version"),
             "machineId": device.get("machine_id"),
             "online": bool(conn is not None),
@@ -296,6 +341,21 @@ class Runtime:
                     self._screen_subs.pop(device_id, None)
                     await self._send_screen_control(device_id, False)
         admin.subscribed.clear()
+
+    def forget_device(self, device_id: str) -> None:
+        """Drop per-device in-memory state after a device record is deleted."""
+        self._screen_subs.pop(device_id, None)
+        for admin in list(self.admins):
+            admin.subscribed.discard(device_id)
+        self._last_lock_payload.pop(device_id, None)
+        self._lock_state_since.pop(device_id, None)
+        self._tamper_seen.pop(device_id, None)
+        self._unlock_request_seen.pop(device_id, None)
+        self._accident_seen.pop(device_id, None)
+        self._unlock_rate.pop(device_id, None)
+        stale = [key for key in self._web_alert_seen if key and key[0] == device_id]
+        for key in stale:
+            self._web_alert_seen.pop(key, None)
 
     # ----------------------------------------------------------------- events
     async def add_event(
@@ -533,6 +593,7 @@ class Runtime:
         version = str(hello.get("version") or "").strip()[:40] or None
         info = hello.get("info") if isinstance(hello.get("info"), dict) else {}
         ip = hello.get("ip") or (ws.client.host if getattr(ws, "client", None) else None)
+        local_ips = _clean_ip_list(hello.get("ips")) if "ips" in hello else None
         reported_name = str(hello.get("name") or "").strip()[:80] or None
 
         creds_ok = False
@@ -605,11 +666,17 @@ class Runtime:
                           message_ack=bool(hello.get("messageAck")))
         self.connections[device_id] = conn
         now_iso = iso(now)
-        self.db.execute(
+        update_sql = (
             "UPDATE devices SET online = 1, connected_at = ?, last_seen = ?, ip = ?, info = ?, "
-            "expect_offline_until = NULL, expect_offline_reason = NULL WHERE id = ?",
-            (now_iso, now_iso, ip, json.dumps(info, ensure_ascii=False), device_id),
+            "expect_offline_until = NULL, expect_offline_reason = NULL"
         )
+        update_params: list[Any] = [now_iso, now_iso, ip, json.dumps(info, ensure_ascii=False)]
+        if local_ips is not None:
+            update_sql += ", local_ips = ?"
+            update_params.append(json.dumps(local_ips, ensure_ascii=False))
+        update_sql += " WHERE id = ?"
+        update_params.append(device_id)
+        self.db.execute(update_sql, update_params)
         row = self.get_device_row(device_id)
         self._lock_state_since[device_id] = time.monotonic()
         # welcome
@@ -624,6 +691,13 @@ class Runtime:
                 "config": self.client_config(),
             }
         )
+        # Screen subscriptions survive a device's WebSocket reconnect: the admin
+        # UI keeps the device selected / "live all" switched on. Re-issue the
+        # capture request to the new connection instead of waiting for another
+        # subscribe message (which the admin UI may not send, and which would be
+        # ignored because the admin is already in device_id's subscriber set).
+        if self._screen_subs.get(device_id):
+            await self._send_screen_control(device_id, True)
         # Replay teacher messages that were queued while this device was offline
         # (or whose earlier send was never acknowledged).
         await self.flush_pending_messages(conn)
@@ -645,7 +719,10 @@ class Runtime:
         else:
             # Replaced by a newer connection; nothing else to do.
             return
-        self._screen_subs.pop(conn.device_id, None)
+        # Admin screen subscriptions are intentionally kept across a transient
+        # disconnect; register_device() re-issues screen:start when this device
+        # comes back. They are removed on unsubscribe, admin disconnect or
+        # device deletion.
         now = self.now()
         now_iso = iso(now)
         row = self.get_device_row(conn.device_id)
@@ -672,7 +749,11 @@ class Runtime:
                 {"expected": True, "reason": reason},
                 notify=False,
             )
-        else:
+        elif not row["disabled"]:
+            # A device disconnected because an administrator just disabled it
+            # is not a network fault; the device_disabled event already records
+            # the action. Raising an offline alarm per disabled device would
+            # flood the notification center during bulk operations.
             await self.add_event(
                 "device_offline",
                 "学生机已离线",
@@ -692,6 +773,9 @@ class Runtime:
             return
         if t == "state":
             await self._handle_state_report(conn, msg)
+            return
+        if t == "ips":
+            await self._handle_ips_report(conn, msg)
             return
         if t == "screen":
             await self._handle_screen_frame(conn, msg)
@@ -731,26 +815,57 @@ class Runtime:
             (None if locked_bool is None else (1 if locked_bool else 0), reason, iso(now), conn.device_id),
         )
         await self.push_device(conn.device_id)
-        row = self.get_device_row(conn.device_id)
-        if row is None or locked_bool is None:
+        if locked_bool is None:
             return
-        expected = compute_lock(dict(row), self.list_schedules(), now, self.tz).locked
-        grace = 18.0
-        since = self._lock_state_since.get(conn.device_id, 0.0)
-        if expected != locked_bool and time.monotonic() - since > grace:
-            last = self._tamper_seen.get(conn.device_id, 0.0)
-            if time.monotonic() - last > 120:
-                self._tamper_seen[conn.device_id] = time.monotonic()
-                if expected and not locked_bool:
-                    title = "学生机未处于锁定状态"
-                    body = f"{row['name']} 应在锁定中，但客户端报告锁屏未生效，请检查。"
-                else:
-                    title = "学生机锁定状态异常"
-                    body = f"{row['name']} 应已解锁，但客户端仍报告处于锁定状态。"
-                await self.add_event(
-                    "lock_tamper", title, body, "danger", conn.device_id,
-                    {"expected": expected, "reported": locked_bool, "reason": reason}, notify=True,
-                )
+        await self._check_lock_tamper(conn.device_id, time.monotonic())
+
+    async def _check_lock_tamper(self, device_id: str, now_mono: float) -> None:
+        """Raise lock_tamper when a connected device's reported state disagrees.
+
+        The 18 s grace window absorbs transient states around a lock boundary.
+        The ticker calls this for devices whose stored report still disagrees,
+        so a tampered agent that reports once inside the grace window and then
+        stays silent is still detected (the agent only reports on changes).
+        """
+        row = self.get_device_row(device_id)
+        if row is None or row["reported_locked"] is None or self.connections.get(device_id) is None:
+            return
+        device = self.remove_stale_override(dict(row)) if row["override_state"] else dict(row)
+        expected = compute_lock(device, self.list_schedules(), self.now(), self.tz).locked
+        reported = bool(row["reported_locked"])
+        if expected == reported:
+            return
+        since = self._lock_state_since.get(device_id, 0.0)
+        if now_mono - since <= 18.0:
+            return
+        last = self._tamper_seen.get(device_id, 0.0)
+        if now_mono - last <= 120:
+            return
+        self._tamper_seen[device_id] = now_mono
+        if expected and not reported:
+            title = "学生机未处于锁定状态"
+            body = f"{row['name']} 应在锁定中，但客户端报告锁屏未生效，请检查。"
+        else:
+            title = "学生机锁定状态异常"
+            body = f"{row['name']} 应已解锁，但客户端仍报告处于锁定状态。"
+        await self.add_event(
+            "lock_tamper", title, body, "danger", device_id,
+            {"expected": expected, "reported": reported, "reason": row["reported_reason"]}, notify=True,
+        )
+
+    async def _handle_ips_report(self, conn: DeviceConn, msg: dict) -> None:
+        """A device's set of local adapter addresses changed while connected."""
+        ips = _clean_ip_list(msg.get("ips"))
+        if ips is None:
+            return
+        row = self.get_device_row(conn.device_id)
+        if row is None or _json_ip_list(row["local_ips"]) == ips:
+            return
+        self.db.execute(
+            "UPDATE devices SET local_ips = ? WHERE id = ?",
+            (json.dumps(ips, ensure_ascii=False), conn.device_id),
+        )
+        await self.push_device(conn.device_id)
 
     async def _handle_screen_frame(self, conn: DeviceConn, msg: dict) -> None:
         subs = self._screen_subs.get(conn.device_id)
@@ -788,6 +903,14 @@ class Runtime:
         if row is None:
             await self._send(conn, {"type": "unlock:request:result", "requestId": request_id,
                                     "ok": False, "error": "设备未登记"})
+            return
+        device = self.remove_stale_override(dict(row)) if row["override_state"] else dict(row)
+        if not compute_lock(device, self.list_schedules(), self.now(), self.tz).locked:
+            # A stale/old client can send this after an unlock; surfacing a
+            # pending request would pop an approval snackbar that expires a
+            # second later. Reject it before it reaches the admin UI.
+            await self._send(conn, {"type": "unlock:request:result", "requestId": request_id,
+                                    "ok": False, "error": "设备当前未处于锁定状态"})
             return
         now_mono = time.monotonic()
         last = self._unlock_request_seen.get(conn.device_id, -1e9)
@@ -855,20 +978,25 @@ class Runtime:
 
         Shared by ``unlock:attempt`` (which unlocks on success) and the
         read-only ``unlock:verify``. At most 8 failed attempts are accepted per
-        60 seconds per connection; an empty or non-numeric password counts as
-        a failed attempt. No state is changed here.
+        60 seconds per device; an empty or non-numeric password counts as a
+        failed attempt. The counter is keyed by device id rather than the
+        WebSocket connection so reconnecting cannot reset the throttle. No
+        state is changed here.
         """
         now_mono = time.monotonic()
-        attempts = [t for t in conn.unlock_attempts if now_mono - t < 60]
-        conn.unlock_attempts.clear()
-        conn.unlock_attempts.extend(attempts)
+        key = conn.device_id
+        attempts = [t for t in self._unlock_rate.get(key, []) if now_mono - t < 60]
+        if attempts:
+            self._unlock_rate[key] = attempts
+        else:
+            self._unlock_rate.pop(key, None)
         if len(attempts) >= 8:
             return "尝试过于频繁，请稍后再试"
         stored = str(self.cfg.get("unlock_password_hash", "") or "")
         if not stored:
             return "管理员尚未设置学生解锁密码"
         if not password or not (password.isascii() and password.isdigit()) or not verify_password(password, stored):
-            conn.unlock_attempts.append(now_mono)
+            self._unlock_rate.setdefault(key, []).append(now_mono)
             return "密码不正确"
         return None
 
@@ -894,6 +1022,19 @@ class Runtime:
         if error:
             await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
                                     "error": error})
+            return
+        row = self.get_device_row(conn.device_id)
+        if row is None:
+            await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
+                                    "error": "设备未登记"})
+            return
+        device = self.remove_stale_override(dict(row)) if row["override_state"] else dict(row)
+        if not compute_lock(device, self.list_schedules(), self.now(), self.tz).locked:
+            # The bouncer may still be open for a moment after the lock ends.
+            # Do not create a 15-minute override / audit event for a device
+            # that is already unlocked.
+            await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
+                                    "error": "设备当前未处于锁定状态"})
             return
         now = self.now()
         minutes = int(self.cfg.get("unlock_duration_minutes", 15) or 15)
@@ -1279,7 +1420,11 @@ class Runtime:
     async def _tick(self) -> None:
         now = self.now()
         tz = self.tz
-        timeout = max(8, int(self.cfg.get("offline_timeout_seconds", 25) or 25))
+        # Never use a timeout shorter than the agents' 15 s heartbeat interval
+        # (older agents do not answer the application-level ping). The settings
+        # API enforces 20 s; this clamp also protects databases created by an
+        # older version that allowed 10 s.
+        timeout = max(20, int(self.cfg.get("offline_timeout_seconds", 25) or 25))
         mono = time.monotonic()
         # 1. ping devices + drop silently dead connections
         if mono - self._last_ping > 5:
@@ -1311,6 +1456,13 @@ class Runtime:
             # Expired override cleanup might have changed DB contents; mark.
             if row["override_state"] and not device.get("override_state"):
                 changed_devices.append(device["id"])
+            # A mismatching report inside the 18 s grace window must still be
+            # caught later; the agent only sends state when it changes, so do
+            # not rely on another report arriving after the grace period.
+            if (row["reported_locked"] is not None and
+                    bool(row["reported_locked"]) != state.locked and
+                    self.connections.get(device["id"]) is not None):
+                await self._check_lock_tamper(device["id"], mono)
         for device_id in set(changed_devices):
             await self.push_device(device_id)
         # Schedule boundaries (and any other lock-state change) make pending

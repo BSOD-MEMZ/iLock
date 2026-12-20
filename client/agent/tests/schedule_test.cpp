@@ -109,6 +109,34 @@ int main() {
     CHECK(!ParseIsoMs("not a date", c));
   }
 
+  // ------------------------------------------------------ device-bound cache
+  {
+    const json listed = json::array({
+        {{"id", 1}, {"name", "all"}, {"days", {1}}, {"startTime", "08:00"}, {"endTime", "09:00"}, {"enabled", true}},
+        {{"id", 2}, {"name", "a-only"}, {"days", {1}}, {"startTime", "08:00"}, {"endTime", "09:00"}, {"enabled", true}, {"deviceIds", json::array({"dev-a"})}},
+        {{"id", 3}, {"name", "empty-list"}, {"days", {1}}, {"startTime", "08:00"}, {"endTime", "09:00"}, {"enabled", true}, {"deviceIds", json::array()}},
+        {{"id", 4}, {"name", "null-list"}, {"days", {1}}, {"startTime", "08:00"}, {"endTime", "09:00"}, {"enabled", true}, {"deviceIds", nullptr}},
+        {{"id", 5}, {"name", "numeric-id"}, {"days", {1}}, {"startTime", "08:00"}, {"endTime", "09:00"}, {"enabled", true}, {"deviceIds", json::array({42})}},
+    });
+    auto forA = schedule::SchedulesForDevice(listed, "dev-a");
+    CHECK(forA.size() == 4);
+    CHECK(!forA.dump().empty());
+    auto forB = schedule::SchedulesForDevice(listed, "dev-b");
+    CHECK(forB.size() == 3);
+    auto forEmpty = schedule::SchedulesForDevice(listed, "");
+    CHECK(forEmpty.size() == 3);
+    bool sawAOnly = false;
+    for (const auto& entry : forB) {
+      if (entry.value("name", "") == "a-only") sawAOnly = true;
+    }
+    CHECK(!sawAOnly);
+    auto forNum = schedule::SchedulesForDevice(listed, "42");
+    CHECK(forNum.size() == 4);
+    auto legacy = schedule::SchedulesForDevice(json::array({{{"id", 1}, {"name", "legacy"}}}), "anything");
+    CHECK(legacy.size() == 1);
+    CHECK(schedule::SchedulesForDevice(json(nullptr), "dev-a").empty());
+  }
+
   // ------------------------------------------------------------- schedules
   const json s = json::array({{{"id", 1}, {"name", "x"}, {"days", {1, 2, 3, 4, 5}}, {"startTime", "17:00"}, {"endTime", "18:20"}, {"enabled", true}}});
   const json overnight = json::array({{{"id", 2}, {"name", "o"}, {"days", {5}}, {"startTime", "22:00"}, {"endTime", "06:00"}, {"enabled", true}}});

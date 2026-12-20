@@ -39,6 +39,11 @@ std::set<int> ParseDays(const nlohmann::json& raw);
 std::optional<int> ParseHHMM(const std::string& value);
 ZonedParts ZonedPartsFor(int64_t ms, const std::string& timeZone);
 
+// Keep only schedules that apply to this device. A missing/empty deviceIds
+// list (or a non-array value) means the schedule applies to every device.
+// Older servers sent schedules without deviceIds, so those stay global.
+nlohmann::json SchedulesForDevice(const nlohmann::json& schedules, const std::string& deviceId);
+
 bool AnyScheduleActive(const nlohmann::json& schedules, int64_t nowMs, const std::string& timeZone);
 std::optional<Boundary> NextBoundary(const nlohmann::json& schedules, int64_t nowMs, const std::string& timeZone);
 std::optional<Boundary> NextLockStart(const nlohmann::json& schedules, int64_t nowMs, const std::string& timeZone);

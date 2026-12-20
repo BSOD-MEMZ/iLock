@@ -32,20 +32,21 @@ launch signals the first to open settings via `WM_COPYDATA` and exits.
 
 Data lives in `%APPDATA%\iLockClient`:
 
-- `state.json` — device credentials, device name, schedule cache, the last 50
-  teacher messages (`messageCache`), `localUnlock`, legacy `unlockedUntil` and
-  any unknown fields. A legacy `enrollmentKey` is ignored and removed.
+- `state.json` — device credentials, device name, the ordered server address
+  list (`serverUrl`/`serverUrls`), schedule cache, the last 50 teacher messages
+  (`messageCache`), `localUnlock`, legacy `unlockedUntil` and any unknown
+  fields. A legacy `enrollmentKey` is ignored and removed.
 - `prefs.json` — opaque preference object; the agent only reads `alwaysOnTop`
   and `keepFocus` for the tray.
 - `device.json` — persistent `machineId`.
 - `client.log` — append-only log.
 
 `bootstrap.json` is read (UTF-8 BOM tolerated) from the executable directory and
-supplies `serverUrl` (plus optional `deviceName`). A legacy `enrollmentKey` is
-ignored; devices register automatically and no installation key is needed.
-Development overrides: `ILOCK_SERVER_URL` and `ILOCK_UI_EXE` (UI executable
-instead of `<agent dir>\iLockClient.exe`). `ILOCK_ENROLLMENT_KEY` is no longer
-read.
+supplies `serverUrl` and/or an ordered `serverUrls` list (plus optional
+`deviceName`). A legacy `enrollmentKey` is ignored; devices register
+automatically and no installation key is needed. Development overrides:
+`ILOCK_SERVER_URL` and `ILOCK_UI_EXE` (UI executable instead of
+`<agent dir>\iLockClient.exe`). `ILOCK_ENROLLMENT_KEY` is no longer read.
 
 ## Design
 
@@ -62,13 +63,19 @@ read.
   starting a close handshake under the session's send lock. Reconnect uses
   `min(15000ms, 800ms * 1.6^attempt)`. Hello fields and the
   `welcome`/`config`/`lock` handling mirror the former Electron client's logic.
-  The hello never carries an installation key. Fatal server errors (`disabled`,
-  `blocked`, other protocol errors) stop the retry loop and surface the error;
-  a server URL change (bootstrap, environment or `connection.set-server`) clears
-  the old device credentials so the next hello registers again and receives
-  fresh credentials in `welcome`. `NotifyIpInterfaceChange` wakes the connection
-  immediately when a network interface comes back, skipping the remaining
-  reconnect backoff.
+  The hello never carries an installation key and includes `ips` (every active
+  non-loopback IPv4 adapter address, Wi-Fi/Ethernet/virtual). Multiple
+  `serverUrls` are tried in order without waiting for the backoff between
+  addresses; the backoff starts only after every address has failed, and a
+  successful connection resets the next cycle to the first address. Fatal
+  server errors (`disabled`, `blocked`, other protocol errors) stop the retry
+  loop and surface the error. Changing the address set to one with no address
+  in common with the old set (bootstrap, environment or `connection.set-server`)
+  clears the old device credentials so the next hello registers again; adding,
+  removing or reordering addresses of the same server keeps the device
+  identity. `NotifyIpInterfaceChange` updates the hello snapshot, sends an
+  `ips` update while connected and wakes the connection immediately when a
+  network interface comes back, skipping the remaining reconnect backoff.
 - `schedule.*` — port of `client/src/shared/schedule.js` (weekday sets,
   cross-midnight windows, minute resolution, overrides, `nextChangeAt`). IANA
   names map to Windows time zones via the registry (`TZI` blob and classic
@@ -127,7 +134,9 @@ node tests/integration_test.js  # mock WebSocket server + mock UI: lock/unlock,
                                 # messages, unlock RPCs, screen, heartbeat,
                                 # reconnect, fatal error, clean shutdown
 node tests/server_config_test.js # connection.set-server + bootstrap/state: ignore legacy
-                                 # keys, reject bad URL, clear creds on URL change
+                                 # keys, reject bad URL, serverUrls persistence, keep creds
+                                 # while address sets overlap, clear on server switch
+node tests/multi_server_test.js  # ordered serverUrls fallback: dead -> A -> B, back to A
 node tests/unlock_verify_test.js # unlock.verify: read-only server round-trip, timeout,
                                  # disconnect and offline errors, no lock/unlock side effects
 ```
@@ -152,13 +161,15 @@ exercise the spawn/terminate path end to end.
   the documented RPC shape.
 - The agent only terminates UI processes it spawned or adopted after checking
   the executable path; a UI it did not start is only asked to quit.
-- `connection.set-server` is the one runtime reconfiguration path. It takes only
-  `serverUrl`, writes `state.json`, best-effort updates an existing
-  `bootstrap.json` (dropping a legacy enrollment key), and rebuilds the WinHTTP
-  connection. Any URL change—including the first URL set while old credentials
-  exist—clears `deviceId`/`deviceSecret` so the next hello registers again; the
-  server reuses the existing record by `machineId` when it recognises the
-  machine. Saving the unchanged URL keeps the current credentials.
+- `connection.set-server` is the one runtime reconfiguration path. It takes an
+  ordered `serverUrls` array (legacy `serverUrl` strings, including multi-line
+  text, are also accepted), writes `state.json`, best-effort updates an existing
+  `bootstrap.json` (`serverUrl` + `serverUrls`, dropping a legacy enrollment
+  key), and rebuilds the WinHTTP connection. If the new list shares no address
+  with the old list, `deviceId`/`deviceSecret` are cleared so the next hello
+  registers again; the server reuses the existing record by `machineId` when it
+  recognises the machine. Adding/removing/reordering addresses of the same
+  server keeps the current credentials, as does saving the unchanged list.
 - The server registers clients without keys: an invalid or stale
   `deviceId`/`secret` falls back to matching by `machineId` (or creating a new
   device) and returns fresh credentials in `welcome`; `disabled` devices are

@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS devices(
     username TEXT,
     os_info TEXT,
     ip TEXT,
+    local_ips TEXT,
     client_version TEXT,
     online INTEGER NOT NULL DEFAULT 0,
     connected_at TEXT,
@@ -123,6 +124,9 @@ class Database:
             columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(admins)").fetchall()}
             if "avatar" not in columns:
                 self.conn.execute("ALTER TABLE admins ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
+            device_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(devices)").fetchall()}
+            if "local_ips" not in device_columns:
+                self.conn.execute("ALTER TABLE devices ADD COLUMN local_ips TEXT")
             self.conn.commit()
 
     def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:

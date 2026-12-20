@@ -1,0 +1,150 @@
+{
+  "checks": [
+    {
+      "name": "scale: all devices present",
+      "ok": true,
+      "detail": "300"
+    },
+    {
+      "name": "scale: subscribe-all starts every device",
+      "ok": true,
+      "detail": "300/300 got screen:start after one subscribe"
+    },
+    {
+      "name": "scale: unsubscribe-all stops devices",
+      "ok": true,
+      "detail": "0 still active"
+    },
+    {
+      "name": "storm: all devices back online",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "storm: no duplicate devices",
+      "ok": true,
+      "detail": "300"
+    },
+    {
+      "name": "scale: screen resumes after reconnect",
+      "ok": true,
+      "detail": "new starts=1"
+    }
+  ],
+  "metrics": {
+    "scale_onboard_s": 0.38,
+    "scale_onboard_per_s": 795.4,
+    "api_state_ms": 25.4,
+    "api_state_bytes": 264298,
+    "idle_server_peak_rss_mb": 98.92,
+    "idle_server_cpu_avg_pct": 1.03,
+    "idle_server_cpu_peak_pct": 9.3,
+    "idle_admin_ws_msgs": {},
+    "schedule_create_ms": 299.4,
+    "schedule_lock_all_ms": 0.1,
+    "schedule_lock_phase_resource": {
+      "available": true,
+      "duration_s": 2.54,
+      "avg_cpu_pct": 9.23,
+      "peak_cpu_pct": 21.78,
+      "peak_rss_mb": 99.35,
+      "final_rss_mb": 99.35,
+      "peak_private_mb": 88.4,
+      "samples": 6
+    },
+    "after_lock_admin_ws_msgs_2s": {},
+    "command_unlock_all_ms": 309.2,
+    "command_unlock_devices_done_ms": 309.5,
+    "command_unlock_phase_resource": {
+      "available": true,
+      "duration_s": 2.03,
+      "avg_cpu_pct": 33.93,
+      "peak_cpu_pct": 49.48,
+      "peak_rss_mb": 99.99,
+      "final_rss_mb": 99.99,
+      "peak_private_mb": 88.4,
+      "samples": 5
+    },
+    "command_lock_all_ms": 281.2,
+    "command_lock_devices_done_ms": 281.5,
+    "command_lock_phase_resource": {
+      "available": true,
+      "duration_s": 2.04,
+      "avg_cpu_pct": 23.72,
+      "peak_cpu_pct": 51.77,
+      "peak_rss_mb": 100.34,
+      "final_rss_mb": 100.34,
+      "peak_private_mb": 88.4,
+      "samples": 5
+    },
+    "single_command_ms_avg": 6.9,
+    "single_command_ms_max": 11.7,
+    "schedule_update_ms": 207.3,
+    "schedule_delete_ms": 119.1,
+    "message_broadcast_ms": 92.8,
+    "message_all_received_ms": 93.1,
+    "message_all_acked_ms": 94.2,
+    "message_admin_ws_msgs": {
+      "event": 1
+    },
+    "screen_frames_relayed": 1800,
+    "screen_bytes_relayed_mb": 45.8,
+    "screen_relay_rate_mbps": 7.63,
+    "screen_admin_ws_screen_msgs": 1800,
+    "screen_phase_resource": {
+      "available": true,
+      "duration_s": 5.57,
+      "avg_cpu_pct": 14.03,
+      "peak_cpu_pct": 30.82,
+      "peak_rss_mb": 117.84,
+      "final_rss_mb": 100.89,
+      "peak_private_mb": 104.68,
+      "samples": 12
+    },
+    "storm_close_s": 0.21,
+    "storm_reconnect_s": 0.59,
+    "storm_reconnect_per_s": 507.8,
+    "storm_offline_rows": 300,
+    "storm_admin_ws_msgs": {
+      "event": 600,
+      "device": 600
+    },
+    "storm_phase_resource": {
+      "available": true,
+      "duration_s": 0.51,
+      "avg_cpu_pct": 92.47,
+      "peak_cpu_pct": 92.47,
+      "peak_rss_mb": 136.97,
+      "final_rss_mb": 136.97,
+      "peak_private_mb": 127.41,
+      "samples": 2
+    },
+    "final_server_resource": {
+      "available": true,
+      "duration_s": 32.95,
+      "avg_cpu_pct": 15.6,
+      "peak_cpu_pct": 92.47,
+      "peak_rss_mb": 138.19,
+      "final_rss_mb": 138.19,
+      "peak_private_mb": 129.84,
+      "samples": 66
+    },
+    "final_device_rows": 300,
+    "final_event_rows": 1538,
+    "server_resource_final": {
+      "available": true,
+      "duration_s": 32.95,
+      "avg_cpu_pct": 15.6,
+      "peak_cpu_pct": 92.47,
+      "peak_rss_mb": 138.19,
+      "final_rss_mb": 138.19,
+      "peak_private_mb": 129.84,
+      "samples": 66
+    }
+  },
+  "elapsed_s": 34.3,
+  "passed": 6,
+  "failed": 0,
+  "scenario": "scale",
+  "devices": 300
+}

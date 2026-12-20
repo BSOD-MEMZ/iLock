@@ -613,7 +613,7 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
     return;
   }
   if (method == "connection.reconnect") {
-    if (serverUrl_.empty()) {
+    if (serverUrls_.empty()) {
       SendRpcError(id, "请先配置服务器地址");
       return;
     }
@@ -622,9 +622,29 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
     return;
   }
   if (method == "connection.set-server") {
+    std::vector<std::string> rawUrls;
+    if (params.contains("serverUrls") && params["serverUrls"].is_array()) {
+      for (const auto& item : params["serverUrls"]) {
+        if (item.is_string()) rawUrls.push_back(item.get<std::string>());
+      }
+    } else if (params.contains("serverUrl") && params["serverUrl"].is_string()) {
+      // Legacy single-address callers; also accept a multi-line string.
+      const std::string text = params["serverUrl"].get<std::string>();
+      size_t start = 0;
+      while (start <= text.size()) {
+        const size_t end = text.find_first_of("\r\n", start);
+        if (end == std::string::npos) {
+          rawUrls.push_back(text.substr(start));
+          break;
+        }
+        rawUrls.push_back(text.substr(start, end - start));
+        start = end + 1;
+        while (start < text.size() && (text[start] == '\r' || text[start] == '\n')) ++start;
+      }
+    }
     std::string error;
     nlohmann::json result;
-    if (!ConfigureServer(ju::String(params, "serverUrl", ""), result, error)) {
+    if (!ConfigureServer(rawUrls, result, error)) {
       SendRpcError(id, error.empty() ? "保存服务器地址失败" : error);
       return;
     }

@@ -1710,7 +1710,13 @@
       applyLockState(lock);
       updatePrimaryFitState();
       refreshNetworkStatus();
-      setInterval(refreshNetworkStatus, 10000);
+      // The WinRT network query spawns a PowerShell process. Polling it every
+      // 10 s cost a noticeable slice of a low-end classroom PC for an icon
+      // that almost never changes; refresh every minute and immediately when
+      // the browser's own online/offline state flips.
+      setInterval(refreshNetworkStatus, 60000);
+      window.addEventListener("online", refreshNetworkStatus);
+      window.addEventListener("offline", refreshNetworkStatus);
       // Periodic refresh of relative times on the lock screen.
       state.tickTimer = setInterval(() => {
         updateClock();

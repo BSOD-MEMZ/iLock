@@ -130,7 +130,12 @@ struct Connection::Impl {
     std::string data;
   };
 
-  std::string serverUrl;
+  // Ordered addresses of the same server. Connection attempts cycle through
+  // them without waiting for the retry backoff between addresses; the backoff
+  // only starts after every address has failed once.
+  std::vector<std::string> serverUrls;
+  size_t nextUrlIndex = 0;
+  std::string activeUrl;
   std::shared_ptr<HelloStore> hello;
   StateCallback onState;
   MessageCallback onMessage;
@@ -156,9 +161,9 @@ struct Connection::Impl {
   std::thread sender;
   std::thread monitor;
 
-  Impl(std::string url, std::shared_ptr<HelloStore> helloStore, StateCallback stateCb,
+  Impl(std::vector<std::string> urls, std::shared_ptr<HelloStore> helloStore, StateCallback stateCb,
        MessageCallback messageCb)
-      : serverUrl(std::move(url)), hello(std::move(helloStore)), onState(std::move(stateCb)),
+      : serverUrls(std::move(urls)), hello(std::move(helloStore)), onState(std::move(stateCb)),
         onMessage(std::move(messageCb)) {
     worker = std::thread([this] { WorkerMain(); });
     sender = std::thread([this] { SenderMain(); });
@@ -189,6 +194,8 @@ struct Connection::Impl {
     if (reconnect) {
       reconnect = false;
       retry = 0;
+      nextUrlIndex = 0;
+      activeUrl.clear();
     }
     return true;
   }
@@ -209,6 +216,8 @@ struct Connection::Impl {
     if (reconnect) {
       reconnect = false;
       retry = 0;
+      nextUrlIndex = 0;
+      activeUrl.clear();
       return true;
     }
     if (!running) return true;  // the outer loop waits for start/reconnect
@@ -222,8 +231,38 @@ struct Connection::Impl {
     if (reconnect) {
       reconnect = false;
       retry = 0;
+      nextUrlIndex = 0;
+      activeUrl.clear();
     }
     return true;
+  }
+
+  std::string AttemptUrl() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (serverUrls.empty()) return std::string();
+    if (nextUrlIndex >= serverUrls.size()) nextUrlIndex = 0;
+    return serverUrls[nextUrlIndex];
+  }
+
+  // Returns true once every configured address has been tried in this cycle.
+  bool AdvanceAfterFailure() {
+    std::lock_guard<std::mutex> lock(mutex);
+    activeUrl.clear();
+    if (serverUrls.empty()) return true;
+    nextUrlIndex = (nextUrlIndex + 1) % serverUrls.size();
+    return nextUrlIndex == 0;
+  }
+
+  std::string CurrentUrlLocked() const {
+    if (!activeUrl.empty()) return activeUrl;
+    if (serverUrls.empty()) return std::string();
+    const size_t index = nextUrlIndex < serverUrls.size() ? nextUrlIndex : 0;
+    return serverUrls[index];
+  }
+
+  std::string GetCurrentUrl() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return CurrentUrlLocked();
   }
 
   void PublishAttemptFailure(const std::string& error) {
@@ -245,6 +284,8 @@ struct Connection::Impl {
       running = true;
       reconnect = true;
       retry = 0;
+      nextUrlIndex = 0;
+      activeUrl.clear();
       monitorWake = true;
     }
     cv.notify_all();
@@ -257,6 +298,8 @@ struct Connection::Impl {
       running = true;
       reconnect = true;
       retry = 0;
+      nextUrlIndex = 0;
+      activeUrl.clear();
       monitorWake = true;
     }
     cv.notify_all();
@@ -268,6 +311,7 @@ struct Connection::Impl {
       std::lock_guard<std::mutex> lock(mutex);
       running = false;
       reconnect = false;
+      activeUrl.clear();
       monitorWake = true;
       if (overwriteError) lastError = error;
       if (state != State::Disconnected || force) {
@@ -452,14 +496,14 @@ struct Connection::Impl {
     }
   }
 
-  std::shared_ptr<Session> ConnectAndHello(std::string& error) {
+  std::shared_ptr<Session> ConnectAndHello(const std::string& url, std::string& error) {
     error = "连接错误";
     const std::string helloText = hello ? hello->Get() : std::string();
     if (helloText.empty()) {
       error = "客户端凭证未就绪";
       return nullptr;
     }
-    Endpoint ep = ParseEndpoint(serverUrl);
+    Endpoint ep = ParseEndpoint(url);
     if (!ep.valid) {
       error = ep.error.empty() ? "服务器地址无效" : ep.error;
       return nullptr;
@@ -624,7 +668,8 @@ struct Connection::Impl {
         }
 
         std::string error;
-        std::shared_ptr<Session> session = ConnectAndHello(error);
+        const std::string attemptUrl = AttemptUrl();
+        std::shared_ptr<Session> session = ConnectAndHello(attemptUrl, error);
         if (!session) {
           bool stop = false, retryNow = false, shut = false;
           {
@@ -635,12 +680,17 @@ struct Connection::Impl {
             } else if (reconnect) {
               reconnect = false;
               retry = 0;
+              nextUrlIndex = 0;
+              activeUrl.clear();
               retryNow = true;
             }
           }
           if (shut) break;
           if (stop) continue;
           if (retryNow) continue;
+          // Try the remaining addresses immediately; only start the retry
+          // backoff after every address has failed once.
+          if (!AdvanceAfterFailure()) continue;
           PublishAttemptFailure(error);
           if (!WaitRetry()) break;
           continue;
@@ -657,11 +707,15 @@ struct Connection::Impl {
           } else if (reconnect) {
             reconnect = false;
             retry = 0;
+            nextUrlIndex = 0;
+            activeUrl.clear();
             abort = true;
             reconnectAbort = true;
           } else {
             current = session;
             retry = 0;
+            activeUrl = attemptUrl;
+            nextUrlIndex = 0;
             const bool notify = state != State::Connected;
             state = State::Connected;
             lastError.clear();
@@ -681,6 +735,8 @@ struct Connection::Impl {
         {
           std::lock_guard<std::mutex> lock(mutex);
           if (current == session) current.reset();
+          activeUrl.clear();
+          nextUrlIndex = 0;
           if (shutdown || !running) {
             stopped = true;
           } else if (reconnect) {
@@ -711,9 +767,9 @@ struct Connection::Impl {
   }
 };
 
-Connection::Connection(std::string serverUrl, std::shared_ptr<HelloStore> hello,
+Connection::Connection(std::vector<std::string> serverUrls, std::shared_ptr<HelloStore> hello,
                        StateCallback onState, MessageCallback onMessage)
-    : impl_(std::make_unique<Impl>(std::move(serverUrl), std::move(hello), std::move(onState),
+    : impl_(std::make_unique<Impl>(std::move(serverUrls), std::move(hello), std::move(onState),
                                    std::move(onMessage))) {}
 
 Connection::~Connection() {
@@ -727,4 +783,5 @@ void Connection::fail(const std::string& error) { impl_->Fail(error); }
 bool Connection::send(const nlohmann::json& message) { return impl_->Send(message); }
 Connection::State Connection::state() const { return impl_->GetState(); }
 std::string Connection::lastError() const { return impl_->GetLastError(); }
+std::string Connection::currentUrl() const { return impl_->GetCurrentUrl(); }
 void Connection::shutdown() { impl_->Shutdown(); }

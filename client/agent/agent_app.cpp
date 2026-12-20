@@ -18,6 +18,7 @@
 #include <cstring>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -35,6 +36,75 @@ VOID CALLBACK OnIpInterfaceChanged(PVOID context, PMIB_IPINTERFACE_ROW /*row*/,
                                    MIB_NOTIFICATION_TYPE /*type*/) {
   HWND hwnd = static_cast<HWND>(context);
   if (hwnd != nullptr) PostMessageW(hwnd, WM_APP_NETWORK_CHANGED, 0, 0);
+}
+
+std::vector<std::string> NormalizeUrlList(const std::vector<std::string>& raw) {
+  std::vector<std::string> out;
+  for (const auto& item : raw) {
+    std::string url = Config::NormalizeServerUrl(item);
+    if (url.empty()) continue;
+    if (std::find(out.begin(), out.end(), url) == out.end()) out.push_back(url);
+  }
+  return out;
+}
+
+std::vector<std::string> UrlListFromJson(const nlohmann::json& value) {
+  std::vector<std::string> raw;
+  if (value.is_array()) {
+    for (const auto& item : value) {
+      if (item.is_string()) raw.push_back(item.get<std::string>());
+    }
+  } else if (value.is_string()) {
+    raw.push_back(value.get<std::string>());
+  }
+  return NormalizeUrlList(raw);
+}
+
+nlohmann::json UrlListToJson(const std::vector<std::string>& urls) {
+  nlohmann::json out = nlohmann::json::array();
+  for (const auto& url : urls) out.push_back(url);
+  return out;
+}
+
+bool UrlListsOverlap(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+  for (const auto& url : a) {
+    if (std::find(b.begin(), b.end(), url) != b.end()) return true;
+  }
+  return false;
+}
+
+// All active, non-loopback, non-link-local IPv4 addresses (Wi-Fi, Ethernet,
+// VPN/virtual adapters). The server displays this list so a student remains
+// identifiable even when one of its adapters changes address.
+std::vector<std::string> LocalIPv4Addresses() {
+  std::vector<std::string> result;
+  ULONG size = 16 * 1024;
+  std::vector<BYTE> buffer(size);
+  const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+  ULONG rc = GetAdaptersAddresses(AF_INET, flags, nullptr,
+                                  reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data()), &size);
+  if (rc == ERROR_BUFFER_OVERFLOW) {
+    buffer.resize(size);
+    rc = GetAdaptersAddresses(AF_INET, flags, nullptr,
+                              reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data()), &size);
+  }
+  if (rc != NO_ERROR) return result;
+  for (auto* adapter = reinterpret_cast<PIP_ADAPTER_ADDRESSES>(buffer.data()); adapter != nullptr;
+       adapter = adapter->Next) {
+    if (adapter->OperStatus != IfOperStatusUp) continue;
+    for (auto* ua = adapter->FirstUnicastAddress; ua != nullptr; ua = ua->Next) {
+      auto* sa = ua->Address.lpSockaddr;
+      if (sa == nullptr || sa->sa_family != AF_INET) continue;
+      auto* sin = reinterpret_cast<sockaddr_in*>(sa);
+      char text[INET_ADDRSTRLEN] = {0};
+      if (inet_ntop(AF_INET, &sin->sin_addr, text, sizeof(text)) == nullptr) continue;
+      std::string ip(text);
+      if (ip == "0.0.0.0" || ip.rfind("127.", 0) == 0 || ip.rfind("169.254.", 0) == 0) continue;
+      if (std::find(result.begin(), result.end(), ip) == result.end()) result.push_back(ip);
+    }
+  }
+  std::sort(result.begin(), result.end());
+  return result;
 }
 
 }  // namespace
@@ -91,26 +161,42 @@ bool AgentApp::CreateMainWindow(HINSTANCE instance) {
 }
 
 void AgentApp::ResolveLaunchConfig(const BootstrapConfig& boot) {
-  const std::string envUrl = Config::NormalizeServerUrl(GetEnvUtf8(L"ILOCK_SERVER_URL"));
-  const std::string bootUrl = Config::NormalizeServerUrl(boot.serverUrl);
-  const std::string stateUrl = Config::NormalizeServerUrl(StateString("serverUrl"));
-  if (!envUrl.empty()) {
-    serverUrl_ = envUrl;
-  } else if (!bootUrl.empty()) {
-    serverUrl_ = bootUrl;
+  std::vector<std::string> stateUrls =
+      state_.contains("serverUrls") ? UrlListFromJson(state_["serverUrls"]) : std::vector<std::string>();
+  if (stateUrls.empty() && !StateString("serverUrl").empty()) {
+    stateUrls = NormalizeUrlList({StateString("serverUrl")});
+  }
+  std::vector<std::string> envUrls = NormalizeUrlList({GetEnvUtf8(L"ILOCK_SERVER_URL")});
+  std::vector<std::string> bootUrls = NormalizeUrlList(boot.serverUrls);
+  if (bootUrls.empty()) bootUrls = NormalizeUrlList({boot.serverUrl});
+
+  std::vector<std::string> selected;
+  if (!envUrls.empty()) {
+    selected = envUrls;
+  } else if (!bootUrls.empty()) {
+    selected = bootUrls;
   } else {
-    serverUrl_ = stateUrl;
+    selected = stateUrls;
   }
 
-  if (!serverUrl_.empty() && stateUrl != serverUrl_) {
-    // Credentials are issued per server. A server URL from the environment or
-    // bootstrap.json belongs to a different server than the saved state, so
-    // the old device credentials are dropped and this hello registers again.
+  serverUrls_ = selected;
+  serverUrl_ = selected.empty() ? std::string() : selected.front();
+  if (!selected.empty()) {
+    // Credentials are valid for one server. If the selected address set has
+    // nothing in common with the one saved in state, the old device
+    // credentials are dropped and the next hello registers again. Adding or
+    // removing an alternate address of the same server keeps the identity.
     const bool hadCredentials = !StateString("deviceId").empty() || !StateString("deviceSecret").empty();
+    if (hadCredentials && !UrlListsOverlap(selected, stateUrls)) {
+      state_["deviceId"] = "";
+      state_["deviceSecret"] = "";
+      Log::Info("server URL set changed; cleared device credentials");
+    }
     state_["serverUrl"] = serverUrl_;
-    state_["deviceId"] = "";
-    state_["deviceSecret"] = "";
-    if (hadCredentials) Log::Info("server URL changed; cleared device credentials");
+    state_["serverUrls"] = UrlListToJson(serverUrls_);
+  } else {
+    state_["serverUrl"] = "";
+    state_["serverUrls"] = nlohmann::json::array();
   }
   if (!boot.deviceName.empty() && StateString("deviceName").empty()) {
     state_["deviceName"] = boot.deviceName;
@@ -190,7 +276,7 @@ void AgentApp::StopNetworkWatcher() {
 
 void AgentApp::CreateConnection() {
   connection_ = std::make_unique<Connection>(
-      serverUrl_, hello_,
+      serverUrls_, hello_,
       [this](Connection::State state, const std::string& error) {
         auto* message = new ConnStateMessage();
         message->state = state;
@@ -252,6 +338,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
     if (!state_.contains(key)) state_[key] = value;
   };
   ensureKey("serverUrl", "");
+  ensureKey("serverUrls", nlohmann::json::array());
   ensureKey("deviceId", "");
   ensureKey("deviceSecret", "");
   ensureKey("deviceName", "");
@@ -289,7 +376,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   SetTimer(hwnd_, TIMER_LOCK_PERIODIC, 5000, nullptr);
   SetTimer(hwnd_, TIMER_UI_WATCH, 500, nullptr);
 
-  if (serverUrl_.empty()) {
+  if (serverUrls_.empty()) {
     connState_ = Connection::State::Disconnected;
     connError_ = "尚未配置服务器地址";
   } else {
@@ -302,7 +389,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   // Repairs a taskbar left hidden by a previous crash; when the agent starts
   // locked, UpdateLockState's OnBecameLocked already hid it.
   if (!lockState_.locked) SetTaskbarHidden(false, true);
-  if (requestSettings || (serverUrl_.empty() && !lockState_.locked)) OpenSettings();
+  if (requestSettings || (serverUrls_.empty() && !lockState_.locked)) OpenSettings();
   UpdateTrayStatus();
   Log::Info("agent initialized; uiExe=" + WideToUtf8(paths_.uiExe.wstring()));
   return true;
@@ -361,6 +448,9 @@ nlohmann::json AgentApp::BuildHelloJson() {
   hello["os"] = windowsVersion_;
   hello["version"] = kAgentVersion;
   hello["messageAck"] = true;
+  // Every active adapter address (Wi-Fi, Ethernet, VPN/virtual). The server
+  // records these for display/diagnostics; device identity is unaffected.
+  hello["ips"] = LocalIPv4Addresses();
   hello["info"] = BuildInfoObject(hwnd_, host_);
   return hello;
 }
@@ -369,6 +459,8 @@ nlohmann::json AgentApp::BuildInfoJson() {
   nlohmann::json info = nlohmann::json::object();
   info["version"] = kAgentVersion;
   info["serverUrl"] = serverUrl_;
+  info["serverUrls"] = UrlListToJson(serverUrls_);
+  info["connectedServerUrl"] = ActiveServerUrl();
   info["connected"] = IsConnectedNow();
   info["deviceId"] = StateString("deviceId");
   info["hostname"] = host_.hostname;
@@ -383,6 +475,8 @@ nlohmann::json AgentApp::BuildConnJson() {
   conn["state"] = ConnStateName();
   conn["connected"] = IsConnectedNow();
   conn["serverUrl"] = serverUrl_;
+  conn["serverUrls"] = UrlListToJson(serverUrls_);
+  conn["connectedServerUrl"] = ActiveServerUrl();
   conn["error"] = connError_.empty() ? nlohmann::json(nullptr) : nlohmann::json(connError_);
   return conn;
 }
@@ -425,7 +519,7 @@ nlohmann::json AgentApp::PublicLockJson(const LockState& state) const {
 nlohmann::json AgentApp::BuildLockJson() { return PublicLockJson(lockState_); }
 
 std::string AgentApp::ConnStateName() const {
-  if (serverUrl_.empty()) return "unconfigured";
+  if (serverUrls_.empty()) return "unconfigured";
   switch (connState_) {
     case Connection::State::Connected:
       return "connected";
@@ -438,7 +532,12 @@ std::string AgentApp::ConnStateName() const {
 }
 
 bool AgentApp::IsConnectedNow() const {
-  return !serverUrl_.empty() && connState_ == Connection::State::Connected;
+  return !serverUrls_.empty() && connState_ == Connection::State::Connected;
+}
+
+std::string AgentApp::ActiveServerUrl() const {
+  if (!connection_ || !IsConnectedNow()) return std::string();
+  return connection_->currentUrl();
 }
 
 std::wstring AgentApp::TrayTitle() const {
@@ -529,38 +628,53 @@ void AgentApp::ApplyConnectionState(Connection::State state, const std::string& 
 }
 
 void AgentApp::ReconnectConnection() {
-  if (serverUrl_.empty() || !connection_) return;
+  if (serverUrls_.empty() || !connection_) return;
   ApplyConnectionState(Connection::State::Connecting, connError_, true);
   connection_->reconnectNow();
 }
 
-bool AgentApp::ConfigureServer(const std::string& rawServerUrl, nlohmann::json& result,
+bool AgentApp::ConfigureServer(const std::vector<std::string>& rawServerUrls, nlohmann::json& result,
                                std::string& error) {
-  const std::string url = Config::NormalizeServerUrl(rawServerUrl);
-  if (url.empty()) {
+  std::vector<std::string> urls;
+  for (const auto& raw : rawServerUrls) {
+    const std::string url = Config::NormalizeServerUrl(raw);
+    if (url.empty()) continue;
+    if (!StartsWithNoCase(url, "http://") && !StartsWithNoCase(url, "https://")) {
+      error = "服务器地址必须以 http:// 或 https:// 开头";
+      return false;
+    }
+    if (url.find_first_of(" \t\r\n") != std::string::npos) {
+      error = "服务器地址不能包含空白字符";
+      return false;
+    }
+    if (url.size() > 2048) {
+      error = "服务器地址过长";
+      return false;
+    }
+    if (std::find(urls.begin(), urls.end(), url) == urls.end()) {
+      if (urls.size() >= 32) {
+        error = "服务器地址数量过多（最多 32 个）";
+        return false;
+      }
+      urls.push_back(url);
+    }
+  }
+  if (urls.empty()) {
     error = "请输入服务器地址";
     return false;
   }
-  if (!StartsWithNoCase(url, "http://") && !StartsWithNoCase(url, "https://")) {
-    error = "服务器地址必须以 http:// 或 https:// 开头";
-    return false;
-  }
-  if (url.find_first_of(" \t\r\n") != std::string::npos) {
-    error = "服务器地址不能包含空白字符";
-    return false;
-  }
-  if (url.size() > 2048) {
-    error = "服务器地址过长";
-    return false;
-  }
 
-  const bool urlChanged = url != serverUrl_;
-  // Device credentials are issued by whichever server the client registered
-  // with. Any URL change invalidates them; the next hello registers again.
-  const bool clearCredentials = urlChanged;
+  const bool urlsChanged = urls != serverUrls_;
+  // Credentials are tied to the server that issued them. Keeping the set
+  // overlapping (adding/removing/reordering another address of the same
+  // server) preserves the device identity; switching to unrelated addresses
+  // drops the old credentials and registers again.
+  const bool clearCredentials = urlsChanged && !UrlListsOverlap(urls, serverUrls_);
 
-  serverUrl_ = url;
-  state_["serverUrl"] = url;
+  serverUrls_ = urls;
+  serverUrl_ = urls.front();
+  state_["serverUrl"] = serverUrl_;
+  state_["serverUrls"] = UrlListToJson(urls);
   if (clearCredentials) {
     state_["deviceId"] = "";
     state_["deviceSecret"] = "";
@@ -580,6 +694,7 @@ bool AgentApp::ConfigureServer(const std::string& rawServerUrl, nlohmann::json& 
     if (Config::ReadJsonFile(paths_.bootstrapFile, boot) && boot.is_object()) {
       bootstrapPresent = true;
       boot["serverUrl"] = serverUrl_;
+      boot["serverUrls"] = UrlListToJson(serverUrls_);
       // Older installers wrote an installation key; clients now register
       // automatically, so drop the obsolete field when rewriting.
       boot.erase("enrollmentKey");
@@ -603,10 +718,16 @@ bool AgentApp::ConfigureServer(const std::string& rawServerUrl, nlohmann::json& 
   ApplyConnectionState(Connection::State::Connecting, "", true);
   connection_->start();
 
-  Log::Info("server config set to " + serverUrl_ + (clearCredentials ? " (credentials reset)" : ""));
+  std::string joined;
+  for (const auto& url : serverUrls_) {
+    if (!joined.empty()) joined += ", ";
+    joined += url;
+  }
+  Log::Info("server config set to [" + joined + "]" + (clearCredentials ? " (credentials reset)" : ""));
   result = nlohmann::json::object();
   result["ok"] = true;
   result["serverUrl"] = serverUrl_;
+  result["serverUrls"] = UrlListToJson(serverUrls_);
   result["credentialsReset"] = clearCredentials;
   result["bootstrapUpdated"] = bootstrapPresent ? nlohmann::json(bootstrapUpdated) : nlohmann::json(nullptr);
   return true;
@@ -642,7 +763,12 @@ void AgentApp::HandleWelcome(const nlohmann::json& msg) {
 
 void AgentApp::ApplyServerConfig(const nlohmann::json& cfg, bool updateLock) {
   ServerConfig next;
-  if (cfg.contains("schedules") && cfg["schedules"].is_array()) next.schedules = cfg["schedules"];
+  if (cfg.contains("schedules") && cfg["schedules"].is_array()) {
+    // The server sends every schedule with its deviceIds; the offline cache
+    // must only contain the ones that apply to this machine, otherwise a
+    // device-bound schedule would lock unbound devices while offline.
+    next.schedules = schedule::SchedulesForDevice(cfg["schedules"], StateString("deviceId"));
+  }
   const std::string timezone = ju::String(cfg, "timezone", "");
   next.timezone = timezone.empty() ? "Asia/Shanghai" : timezone;
   next.lockNotice = ju::String(cfg, "lockNotice", "");
@@ -764,7 +890,16 @@ void AgentApp::HandleServerMessage(const nlohmann::json& msg) {
     const std::string reason = ju::String(msg, "reason", "");
     if (connection_) connection_->fail(reason.empty() ? "设备已被禁用" : reason);
   } else if (type == "ping") {
-    // Server keepalive; lastMessageAt is refreshed by the connection layer.
+    // The server updates last_seen only for application-level messages. Answer
+    // its ~6 s keepalive with a heartbeat so a healthy machine is not dropped
+    // when the admin configured an offline timeout close to our 15 s heartbeat
+    // interval.
+    if (connection_ && IsConnectedNow()) {
+      nlohmann::json heartbeat = nlohmann::json::object();
+      heartbeat["type"] = "heartbeat";
+      heartbeat["ts"] = NowMs();
+      connection_->send(heartbeat);
+    }
   } else if (type == "timeout") {
     ReconnectConnection();
   } else {
@@ -1227,7 +1362,7 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       break;
     case TIMER_NETWORK_RECONNECT:
       KillTimer(hwnd_, TIMER_NETWORK_RECONNECT);
-      if (connState_ != Connection::State::Connected && !serverUrl_.empty()) ReconnectConnection();
+      if (connState_ != Connection::State::Connected && !serverUrls_.empty()) ReconnectConnection();
       break;
     default:
       break;
@@ -1341,11 +1476,23 @@ LRESULT AgentApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     return 0;
   }
   if (msg == WM_APP_NETWORK_CHANGED) {
-    // Network interfaces can come up while the reconnect backoff is sleeping.
-    // Coalesce the burst of NotifyIpInterfaceChange callbacks, then retry now.
-    if (!quitting_ && connState_ != Connection::State::Connected && hwnd_ != nullptr) {
-      KillTimer(hwnd_, TIMER_NETWORK_RECONNECT);
-      SetTimer(hwnd_, TIMER_NETWORK_RECONNECT, 200, nullptr);
+    if (!quitting_ && hwnd_ != nullptr) {
+      // Keep the hello snapshot current so the next connection reports the
+      // new adapter addresses. While connected, push the list immediately so
+      // the server does not have to wait for a reconnect to learn about it.
+      UpdateHelloStore();
+      if (IsConnectedNow() && connection_) {
+        nlohmann::json update = nlohmann::json::object();
+        update["type"] = "ips";
+        update["ips"] = LocalIPv4Addresses();
+        connection_->send(update);
+      }
+      // Network interfaces can come up while the reconnect backoff is sleeping.
+      // Coalesce the burst of NotifyIpInterfaceChange callbacks, then retry now.
+      if (connState_ != Connection::State::Connected) {
+        KillTimer(hwnd_, TIMER_NETWORK_RECONNECT);
+        SetTimer(hwnd_, TIMER_NETWORK_RECONNECT, 200, nullptr);
+      }
     }
     return 0;
   }

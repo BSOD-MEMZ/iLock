@@ -529,6 +529,36 @@ ZonedParts ZonedPartsFor(int64_t ms, const std::string& timeZone) {
   return PartsFromSystemTime(local);
 }
 
+nlohmann::json SchedulesForDevice(const nlohmann::json& schedules, const std::string& deviceId) {
+  nlohmann::json out = nlohmann::json::array();
+  if (!schedules.is_array()) return out;
+  for (const auto& raw : schedules) {
+    if (!raw.is_object()) continue;
+    bool applies = true;
+    auto it = raw.find("deviceIds");
+    if (it != raw.end() && it->is_array() && !it->empty()) {
+      applies = false;
+      if (!deviceId.empty()) {
+        for (const auto& id : *it) {
+          if (id.is_string()) {
+            if (id.get<std::string>() == deviceId) {
+              applies = true;
+              break;
+            }
+          } else if (id.is_number_integer()) {
+            if (NumberToString(id.get<double>()) == deviceId) {
+              applies = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (applies) out.push_back(raw);
+  }
+  return out;
+}
+
 bool AnyScheduleActive(const nlohmann::json& schedules, int64_t nowMs, const std::string& timeZone) {
   auto list = Prepare(schedules);
   if (list.empty()) return false;

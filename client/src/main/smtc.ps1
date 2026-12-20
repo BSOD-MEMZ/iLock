@@ -139,21 +139,15 @@ function Get-MetadataInfo {
   $album = [string]$props.AlbumTitle
   $track = [int]$props.TrackNumber
   $signature = "$title`n$artist`n$album`n$track"
-  $bytes = $null
-  $artError = $false
-  try {
-    $bytes = Read-Thumbnail $props.Thumbnail
-  } catch {
-    $artError = $true
-  }
+  $thumbnail = $null
+  try { $thumbnail = $props.Thumbnail } catch {}
   return [pscustomobject]@{
     Title = $title
     Artist = $artist
     Album = $album
     TrackNumber = $track
     Signature = $signature
-    Thumbnail = $bytes
-    ThumbnailError = $artError
+    Thumbnail = $thumbnail
   }
 }
 
@@ -230,15 +224,27 @@ function Get-SessionSnapshot {
     $fresh = Get-MetadataInfo $session
     if ($null -ne $fresh) {
       $changed = ($null -eq $meta) -or ($meta.Signature -ne $fresh.Signature)
+      # Reading the thumbnail is the expensive part of a metadata refresh.
+      # Only fetch it when the track changed or when the previous attempt did
+      # not produce art (some players publish the thumbnail a moment later);
+      # re-reading unchanged artwork every 1.2 s wastes CPU in the poller.
+      $needArt = $changed -or ($null -ne $meta -and $null -eq $meta.ArtHash)
       $artBytes = $null
-      if ($null -ne $fresh.Thumbnail -and $fresh.Thumbnail.Length -gt 0) { $artBytes = $fresh.Thumbnail }
+      $artError = $false
+      if ($needArt -and $null -ne $fresh.Thumbnail) {
+        try {
+          $artBytes = Read-Thumbnail $fresh.Thumbnail
+        } catch {
+          $artError = $true
+        }
+      }
       $artChanged = $false
       if ($changed) {
         $artHash = $null
         if ($null -ne $meta) { $artHash = $meta.ArtHash }
         if ($null -ne $artBytes) {
           $artHash = Get-BytesHash $artBytes
-        } elseif (-not $fresh.ThumbnailError) {
+        } elseif (-not $artError) {
           $artHash = $null
         }
         $meta = [pscustomobject]@{
@@ -342,6 +348,10 @@ function Invoke-PollLoop {
     if ($null -ne $parent) {
       try { if ($parent.HasExited) { break } } catch { break }
     }
+    # Poll fast only while something is actually playing. With no sessions the
+    # lock screen only needs to notice a player starting within ~2 s; polling
+    # WinRT every 400 ms in that state burns CPU on low-end classroom PCs.
+    $nextSleepMs = 2000
     try {
       $manager = Get-Manager
       $entries = @(Get-KeyedSessions $manager)
@@ -376,6 +386,12 @@ function Invoke-PollLoop {
         sessions = $sessions.ToArray()
         currentId = $currentId
       }
+      if ($sessions.Count -gt 0) {
+        $nextSleepMs = 1000
+        foreach ($item in $sessions) {
+          if ($null -ne $item -and [bool]$item.playing) { $nextSleepMs = 400; break }
+        }
+      }
       $json = $snapshot | ConvertTo-Json -Compress -Depth 12
       Write-State $snapshot $json
     } catch {
@@ -387,7 +403,7 @@ function Invoke-PollLoop {
       } catch {}
     }
     $tick++
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds $nextSleepMs
   }
 }
 

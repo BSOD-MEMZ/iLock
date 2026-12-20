@@ -1,0 +1,38 @@
+{
+  "exe": "C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-real-agent-1n6v2un2\\iLockAgent.exe",
+  "device_id": "dO42sCEo65z",
+  "welcome_online": true,
+  "idle": {
+    "available": true,
+    "duration_s": 9.65,
+    "avg_cpu_pct": 0.32,
+    "peak_cpu_pct": 6.16,
+    "peak_rss_mb": 12.36,
+    "final_rss_mb": 12.36,
+    "peak_private_mb": 2.77,
+    "samples": 20
+  },
+  "streaming": {
+    "available": true,
+    "duration_s": 9.65,
+    "avg_cpu_pct": 1.13,
+    "peak_cpu_pct": 6.16,
+    "peak_rss_mb": 20.55,
+    "final_rss_mb": 12.64,
+    "peak_private_mb": 2.95,
+    "samples": 20
+  },
+  "frames_received": 8,
+  "frame_bytes_total": 167824,
+  "frame_count": 8,
+  "server": {
+    "available": true,
+    "duration_s": 26.37,
+    "avg_cpu_pct": 0.47,
+    "peak_cpu_pct": 21.47,
+    "peak_rss_mb": 54.84,
+    "final_rss_mb": 54.84,
+    "peak_private_mb": 40.25,
+    "samples": 53
+  }
+}

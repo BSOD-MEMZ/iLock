@@ -311,6 +311,7 @@ def test_password_unlock_flow(server):
     # Wrong password rejected
     dev = Device(server, machine_id="M2")
     dev.ws.recv_until(lambda m: m["type"] == "lock")
+    _lock_device(server, headers, dev)
     dev.ws.send({"type": "unlock:attempt", "requestId": "r1", "password": "0000"})
     res = dev.ws.recv_until(lambda m: m["type"] == "unlock:result")
     assert res["ok"] is False and res["requestId"] == "r1"
@@ -364,6 +365,7 @@ def test_unlock_request_notifies_admin_and_rate_limits(server):
     headers, _ = api_login(server)
     dev = _enroll(server)
     dev.ws.recv_until(lambda m: m["type"] == "lock")
+    _lock_device(server, headers, dev)
     dev.ws.send({"type": "unlock:request", "requestId": "req-1"})
     res = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:result" and m["requestId"] == "req-1")
     assert res["ok"] is True
@@ -796,10 +798,13 @@ def test_install_scripts(server):
     assert "iLockAgent.exe" in ps.text and "iLockClient.exe" in ps.text
     assert "Set-ItemProperty -Path $runKey -Name 'iLockAgent'" in ps.text
     # The bootstrap only records the server URL; no key is written or exported.
-    assert "$bootstrap = @{ serverUrl = $server }" in ps.text
+    assert "$bootstrap = @{ serverUrl = $server; serverUrls = $servers }" in ps.text
+    assert "[string[]]$servers = @(" in ps.text
     assert "enrollKey" not in ps.text and "enrollmentKey" not in ps.text
     assert env["psCommand"].startswith("irm ") and env["cmdCommand"].startswith("powershell")
     assert env["serverUrl"] == server.base
+    assert env["serverUrls"][0] == server.base
+    assert all(u.startswith("http://") or u.startswith("https://") for u in env["serverUrls"])
     cmd = httpx.get(f"{server.base}/install.cmd")
     assert cmd.status_code == 200 and "@echo off" in cmd.text
     r = httpx.get(f"{server.base}/download/client")
@@ -924,6 +929,33 @@ def test_lock_tamper_detection(server):
     assert found and found[0]["severity"] == "danger"
 
 
+def test_lock_tamper_detected_without_another_report(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, machine_id="TAMPER-SINGLE-REPORT")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    httpx.post(f"{server.base}/api/devices/command", headers=headers,
+               json={"action": "lock", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "lock" and m["state"]["locked"] is True)
+    # The (tampered) device reports its mismatching state immediately, inside
+    # the 18 s grace window, and never reports again.
+    dev.ws.send({"type": "state", "locked": False, "reason": "none"})
+    time.sleep(0.5)
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert not [e for e in st["events"] if e["type"] == "lock_tamper"]
+    # Once the grace window is over the ticker must notice the stale mismatch.
+    server.app.state.rt._lock_state_since[dev.id] = time.monotonic() - 30
+    found = None
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+        found = [e for e in st["events"] if e["type"] == "lock_tamper"]
+        if found:
+            break
+        time.sleep(0.1)
+    assert found and found[0]["severity"] == "danger"
+
+
 def test_static_web_served(server):
     r = httpx.get(f"{server.base}/")
     assert r.status_code == 200 and "ok" in r.text
@@ -973,3 +1005,178 @@ def test_timezone_setting_affects_schedule(server):
     assert r.status_code == 200
     cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and m["config"]["timezone"] == "Asia/Tokyo")
     assert cfg["config"]["timezone"] == "Asia/Tokyo"
+
+
+def test_device_reports_all_local_ips(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = Device(server, name="多网卡学生机", machine_id="MULTI-NIC-1", extra={
+        "ips": ["192.168.1.20", "10.20.30.40", "127.0.0.1", "169.254.1.2", "not-an-ip", "192.168.1.20"],
+    })
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    device = next(d for d in st["devices"] if d["id"] == dev.id)
+    assert device["localIps"] == ["192.168.1.20", "10.20.30.40"]
+    # Adapter changes are reported while the WebSocket stays connected.
+    dev.ws.send({"type": "ips", "ips": ["192.168.1.21", "172.16.5.6"]})
+    updated = None
+    deadline = time.time() + 4
+    while time.time() < deadline:
+        st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+        updated = next(d for d in st["devices"] if d["id"] == dev.id)
+        if updated["localIps"] == ["192.168.1.21", "172.16.5.6"]:
+            break
+        time.sleep(0.1)
+    assert updated["localIps"] == ["192.168.1.21", "172.16.5.6"]
+    # The reported addresses are informational: identity is still the device id.
+    assert updated["id"] == dev.id
+    assert updated["machineId"] == "MULTI-NIC-1"
+
+
+def test_reconnect_from_changed_ip_keeps_identity(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = Device(server, name="换网卡学生机", machine_id="CHANGED-IP-1", extra={
+        "ips": ["192.168.1.20", "10.0.0.5"],
+    })
+    old_id, secret = dev.id, dev.secret
+    assert dev.welcome.get("secret")
+    dev.close()
+    time.sleep(0.3)
+    # Same credentials from a different adapter/address: still the same device.
+    dev2 = Device(server, name="换网卡学生机", machine_id="CHANGED-IP-1", device_id=old_id,
+                  secret=secret, extra={"ips": ["10.0.0.99"]})
+    assert dev2.id == old_id
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    devices = [d for d in st["devices"] if d["id"] == old_id]
+    assert len(devices) == 1
+    assert devices[0]["localIps"] == ["10.0.0.99"]
+    assert len(st["devices"]) == 1
+
+
+def test_settings_update_is_atomic(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    before = httpx.get(f"{server.base}/api/state", headers=headers).json()["settings"]
+    # One valid field followed by an invalid one: nothing may be saved.
+    r = httpx.put(f"{server.base}/api/settings", headers=headers,
+                  json={"lockNotice": "不应保存", "unlockDurationMinutes": 0})
+    assert r.status_code == 400
+    after = httpx.get(f"{server.base}/api/state", headers=headers).json()["settings"]
+    assert after["lockNotice"] == before["lockNotice"]
+    assert after["unlockDurationMinutes"] == before["unlockDurationMinutes"]
+    # The offline timeout must stay well above the agents' 15 s heartbeat.
+    assert httpx.put(f"{server.base}/api/settings", headers=headers,
+                     json={"offlineTimeoutSeconds": 10}).status_code == 400
+    assert httpx.put(f"{server.base}/api/settings", headers=headers,
+                     json={"offlineTimeoutSeconds": 20}).status_code == 200
+
+
+def test_screen_stream_resumes_after_device_reconnect(server):
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    dev = _enroll(server, machine_id="SCREEN-RESUME")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    admin = WsClient(server, f"/ws/admin?token={token}")
+    admin.recv_until(lambda m: m["type"] == "ready")
+    admin.send({"type": "screen:subscribe", "deviceIds": [dev.id]})
+    dev.ws.recv_until(lambda m: m["type"] == "screen:start")
+    dev.ws.send({"type": "screen", "jpeg": "aGVsbG8=", "w": 480, "h": 270, "ts": iso(utcnow())})
+    frame = admin.recv_until(lambda m: m["type"] == "screen")
+    assert frame["deviceId"] == dev.id
+    device_id, secret = dev.id, dev.secret
+    dev.close()
+    time.sleep(0.3)
+    # The admin keeps the device selected while its WebSocket reconnects.
+    dev2 = Device(server, name="学生机A", machine_id="SCREEN-RESUME", device_id=device_id, secret=secret)
+    dev2.ws.recv_until(lambda m: m["type"] == "screen:start", timeout=5)
+    # Re-sending subscribe (as the admin UI does when the device comes online)
+    # must not be needed, but must also not break the resumed stream.
+    admin.send({"type": "screen:subscribe", "deviceIds": [device_id]})
+    dev2.ws.send({"type": "screen", "jpeg": "d29ybGQ=", "w": 480, "h": 270, "ts": iso(utcnow())})
+    frame = admin.recv_until(lambda m: m["type"] == "screen" and m["jpeg"] == "d29ybGQ=")
+    assert frame["deviceId"] == device_id
+    admin.send({"type": "screen:unsubscribe", "deviceIds": [device_id]})
+    dev2.ws.recv_until(lambda m: m["type"] == "screen:stop")
+    admin.close()
+
+
+def test_disable_does_not_emit_offline_alarm(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, machine_id="DISABLE-ALARM")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    r = httpx.patch(f"{server.base}/api/devices/{dev.id}", headers=headers, json={"disabled": True})
+    assert r.status_code == 200
+    dev.ws.recv_until(lambda m: m["type"] == "blocked")
+    time.sleep(0.4)
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    related = [e["type"] for e in st["events"] if e["deviceId"] == dev.id]
+    assert "device_disabled" in related
+    assert "device_offline" not in related
+
+
+def test_unlock_request_requires_locked_device(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, machine_id="REQUEST-UNLOCKED")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    dev.ws.send({"type": "unlock:request", "requestId": "not-locked", "reason": "测试"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:request:result"
+                            and m["requestId"] == "not-locked")
+    assert res["ok"] is False
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert not [e for e in st["events"] if e["type"] == "unlock_request" and e["deviceId"] == dev.id]
+
+
+def test_password_unlock_requires_locked_device(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "2468"})
+    dev = _enroll(server, machine_id="PW-UNLOCK-UNLOCKED")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    dev.ws.send({"type": "unlock:attempt", "requestId": "not-locked-pw", "password": "2468"})
+    res = dev.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == "not-locked-pw")
+    assert res["ok"] is False and "未处于锁定" in res["error"]
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["devices"][0]["lock"]["locked"] is False
+    assert not [e for e in st["events"] if e["type"] == "password_unlock"]
+
+
+def test_unlock_throttle_survives_reconnect(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "2468"})
+    dev = _enroll(server, machine_id="THROTTLE-RECONNECT")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    for i in range(8):
+        dev.ws.send({"type": "unlock:attempt", "requestId": f"t{i}", "password": "0000"})
+        res = dev.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == f"t{i}")
+        assert res["ok"] is False
+    device_id, secret = dev.id, dev.secret
+    dev.close()
+    time.sleep(0.3)
+    dev2 = Device(server, name="学生机A", machine_id="THROTTLE-RECONNECT", device_id=device_id, secret=secret)
+    dev2.ws.send({"type": "unlock:attempt", "requestId": "after-reconnect", "password": "2468"})
+    res = dev2.ws.recv_until(lambda m: m["type"] == "unlock:result" and m["requestId"] == "after-reconnect")
+    assert res["ok"] is False and "频繁" in res["error"]
+
+
+def test_client_config_carries_schedule_device_bindings(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, machine_id="CONFIG-BINDINGS")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    r = httpx.post(f"{server.base}/api/schedules", headers=headers,
+                   json={"name": "只锁自己", "days": [1, 2, 3, 4, 5, 6, 7],
+                         "startTime": "00:00", "endTime": "23:59", "enabled": True,
+                         "deviceIds": [dev.id]})
+    assert r.status_code == 200, r.text
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and len(m["config"]["schedules"]) == 1)
+    assert cfg["config"]["schedules"][0]["deviceIds"] == [dev.id]
+    r = httpx.post(f"{server.base}/api/schedules", headers=headers,
+                   json={"name": "全局", "days": [1, 2, 3, 4, 5, 6, 7],
+                         "startTime": "00:00", "endTime": "23:59", "enabled": True})
+    assert r.status_code == 200
+    cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and len(m["config"]["schedules"]) == 2)
+    global_entry = next(s for s in cfg["config"]["schedules"] if s["name"] == "全局")
+    assert global_entry["deviceIds"] is None

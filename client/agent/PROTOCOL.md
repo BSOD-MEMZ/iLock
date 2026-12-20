@@ -24,8 +24,8 @@ Everything below is JSON, UTF-8, one object per line (`\n` terminated).
 Push/update events use a top-level `type`:
 
 ```json
-{"type":"info","data":{"version":"0.1.0","serverUrl":"http://…","connected":true,"deviceId":"…","hostname":"…","username":"…","isDev":false,"locked":true}}
-{"type":"conn","data":{"state":"connected","connected":true,"serverUrl":"http://…","error":null}}
+{"type":"info","data":{"version":"0.1.0","serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","connected":true,"deviceId":"…","hostname":"…","username":"…","isDev":false,"locked":true}}
+{"type":"conn","data":{"state":"connected","connected":true,"serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","error":null}}
 {"type":"lock","data":{"locked":true,"source":"schedule","scheduleName":"晚自习","scheduleEnd":"…","scheduleId":3,"override":null,"overrideUntil":null,"nextChangeAt":"…","nextLocked":false,"licenseNotice":"…","schoolName":"…","lockPersonalization":false,"globalWallpaper":null,"serverConfigSynced":true,"scheduleActive":true}}
 {"type":"config","data":{"unlockEnabled":true,"unlockDurationMinutes":15,"unlockPinLength":6}}
 {"type":"prefs","data":{ }}
@@ -107,7 +107,7 @@ when its last reported window state had no settings/message windows.
 | `toasts.list` | `{}` | array |
 | `toasts.clear` | `{}` | `{ok:true}` |
 | `connection.reconnect` | `{}` | `{ok:true}` (error if no server URL) |
-| `connection.set-server` | `{serverUrl}` | `{ok, serverUrl, credentialsReset, bootstrapUpdated}` — updates proxy config and reconnects immediately; a changed URL clears device credentials so the next hello registers again |
+| `connection.set-server` | `{serverUrls:[…]}` (legacy `{serverUrl}` accepted) | `{ok, serverUrl, serverUrls, credentialsReset, bootstrapUpdated}` — saves the ordered address list, updates `state.json`/`bootstrap.json` and reconnects immediately; an address-list change that still shares an address with the old list keeps device credentials, while switching to an unrelated address set clears them |
 | `system.shutdown` | `{}` | `{ok, error?}` |
 | `system.restart` | `{}` | `{ok, error?}` |
 
@@ -181,18 +181,34 @@ Electron is never started by an administrator opening the monitor view.
 
 `%APPDATA%\iLockClient`:
 
-- `state.json`: preserve and update `serverUrl`, `deviceId`, `deviceSecret`,
-  `deviceName`, `lastScheduleCache`, `messageCache`, `localUnlock` — keep
-  unknown keys when rewriting. A legacy `enrollmentKey` is ignored and removed
-  on startup; a changed `serverUrl` clears `deviceId`/`deviceSecret`.
+- `state.json`: preserve and update `serverUrl` (primary), `serverUrls` (ordered
+  fallback list), `deviceId`, `deviceSecret`, `deviceName`,
+  `lastScheduleCache`, `messageCache`, `localUnlock` — keep unknown keys when
+  rewriting. A legacy `enrollmentKey` is ignored and removed on startup; a
+  changed `serverUrls` set with no address in common with the old set clears
+  `deviceId`/`deviceSecret`.
 - `prefs.json`: the complete preferences object (opaque to the agent except
   `alwaysOnTop` and `keepFocus`).
 - `device.json`: stable `machineId`.
 - `client.log`.
 
-`bootstrap.json` (next to `iLockAgent.exe`) supplies `serverUrl` and an optional
-`deviceName`. A legacy `enrollmentKey` is ignored; `connection.set-server`
-best-effort updates `serverUrl` in an existing bootstrap file (dropping the
-obsolete key) while preserving other fields. Registrations need no key: the
-server matches devices by credentials or `machineId` and issues a new secret
-when needed. `ILOCK_ENROLLMENT_KEY` is no longer read.
+`bootstrap.json` (next to `iLockAgent.exe`) supplies `serverUrl` and/or an
+ordered `serverUrls` list, plus an optional `deviceName`. The agent tries the
+addresses in order; an address that fails is skipped immediately and the retry
+backoff only starts after every address failed. All addresses are expected to
+point at the same server (same data). A legacy `enrollmentKey` is ignored;
+`connection.set-server` best-effort writes `serverUrl`/`serverUrls` in an
+existing bootstrap file (dropping the obsolete key) while preserving other
+fields. Registrations need no key: the server matches devices by credentials or
+`machineId` and issues a new secret when needed. `ILOCK_ENROLLMENT_KEY` is no
+longer read.
+
+## Server connection
+
+The agent's `hello` includes `ips`: every active non-loopback IPv4 adapter
+address (Wi-Fi, Ethernet, virtual adapters). The server stores it with the
+device and displays it as the device's "local IPs"; device identity remains the
+server-issued `deviceId`/`deviceSecret` (or `machineId` for re-enrollment), so
+an IP change does not create or lose a device. While connected, an adapter
+change makes the agent send `{"type":"ips","ips":["…"]}` and the server updates
+the device record.

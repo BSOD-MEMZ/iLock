@@ -1,0 +1,151 @@
+{
+  "processes_at_start": [
+    {
+      "Id": 8000,
+      "Name": "electron.exe",
+      "CommandLine": "D:\\Dev\\iLock\\client\\node_modules\\electron\\dist\\electron.exe C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-perf-xah2iwex --no-sandbox",
+      "WorkingSet64": 118034432,
+      "CPU": 1.078125
+    },
+    {
+      "Id": 12064,
+      "Name": "electron.exe",
+      "CommandLine": "\"D:\\Dev\\iLock\\client\\node_modules\\electron\\dist\\electron.exe\" --type=gpu-process --gpu-recent-crash-count=0 --no-sandbox --user-data-dir=\"C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-data-j3duomsa\" --gpu-preferences=WAAAAAAAAADgAAAEAAAAAAAAAAAAAGAAQAAAAAAAAAADAAAAAAAAADgAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAoAAAAAAAAAAgAAAAAAAAAEAAAAAIAAAABAAAAAAAAAAgAAAAAAAAACAAAAAAAAAA= --field-trial-handle=1944,i,18234491746169270934,134565425249853874,262144 --enable-features=AllowWindowCaptureExclusionInRemoteSessions,PdfUseShowSaveFilePicker --disable-features=DropInputEventsWhilePaintHolding,HardwareMediaKeyHandling,LocalNetworkAccessChecks,NetworkServiceSandbox,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TraceSiteInstanceGetProcessCreation --variations-seed-version --pseudonymization-salt-handle=1948,i,11165693915681532550,17379637622251140857,4 --trace-process-track-uuid=3190708988185955192 --mojo-platform-channel-handle=1928 /prefetch:2",
+      "WorkingSet64": 174120960,
+      "CPU": 0.65625
+    },
+    {
+      "Id": 12988,
+      "Name": "electron.exe",
+      "CommandLine": "\"D:\\Dev\\iLock\\client\\node_modules\\electron\\dist\\electron.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=zh-CN --service-sandbox-type=none --no-sandbox --user-data-dir=\"C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-data-j3duomsa\" --field-trial-handle=1944,i,18234491746169270934,134565425249853874,262144 --enable-features=AllowWindowCaptureExclusionInRemoteSessions,PdfUseShowSaveFilePicker --disable-features=DropInputEventsWhilePaintHolding,HardwareMediaKeyHandling,LocalNetworkAccessChecks,NetworkServiceSandbox,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TraceSiteInstanceGetProcessCreation --variations-seed-version --pseudonymization-salt-handle=1948,i,11165693915681532550,17379637622251140857,4 --trace-process-track-uuid=3190708989122997041 --mojo-platform-channel-handle=2260 /prefetch:3",
+      "WorkingSet64": 46338048,
+      "CPU": 0
+    },
+    {
+      "Id": 16600,
+      "Name": "powershell.exe",
+      "CommandLine": "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-data-j3duomsa\\smtc-helper.ps1 -Mode poll -ParentPid 8000",
+      "WorkingSet64": 199172096,
+      "CPU": 1.046875
+    },
+    {
+      "Id": 21832,
+      "Name": "conhost.exe",
+      "CommandLine": "\\??\\C:\\Windows\\system32\\conhost.exe 0x4",
+      "WorkingSet64": 8056832,
+      "CPU": 0.015625
+    },
+    {
+      "Id": 12272,
+      "Name": "electron.exe",
+      "CommandLine": "\"D:\\Dev\\iLock\\client\\node_modules\\electron\\dist\\electron.exe\" --type=renderer --user-data-dir=\"C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-data-j3duomsa\" --app-user-model-id=iLock.Client --app-path=\"C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-perf-xah2iwex\" --enable-sandbox --no-sandbox --allow-file-access-from-files --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=5 --launch-time-ticks=1267848303714 --field-trial-handle=1944,i,18234491746169270934,134565425249853874,262144 --enable-features=AllowWindowCaptureExclusionInRemoteSessions,PdfUseShowSaveFilePicker --disable-features=DropInputEventsWhilePaintHolding,HardwareMediaKeyHandling,LocalNetworkAccessChecks,NetworkServiceSandbox,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TraceSiteInstanceGetProcessCreation --variations-seed-version --pseudonymization-salt-handle=1948,i,11165693915681532550,17379637622251140857,4 --trace-process-track-uuid=3190708990997080739 --mojo-platform-channel-handle=3244 --ilock-page=lock /prefetch:1",
+      "WorkingSet64": 128737280,
+      "CPU": 0.796875
+    }
+  ],
+  "sample": {
+    "available": true,
+    "duration_s": 11.64,
+    "avg_cpu_pct": 3.76,
+    "peak_cpu_pct": 12.45,
+    "peak_rss_mb": 637.63,
+    "final_rss_mb": 627.15,
+    "peak_private_mb": 443.88,
+    "samples": 24
+  },
+  "processes_at_end": [
+    {
+      "Id": 8000,
+      "Name": "electron.exe",
+      "CommandLine": "D:\\Dev\\iLock\\client\\node_modules\\electron\\dist\\electron.exe C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-perf-xah2iwex --no-sandbox",
+      "WorkingSet64": 117907456,
+      "CPU": 1.25
+    },
+    {
+      "Id": 12064,
+      "Name": "electron.exe",
+      "CommandLine": "\"D:\\Dev\\iLock\\client\\node_modules\\electron\\dist\\electron.exe\" --type=gpu-process --gpu-recent-crash-count=0 --no-sandbox --user-data-dir=\"C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-data-j3duomsa\" --gpu-preferences=WAAAAAAAAADgAAAEAAAAAAAAAAAAAGAAQAAAAAAAAAADAAAAAAAAADgAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAKAAAAAAAAAAoAAAAAAAAAAgAAAAAAAAAEAAAAAIAAAABAAAAAAAAAAgAAAAAAAAACAAAAAAAAAA= --field-trial-handle=1944,i,18234491746169270934,134565425249853874,262144 --enable-features=AllowWindowCaptureExclusionInRemoteSessions,PdfUseShowSaveFilePicker --disable-features=DropInputEventsWhilePaintHolding,HardwareMediaKeyHandling,LocalNetworkAccessChecks,NetworkServiceSandbox,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TraceSiteInstanceGetProcessCreation --variations-seed-version --pseudonymization-salt-handle=1948,i,11165693915681532550,17379637622251140857,4 --trace-process-track-uuid=3190708988185955192 --mojo-platform-channel-handle=1928 /prefetch:2",
+      "WorkingSet64": 166486016,
+      "CPU": 0.6875
+    },
+    {
+      "Id": 12988,
+      "Name": "electron.exe",
+      "CommandLine": "\"D:\\Dev\\iLock\\client\\node_modules\\electron\\dist\\electron.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=zh-CN --service-sandbox-type=none --no-sandbox --user-data-dir=\"C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-data-j3duomsa\" --field-trial-handle=1944,i,18234491746169270934,134565425249853874,262144 --enable-features=AllowWindowCaptureExclusionInRemoteSessions,PdfUseShowSaveFilePicker --disable-features=DropInputEventsWhilePaintHolding,HardwareMediaKeyHandling,LocalNetworkAccessChecks,NetworkServiceSandbox,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TraceSiteInstanceGetProcessCreation --variations-seed-version --pseudonymization-salt-handle=1948,i,11165693915681532550,17379637622251140857,4 --trace-process-track-uuid=3190708989122997041 --mojo-platform-channel-handle=2260 /prefetch:3",
+      "WorkingSet64": 46338048,
+      "CPU": 0
+    },
+    {
+      "Id": 16600,
+      "Name": "powershell.exe",
+      "CommandLine": "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-data-j3duomsa\\smtc-helper.ps1 -Mode poll -ParentPid 8000",
+      "WorkingSet64": 196939776,
+      "CPU": 1.171875
+    },
+    {
+      "Id": 21832,
+      "Name": "conhost.exe",
+      "CommandLine": "\\??\\C:\\Windows\\system32\\conhost.exe 0x4",
+      "WorkingSet64": 8056832,
+      "CPU": 0.015625
+    },
+    {
+      "Id": 12272,
+      "Name": "electron.exe",
+      "CommandLine": "\"D:\\Dev\\iLock\\client\\node_modules\\electron\\dist\\electron.exe\" --type=renderer --user-data-dir=\"C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-data-j3duomsa\" --app-user-model-id=iLock.Client --app-path=\"C:\\Users\\Miku\\AppData\\Local\\Temp\\ilock-ui-perf-xah2iwex\" --enable-sandbox --no-sandbox --allow-file-access-from-files --video-capture-use-gpu-memory-buffer --lang=zh-CN --device-scale-factor=1 --num-raster-threads=4 --enable-main-frame-before-activation --renderer-client-id=5 --launch-time-ticks=1267848303714 --field-trial-handle=1944,i,18234491746169270934,134565425249853874,262144 --enable-features=AllowWindowCaptureExclusionInRemoteSessions,PdfUseShowSaveFilePicker --disable-features=DropInputEventsWhilePaintHolding,HardwareMediaKeyHandling,LocalNetworkAccessChecks,NetworkServiceSandbox,ScreenAIOCREnabled,SpareRendererForSitePerProcess,TraceSiteInstanceGetProcessCreation --variations-seed-version --pseudonymization-salt-handle=1948,i,11165693915681532550,17379637622251140857,4 --trace-process-track-uuid=3190708990997080739 --mojo-platform-channel-handle=3244 --ilock-page=lock /prefetch:1",
+      "WorkingSet64": 130043904,
+      "CPU": 0.90625
+    }
+  ],
+  "per_process": [
+    {
+      "id": 8000,
+      "role": "main",
+      "name": "electron.exe",
+      "cpu_seconds": 0.172,
+      "cpu_pct_of_core": 1.4,
+      "rss_mb": 112.4
+    },
+    {
+      "id": 16600,
+      "role": "powershell-helper",
+      "name": "powershell.exe",
+      "cpu_seconds": 0.125,
+      "cpu_pct_of_core": 1.0,
+      "rss_mb": 187.8
+    },
+    {
+      "id": 12272,
+      "role": "renderer",
+      "name": "electron.exe",
+      "cpu_seconds": 0.109,
+      "cpu_pct_of_core": 0.9,
+      "rss_mb": 124.0
+    },
+    {
+      "id": 12064,
+      "role": "gpu-process",
+      "name": "electron.exe",
+      "cpu_seconds": 0.031,
+      "cpu_pct_of_core": 0.3,
+      "rss_mb": 158.8
+    },
+    {
+      "id": 12988,
+      "role": "utility",
+      "name": "electron.exe",
+      "cpu_seconds": 0.0,
+      "cpu_pct_of_core": 0.0,
+      "rss_mb": 44.2
+    },
+    {
+      "id": 21832,
+      "role": "conhost.exe",
+      "name": "conhost.exe",
+      "cpu_seconds": 0.0,
+      "cpu_pct_of_core": 0.0,
+      "rss_mb": 7.7
+    }
+  ],
+  "electron_log_tail": "\n"
+}

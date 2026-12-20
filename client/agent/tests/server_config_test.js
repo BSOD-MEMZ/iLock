@@ -103,7 +103,7 @@ function rpc(client, id, method, params) {
   return client.waitFor((m) => m.type === 'rpc-result' && m.id === id, 6000, method);
 }
 
-function startMockServer(deviceId, secret) {
+function startMockServer(deviceId, secret, schedules) {
   const server = new MiniWsServer();
   server.hellos = [];
   server.on('connection', (conn) => {
@@ -122,7 +122,7 @@ function startMockServer(deviceId, secret) {
         serverTime: new Date().toISOString(),
         state: { locked: false, source: 'none', scheduleId: null, scheduleName: null,
           scheduleEnd: null, override: null, overrideUntil: null, nextChangeAt: null, nextLocked: null },
-        config: { schedules: [], timezone: 'Asia/Shanghai', lockNotice: 'Notice', schoolName: 'Test School',
+        config: { schedules: schedules || [], timezone: 'Asia/Shanghai', lockNotice: 'Notice', schoolName: 'Test School',
           webMonitor: { enabled: false, patterns: [] }, unlockEnabled: true,
           unlockDurationMinutes: 15, serverTime: new Date().toISOString() },
       });
@@ -149,7 +149,11 @@ async function main() {
     localUnlock: null, unlockedUntil: 0, unknownKeepMe: 'yes',
   }, null, 2));
 
-  const server1 = startMockServer('s1-device', 's1-secret');
+  const server1 = startMockServer('s1-device', 's1-secret', [
+    { id: 1, name: '全局', days: [1], startTime: '08:00', endTime: '09:00', enabled: true, deviceIds: null },
+    { id: 2, name: '别人的', days: [1], startTime: '08:00', endTime: '09:00', enabled: true, deviceIds: ['other-device'] },
+    { id: 3, name: '自己的', days: [1], startTime: '08:00', endTime: '09:00', enabled: true, deviceIds: ['s1-device'] },
+  ]);
   const server2 = startMockServer('s2-device', 's2-secret');
   const env = {
     ...process.env,
@@ -226,11 +230,22 @@ async function main() {
     assert(hello1.name === 'Bootstrap Name', 'bootstrap deviceName used: ' + hello1.name);
     const machineId = hello1.machineId;
     assert(typeof machineId === 'string' && machineId.length > 0, 'hello.machineId');
+    assert(Array.isArray(hello1.ips), 'hello.ips must be an array: ' + JSON.stringify(hello1.ips));
+    assert(hello1.ips.every((ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && !ip.startsWith('127.')),
+      'hello.ips must contain IPv4 adapter addresses: ' + JSON.stringify(hello1.ips));
 
     let state = await waitForState((s) => s.deviceId === 's1-device' && s.deviceSecret === 's1-secret',
       'server 1 welcome credentials');
     assert(state.serverUrl === url1, 'state.serverUrl after bootstrap');
+    assert(Array.isArray(state.serverUrls) && state.serverUrls[0] === url1, 'state.serverUrls after bootstrap');
     assert(state.unknownKeepMe === 'yes', 'unknown state field preserved');
+    // The offline schedule cache is filtered to schedules bound to this device
+    // (or unbound); another device's schedule must not leak into it.
+    await waitForState((s) => s.lastScheduleCache && Array.isArray(s.lastScheduleCache.schedules) &&
+      s.lastScheduleCache.schedules.length === 2, 'filtered schedule cache');
+    state = readState();
+    assert(state.lastScheduleCache.schedules.map((x) => x.name).join(',') === '全局,自己的',
+      'device-bound schedule filter: ' + JSON.stringify(state.lastScheduleCache.schedules.map((x) => x.name)));
     assert(!Object.prototype.hasOwnProperty.call(state, 'enrollmentKey'), 'legacy state enrollmentKey removed');
     assert(state.deviceName === 'Bootstrap Name', 'bootstrap deviceName saved');
 
@@ -242,10 +257,17 @@ async function main() {
     assert(readState().serverUrl === url1, 'invalid URL must not change state.serverUrl');
     assert(server1.hellos.length === 1, 'invalid URL must not reconnect');
 
-    // 3. Saving the same URL (trailing slash normalized) keeps credentials.
-    const same = await rpc(client, 103, 'connection.set-server', { serverUrl: url1 + '/' });
+    // 3. Saving the same URL plus an alternate address keeps credentials and
+    //    stores the ordered list. Adding another address of the same server
+    //    must not force re-enrollment.
+    const altUrl = 'http://127.0.0.1:1';
+    const same = await rpc(client, 103, 'connection.set-server',
+      { serverUrls: [url1 + '/', altUrl, url1 + '/'] });
     assert(same.ok === true && same.result.serverUrl === url1, 'same URL result: ' + JSON.stringify(same));
-    assert(same.result.credentialsReset === false, 'unchanged URL must keep credentials');
+    assert(same.result.credentialsReset === false, 'addressing changes on the same server must keep credentials');
+    assert(Array.isArray(same.result.serverUrls) && same.result.serverUrls.length === 2 &&
+      same.result.serverUrls[0] === url1 && same.result.serverUrls[1] === altUrl,
+      'normalized/deduplicated serverUrls: ' + JSON.stringify(same.result.serverUrls));
     assert(same.result.bootstrapUpdated === true, 'bootstrap.json updated');
     await waitFor(() => server1.hellos.length >= 2, 6000, 'second hello on server 1');
     const hello2 = server1.hellos[1];
@@ -255,15 +277,22 @@ async function main() {
     assertNoKey(hello2, 'reconnect hello');
     const boot1 = readBootstrap();
     assert(boot1.serverUrl === url1, 'bootstrap serverUrl kept: ' + JSON.stringify(boot1));
+    assert(Array.isArray(boot1.serverUrls) && boot1.serverUrls.length === 2 && boot1.serverUrls[1] === altUrl,
+      'bootstrap serverUrls updated: ' + JSON.stringify(boot1.serverUrls));
     assert(!Object.prototype.hasOwnProperty.call(boot1, 'enrollmentKey'), 'legacy bootstrap enrollmentKey dropped');
     assert(boot1.keepMe === 'boot-extra', 'unknown bootstrap field preserved');
     assert(boot1.deviceName === 'Bootstrap Name', 'bootstrap deviceName preserved');
-    await waitForState((s) => s.serverUrl === url1 && s.deviceId === 's1-device', 'state after same-URL reload');
+    state = await waitForState((s) => s.serverUrl === url1 && s.deviceId === 's1-device' &&
+      Array.isArray(s.serverUrls) && s.serverUrls.length === 2, 'state after same-URL reload');
+    assert(state.serverUrls[1] === altUrl, 'state.serverUrls after adding an alternate');
 
     // 4. Switching servers clears the old credentials and registers again.
     const switched = await rpc(client, 104, 'connection.set-server', { serverUrl: url2 });
     assert(switched.ok === true && switched.result.serverUrl === url2, 'switch result: ' + JSON.stringify(switched));
     assert(switched.result.credentialsReset === true, 'server switch must clear credentials');
+    assert(Array.isArray(switched.result.serverUrls) && switched.result.serverUrls.length === 1 &&
+      switched.result.serverUrls[0] === url2, 'switch replaces the whole address list: ' +
+      JSON.stringify(switched.result.serverUrls));
     await waitFor(() => server2.hellos.length >= 1, 6000, 'first hello on server 2');
     const hello3 = server2.hellos[0];
     assert(hello3.deviceId === '', 'server switch clears old deviceId: ' + JSON.stringify(hello3));
@@ -272,10 +301,14 @@ async function main() {
     assertNoKey(hello3, 'switched hello');
     state = await waitForState((s) => s.serverUrl === url2 && s.deviceId === 's2-device' && s.deviceSecret === 's2-secret',
       'server 2 welcome credentials');
+    assert(Array.isArray(state.serverUrls) && state.serverUrls.length === 1 && state.serverUrls[0] === url2,
+      'state.serverUrls after switch: ' + JSON.stringify(state.serverUrls));
     assert(state.unknownKeepMe === 'yes', 'unknown state field preserved after switch');
     assert(!Object.prototype.hasOwnProperty.call(state, 'enrollmentKey'), 'state has no enrollmentKey after switch');
     const boot2 = readBootstrap();
     assert(boot2.serverUrl === url2, 'bootstrap serverUrl updated: ' + JSON.stringify(boot2));
+    assert(Array.isArray(boot2.serverUrls) && boot2.serverUrls.length === 1 && boot2.serverUrls[0] === url2,
+      'bootstrap serverUrls after switch: ' + JSON.stringify(boot2.serverUrls));
     assert(!Object.prototype.hasOwnProperty.call(boot2, 'enrollmentKey'), 'bootstrap key dropped after update');
     assert(boot2.keepMe === 'boot-extra', 'unknown bootstrap field preserved after update');
     assert(server1.hellos.length === 2, 'no stray reconnect to the old server');
@@ -287,8 +320,9 @@ async function main() {
     for (let i = 0; i < 30 && agent.exitCode === null; i++) await sleep(150);
     assert(agent.exitCode === 0, 'agent did not exit cleanly (exitCode=' + agent.exitCode + ')');
     agent = null;
-    console.log('PASS server_config: legacy keys ignored; bootstrap URL/deviceName used; URL change clears ' +
-      'credentials and re-registers; invalid URLs rejected; unchanged URL keeps credentials');
+    console.log('PASS server_config: legacy keys ignored; bootstrap URL/deviceName used; hello reports local IPs; ' +
+      'serverUrls persisted in state/bootstrap; address list changes on the same server keep credentials; ' +
+      'switching servers clears credentials and re-registers; invalid URLs rejected');
   } catch (err) {
     failed = true;
     console.error('FAIL server_config:', err && err.stack ? err.stack : err);

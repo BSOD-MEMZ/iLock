@@ -344,8 +344,26 @@
   let unlocked_pw_enabled = false, unlocked_pw_minutes = 15;
 
   // ------------------------------------------------------------ connection / status
+  function serverUrlList() {
+    if (Array.isArray(info.serverUrls) && info.serverUrls.length) return info.serverUrls.slice();
+    return info.serverUrl ? [String(info.serverUrl)] : [];
+  }
+  function parseServerLines() {
+    const field = $("#conn-url");
+    if (!field) return [];
+    const urls = [];
+    for (const line of String(field.value || "").split(/\r?\n/)) {
+      const url = line.trim().replace(/\/+$/, "");
+      if (url && !urls.includes(url)) urls.push(url);
+    }
+    return urls;
+  }
+  function activeServerUrl() {
+    if (connected && info.connectedServerUrl) return info.connectedServerUrl;
+    return info.serverUrl || serverUrlList()[0] || "";
+  }
   function connectionGated() {
-    return Boolean(info.serverUrl) && !connVerified;
+    return serverUrlList().length > 0 && !connVerified;
   }
   function renderConnectionGate() {
     const gate = $("#conn-gate");
@@ -421,15 +439,15 @@
     grid.innerHTML = "";
     const stateText = connected
       ? "已连接"
-      : info.serverUrl
+      : serverUrlList().length
         ? (connError ? "连接异常" : (connState === "connecting" ? "连接中…" : "未连接"))
         : "未配置服务器";
     const rows = [
-      ["服务器地址", info.serverUrl || "未配置"],
+      ["当前服务器", activeServerUrl() || "未配置"],
       ["连接状态", stateText],
       ["设备 ID", info.deviceId || "尚未登记"],
     ];
-    if (connError && info.serverUrl) rows.push(["最近错误", connError]);
+    if (connError && serverUrlList().length) rows.push(["最近错误", connError]);
     for (const [k, v] of rows) {
       const d = document.createElement("div"); d.className = "kv";
       const a = document.createElement("div"); a.className = "k"; a.textContent = k;
@@ -444,13 +462,13 @@
     if (text) {
       text.textContent = connected
         ? "已连接"
-        : info.serverUrl
+        : serverUrlList().length
           ? (connError ? "连接异常" : "连接中…")
           : "未配置服务器";
     }
     const field = $("#conn-url");
     if (field && !connFieldDirty && document.activeElement !== field) {
-      field.value = info.serverUrl || "";
+      field.value = serverUrlList().join("\n");
     }
     renderConnectionGate();
     renderConnectionInfo();
@@ -473,7 +491,7 @@
     grid.innerHTML = "";
     const rows = [
       ["客户端版本", info.version || "—"],
-      ["服务器", info.serverUrl || "未配置"],
+      ["服务器", activeServerUrl() || "未配置"],
       ["连接状态", connected ? "已连接" : "未连接"],
       ["设备 ID", info.deviceId || "尚未登记"],
       ["当前锁定状态", lockState.locked ? (lockState.source === "schedule" ? "计划锁定中" : lockState.source === "manual" ? "老师手动锁定" : "已锁定") : "未锁定"],
@@ -567,21 +585,23 @@
     }
     if ($("#conn-verify")) $("#conn-verify").addEventListener("click", verifyConnectionAccess);
     const saveConnection = async () => {
-      const rawUrl = $("#conn-url") ? $("#conn-url").value.trim() : "";
-      if (!/^https?:\/\/[^\s]+$/i.test(rawUrl)) {
+      const urls = parseServerLines();
+      if (!urls.length || urls.some((url) => !/^https?:\/\/[^\s]+$/i.test(url))) {
         setConnectionResult("请输入以 http:// 或 https:// 开头、且不含空格的服务器地址", "error");
         return;
       }
-      const normalizedUrl = rawUrl.replace(/\/+$/, "");
       setConnectionResult("正在保存并重连…", "");
       setConnectionBusy(true);
       try {
-        const res = await api.connection.setServer(normalizedUrl);
+        const res = await api.connection.setServer(urls);
         if (!res || !res.ok) {
           setConnectionResult((res && res.error) || "保存服务器地址失败", "error");
           return;
         }
-        info.serverUrl = String(res.serverUrl || normalizedUrl).replace(/\/+$/, "");
+        const savedUrls = Array.isArray(res.serverUrls) && res.serverUrls.length ? res.serverUrls : urls;
+        info.serverUrls = savedUrls.map((url) => String(url).replace(/\/+$/, ""));
+        info.serverUrl = String(res.serverUrl || savedUrls[0]).replace(/\/+$/, "");
+        info.connectedServerUrl = "";
         connected = false;
         info.connected = false;
         connState = "connecting";
@@ -590,7 +610,7 @@
         // Direct setup from an unconfigured client must stay on the visible
         // settings after the first server URL has been saved.
         connVerified = true;
-        if ($("#conn-url")) $("#conn-url").value = info.serverUrl;
+        if ($("#conn-url")) $("#conn-url").value = info.serverUrls.join("\n");
         if (res.bootstrapUpdated === false) {
           setConnectionResult("服务器地址已保存，正在重连；但安装目录中的 bootstrap.json 未能写入，重启后可能仍使用安装脚本下发的地址。", "error");
         } else {
@@ -607,12 +627,12 @@
     if ($("#conn-save")) $("#conn-save").addEventListener("click", saveConnection);
     if ($("#conn-reconnect")) {
       $("#conn-reconnect").addEventListener("click", async () => {
-        const typed = ($("#conn-url") ? $("#conn-url").value.trim() : "").replace(/\/+$/, "");
-        if (typed && typed !== (info.serverUrl || "").replace(/\/+$/, "")) {
+        const typed = parseServerLines().join("\n");
+        if (typed && typed !== serverUrlList().join("\n")) {
           setConnectionResult("服务器地址有改动，请点击「保存并重连」", "error");
           return;
         }
-        if (!info.serverUrl) {
+        if (!serverUrlList().length) {
           setConnectionResult("请先填写并保存服务器地址", "error");
           return;
         }
@@ -729,12 +749,14 @@
     if (cs.state) connState = cs.state;
     connError = cs.error || null;
     if (cs.serverUrl) info.serverUrl = cs.serverUrl;
+    if (Array.isArray(cs.serverUrls)) info.serverUrls = cs.serverUrls;
+    if (typeof cs.connectedServerUrl === "string") info.connectedServerUrl = cs.connectedServerUrl;
     if (connected) {
       const node = $("#conn-result");
       if (node && !node.classList.contains("error")) setConnectionResult("已连接", "ok");
-    } else if (info.serverUrl && connError) {
+    } else if (serverUrlList().length && connError) {
       setConnectionResult(connError, "error");
-    } else if (info.serverUrl && connState === "connecting") {
+    } else if (serverUrlList().length && connState === "connecting") {
       const node = $("#conn-result");
       if (node && !node.classList.contains("error")) setConnectionResult("正在连接服务器…", "");
     }
@@ -783,7 +805,7 @@
     bindEvents();
     renderAll();
     renderHistory();
-    if (!info.serverUrl) showPanel("connection");
+    if (!serverUrlList().length) showPanel("connection");
     setInterval(() => applyPreview(), 1000);
   }
   init();

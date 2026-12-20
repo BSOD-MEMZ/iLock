@@ -237,6 +237,8 @@ async function main() {
     assert(typeof hello.username === 'string', 'hello.username');
     assert(typeof hello.os === 'string' && hello.os.startsWith('Windows '), 'hello.os');
     assert(hello.messageAck === true, 'hello.messageAck');
+    assert(Array.isArray(hello.ips), 'hello.ips array');
+    assert(hello.ips.every((ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip)), 'hello.ips IPv4 addresses');
     assert(!Object.prototype.hasOwnProperty.call(hello, 'enrollmentKey'), 'hello without enrollmentKey');
     assert(hello.info && typeof hello.info === 'object', 'hello.info');
     assert(Number.isInteger(hello.info.screens) && hello.info.screens >= 1, 'hello.info.screens');

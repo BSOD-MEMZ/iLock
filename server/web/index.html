@@ -76,6 +76,7 @@
         </button>
         <md-menu id="profile-menu" anchor="btn-profile" positioning="popover">
           <md-menu-item id="menu-user-center"><span slot="headline">用户中心</span></md-menu-item>
+          <md-menu-item id="menu-welcome"><span slot="headline">使用向导</span></md-menu-item>
           <md-menu-item id="menu-change-password"><span slot="headline">修改登录密码</span></md-menu-item>
           <md-menu-item id="menu-logout" class="danger-menu-item"><span slot="headline">退出登录</span></md-menu-item>
         </md-menu>
@@ -129,11 +130,13 @@
     </div>
   </div>
 
+  <div id="welcome-root" class="welcome-root hidden" role="dialog" aria-modal="true" aria-label="使用向导" tabindex="-1"></div>
   <div id="unlock-request-root" class="unlock-request-root" popover="manual" aria-live="assertive"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
   <div id="modal-root"></div>
   <script src="vendor/material-web.js"></script>
   <script src="m3e-time-picker.js"></script>
+  <script src="welcome-art.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

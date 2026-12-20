@@ -108,6 +108,14 @@ forwards `unlock:verify` to the server and returns `{ok}`/`{ok:false,error}`
 without touching lock state, overrides, local unlock, events or notifications;
 a disconnect while pending fails immediately and a silent server times out
 after 8 s.
+
+Tray exit is password-gated: the tray opens an Electron exit-confirmation window
+(`open exit-confirm`), whose `security.confirm` RPC sends
+`action:authorize {action:"exit", password}`. The server validates the current
+lock-screen password and records a `client_exit` notify event; only then does
+the agent exit, even while locked. Cancelling (`security.cancel`) or a wrong
+password never exits. The uninstaller performs the equivalent HTTP call
+(`POST /api/client/action`) and is handled outside the agent.
 `unlock:accident` stores a local unlock (until the next scheduled lock start),
 syncs it with `unlock:accident`, and clears it when the server confirms the
 device is locked again. Teacher messages are persisted (50 maximum), deduplicated
@@ -139,10 +147,13 @@ node tests/server_config_test.js # connection.set-server + bootstrap/state: igno
 node tests/multi_server_test.js  # ordered serverUrls fallback: dead -> A -> B, back to A
 node tests/unlock_verify_test.js # unlock.verify: read-only server round-trip, timeout,
                                  # disconnect and offline errors, no lock/unlock side effects
+node tests/exit_confirm_test.js # security.confirm action:authorize round-trip, wrong
+                                # password rejection, cancel, exit while locked
 ```
 
 `tests/wm_close_agent.ps1` posts `WM_CLOSE` to the hidden tray window so the Node
-tests can exercise the same clean-shutdown path as the tray's "退出 iLock" item.
+tests can exercise the clean-shutdown path; the tray's real "退出 iLock" item now
+opens the Electron password dialog instead of quitting directly.
 The tests fall back to killing the process if shutdown fails. The integration
 test reports a warning but continues if the current session has no capturable
 desktop. These tests connect to the pipe directly; they do not launch the real

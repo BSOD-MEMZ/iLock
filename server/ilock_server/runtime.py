@@ -39,6 +39,26 @@ EVENT_SEVERITIES = {"info", "warning", "danger"}
 # Human readable labels used inside alert bodies.
 SOURCE_LABELS = {"history": "浏览器历史记录", "dns": "DNS 缓存", "window": "窗口标题"}
 
+# High-risk actions a student can trigger from the resident client. Each one is
+# gated by the current lock-screen password and always leaves a notify-level
+# event for the administrator, even when the password is correct. The event is
+# recorded at authorization time because the client may be gone immediately
+# afterwards (tray exit / uninstall).
+DEVICE_ACTIONS = {
+    "exit": {
+        "event": "client_exit",
+        "title": "学生机退出了 iLock",
+        "severity": "warning",
+        "body": "{name} 使用当前锁屏密码退出了 iLock 学生端；设备将离线，锁屏计划暂时失效。",
+    },
+    "uninstall": {
+        "event": "client_uninstall",
+        "title": "学生机正在卸载 iLock",
+        "severity": "danger",
+        "body": "{name} 使用当前锁屏密码确认卸载 iLock 学生端；卸载后将不再受控，请确认是否本人操作。",
+    },
+}
+
 
 @dataclass
 class DeviceConn:
@@ -786,6 +806,9 @@ class Runtime:
         if t == "unlock:verify":
             await self._handle_unlock_verify(conn, msg)
             return
+        if t == "action:authorize":
+            await self._handle_action_authorize(conn, msg)
+            return
         if t == "unlock:accident":
             await self._handle_accident_unlock(conn, msg)
             return
@@ -973,18 +996,63 @@ class Runtime:
         await self.push_device(conn.device_id)
         await self.expire_unlock_requests_for_device(conn.device_id, "unlock")
 
-    def _unlock_password_error(self, conn: DeviceConn, password: str) -> str | None:
+    def device_credentials_ok(self, device_id: str, secret: str) -> bool:
+        """Whether (device id, device secret) is a live credential pair.
+
+        Used by the uninstaller's HTTP confirmation path, which runs on the
+        student machine without a WebSocket. Disabled devices are rejected by
+        the caller so a disabled installation cannot authorize its own removal.
+        """
+        if not device_id or not secret:
+            return False
+        row = self.get_device_row(device_id)
+        return bool(row is not None and row["secret_hash"] and
+                    safe_compare(hash_token(secret), row["secret_hash"]))
+
+    async def authorize_device_action(self, device_id: str, password: str,
+                                      action: str) -> tuple[dict | None, str | None]:
+        """Verify the lock-screen password for a high-risk client action.
+
+        The success path always writes a notify-level audit event. This is
+        intentionally different from ``unlock:verify`` (read-only settings
+        gate): exiting the tray agent or uninstalling the client removes the
+        lock-screen control, so the administrator must be told even though the
+        student supplied the correct password.
+        """
+        spec = DEVICE_ACTIONS.get(action)
+        if spec is None:
+            return None, "不支持的操作"
+        error = self._unlock_password_error(device_id, password)
+        if error:
+            return None, error
+        row = self.get_device_row(device_id)
+        if row is None:
+            return None, "设备未登记"
+        if row["disabled"]:
+            return None, "设备已被管理员禁用"
+        event = await self.add_event(
+            spec["event"],
+            spec["title"],
+            spec["body"].format(name=row["name"]),
+            spec["severity"],
+            device_id,
+            {"action": action, "deviceName": row["name"], "passwordVerified": True},
+            notify=True,
+        )
+        return event, None
+
+    def _unlock_password_error(self, device_id: str, password: str) -> str | None:
         """Validate a student unlock password, applying attempt throttling.
 
-        Shared by ``unlock:attempt`` (which unlocks on success) and the
-        read-only ``unlock:verify``. At most 8 failed attempts are accepted per
-        60 seconds per device; an empty or non-numeric password counts as a
-        failed attempt. The counter is keyed by device id rather than the
-        WebSocket connection so reconnecting cannot reset the throttle. No
-        state is changed here.
+        Shared by ``unlock:attempt`` (which unlocks on success), the read-only
+        ``unlock:verify`` and high-risk action authorization. At most 8 failed
+        attempts are accepted per 60 seconds per device; an empty or
+        non-numeric password counts as a failed attempt. The counter is keyed by
+        device id rather than the WebSocket connection so reconnecting cannot
+        reset the throttle. No state is changed here.
         """
         now_mono = time.monotonic()
-        key = conn.device_id
+        key = device_id
         attempts = [t for t in self._unlock_rate.get(key, []) if now_mono - t < 60]
         if attempts:
             self._unlock_rate[key] = attempts
@@ -1008,17 +1076,34 @@ class Runtime:
         and event log are all left untouched.
         """
         request_id = msg.get("requestId")
-        error = self._unlock_password_error(conn, str(msg.get("password") or ""))
+        error = self._unlock_password_error(conn.device_id, str(msg.get("password") or ""))
         if error:
             await self._send(conn, {"type": "unlock:verify:result", "requestId": request_id,
                                     "ok": False, "error": error})
             return
         await self._send(conn, {"type": "unlock:verify:result", "requestId": request_id, "ok": True})
 
+    async def _handle_action_authorize(self, conn: DeviceConn, msg: dict) -> None:
+        """Tray exit / uninstall confirmation from the resident agent.
+
+        The password check and notify-level event are identical to the HTTP
+        path used by the uninstaller; only the transport differs.
+        """
+        request_id = msg.get("requestId")
+        action = str(msg.get("action") or "")
+        _, error = await self.authorize_device_action(
+            conn.device_id, str(msg.get("password") or ""), action
+        )
+        if error:
+            await self._send(conn, {"type": "action:authorize:result", "requestId": request_id,
+                                    "ok": False, "error": error})
+            return
+        await self._send(conn, {"type": "action:authorize:result", "requestId": request_id, "ok": True})
+
     async def _handle_unlock_attempt(self, conn: DeviceConn, msg: dict) -> None:
         request_id = msg.get("requestId")
         password = str(msg.get("password") or "")
-        error = self._unlock_password_error(conn, password)
+        error = self._unlock_password_error(conn.device_id, password)
         if error:
             await self._send(conn, {"type": "unlock:result", "requestId": request_id, "ok": False,
                                     "error": error})

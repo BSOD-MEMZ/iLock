@@ -664,3 +664,202 @@ md-dialog.modal .unlock-request-root { bottom: 96px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* ============================================================================
+ * Welcome / first-run guide
+ * Visual language ported from PixelMusic's Compose SetupScreen: rounded welcome
+ * title + vector artwork + animated sine waves, smooth-cornered paged layout
+ * and the morphing/rotating extended FAB bottom bar. Guide pages reuse the
+ * same cards, shapes and type roles for iLock-specific teaching content.
+ * ========================================================================== */
+.welcome-root {
+  position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column;
+  background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface);
+  font-family: var(--m3e-font-plain); overflow: hidden;
+}
+.welcome-root:focus { outline: none; }
+body.welcome-open { overflow: hidden; }
+.welcome-close {
+  position: absolute; top: 14px; right: 16px; z-index: 6; width: 40px; height: 40px;
+  display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer; transition: background 150ms var(--md-sys-motion-easing-standard), color 150ms var(--md-sys-motion-easing-standard);
+}
+.welcome-close:hover { background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface); }
+.welcome-close .mi { font-size: 22px; }
+.welcome-viewport { flex: 1; min-height: 0; overflow: hidden; }
+.welcome-track {
+  display: flex; height: 100%; width: 100%; will-change: transform;
+  transition: transform 650ms var(--md-sys-motion-easing-emphasized-decelerate);
+}
+.welcome-track.no-anim { transition: none; }
+.welcome-page {
+  flex: 0 0 100%; width: 100%; height: 100%; min-width: 0; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center; overflow-y: auto; overflow-x: hidden;
+  padding: 22px clamp(16px, 4vw, 40px) 18px;
+}
+
+/* ----------------------------------------------------------- welcome page */
+.welcome-page--welcome { justify-content: space-between; gap: 16px; }
+.welcome-intro-head {
+  flex: none; width: 100%; max-width: 600px; display: flex; flex-direction: column; align-items: center;
+  gap: 12px; padding-top: 14px;
+}
+.welcome-title { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.welcome-title-prefix {
+  font-family: var(--m3e-font-brand); font-size: 42px; line-height: 1.1; font-weight: 600;
+  letter-spacing: -.02em; color: var(--md-sys-color-on-surface); white-space: nowrap;
+}
+.welcome-title-name {
+  font-family: var(--m3e-font-brand); font-size: 46px; line-height: 1.1; font-weight: 400;
+  letter-spacing: -.02em; color: var(--md-sys-color-primary);
+  font-variation-settings: "ROND" 100; font-optical-sizing: auto;
+}
+.welcome-beta {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface);
+  font-size: 14px; line-height: 20px; letter-spacing: .1px;
+}
+.welcome-beta-symbol { font-weight: 900; }
+.welcome-beta-label { font-weight: 600; }
+.welcome-artbox {
+  position: relative; width: 100%; max-width: 560px; aspect-ratio: 3 / 2; flex: none;
+  border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface);
+  isolation: isolate;
+}
+.welcome-artbox > .welcome-art-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+.welcome-wave { position: absolute; left: 8px; right: 8px; bottom: 4px; height: 32px; pointer-events: none; }
+.welcome-wave svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.welcome-wave--surface { z-index: 1; }
+.welcome-wave--primary { z-index: 3; }
+.welcome-art-floor {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 22px;
+  background: var(--md-sys-color-surface); z-index: 2;
+}
+.welcome-intro {
+  width: 100%; max-width: 600px; margin: 0; text-align: center;
+  color: var(--md-sys-color-on-surface); font-size: 16px; line-height: 24px; letter-spacing: .5px;
+}
+
+/* ------------------------------------------------------------ guide pages */
+.welcome-guide {
+  width: 100%; max-width: 620px; height: 100%; display: flex; flex-direction: column;
+  justify-content: space-between; gap: 16px; padding-top: 6px;
+}
+.welcome-guide-head { flex: none; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 8px 0; }
+.welcome-guide-title {
+  margin: 0; text-align: center; font-family: var(--m3e-font-brand); font-variation-settings: "ROND" 100;
+  font-size: 32px; line-height: 1.25; font-weight: 400; letter-spacing: 0; color: var(--md-sys-color-on-surface);
+}
+.welcome-guide-desc {
+  margin: 0; max-width: 540px; text-align: center; color: var(--md-sys-color-on-surface-variant);
+  font-size: 16px; line-height: 1.55; letter-spacing: .2px;
+}
+.welcome-guide-body { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; padding: 6px 0; }
+.welcome-guide-foot { flex: none; display: flex; justify-content: center; padding: 0 0 4px; }
+.welcome-steps { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.welcome-step-card {
+  display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; border-radius: 24px;
+  background: var(--md-sys-color-surface-container); color: var(--md-sys-color-on-surface);
+}
+.welcome-step-num {
+  flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);
+  font-family: var(--m3e-font-brand); font-size: 16px; line-height: 1; font-weight: 700;
+}
+.welcome-step-icon {
+  flex: none; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 16px;
+  background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container);
+}
+.welcome-steps--icons .welcome-step-card { align-items: center; }
+.welcome-step-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 2px; }
+.welcome-step-copy b { font-size: 15px; line-height: 22px; font-weight: 600; color: var(--md-sys-color-on-surface); }
+.welcome-step-copy span { font-size: 13px; line-height: 20px; color: var(--md-sys-color-on-surface-variant); }
+md-filled-button.welcome-cta {
+  --md-filled-button-container-height: 52px;
+  --md-filled-button-container-shape: var(--md-sys-shape-corner-full);
+  --md-filled-button-leading-space: 28px;
+  --md-filled-button-trailing-space: 28px;
+  --md-filled-button-label-text-font: var(--m3e-font-plain);
+  --md-filled-button-label-text-size: 15px;
+  --md-filled-button-label-text-weight: 600;
+  --md-filled-button-label-text-color: var(--md-sys-color-on-primary);
+  --md-filled-button-icon-color: var(--md-sys-color-on-primary);
+  --md-filled-button-container-color: var(--md-sys-color-primary);
+}
+md-filled-button.welcome-cta .mi { font-size: 18px; margin-right: 8px; }
+
+/* ----------------------------------------------------------- finish page */
+.welcome-page--finish { justify-content: center; gap: 16px; }
+.welcome-finish-title {
+  margin: 0; text-align: center; color: var(--md-sys-color-on-surface);
+  font-family: var(--m3e-font-plain); font-size: 32px; line-height: 40px; font-weight: 400;
+}
+.welcome-finish-body { margin: 0; text-align: center; color: var(--md-sys-color-on-surface); font-size: 16px; line-height: 24px; }
+.welcome-collage { position: relative; width: min(100%, 380px); height: 230px; flex: none; }
+.welcome-collage-tile {
+  position: absolute; width: var(--size); height: var(--size); display: grid; place-items: center;
+  background: var(--md-sys-color-surface-container-high); transform: rotate(var(--rot));
+}
+.welcome-collage-tile .mi { font-size: calc(var(--size) * .38); }
+.welcome-collage-tile[data-align="center"] {
+  left: 50%; top: 50%; margin-left: calc(var(--size) * -.5); margin-top: calc(var(--size) * -.5);
+  border-radius: 20px;
+}
+.welcome-collage-tile[data-align="top-start"] { left: 22%; top: 2%; border-radius: 50%; }
+.welcome-collage-tile[data-align="bottom-end"] { right: 20%; bottom: 2%; border-radius: 50%; }
+.welcome-collage-tile[data-align="top-end"] { right: 7%; top: 18%; border-radius: 20px; }
+.welcome-collage-tile[data-align="bottom-start"] {
+  left: 4%; bottom: 14%;
+  clip-path: polygon(50% 0%, 61% 19%, 82% 18%, 81% 39%, 100% 50%, 81% 61%, 82% 82%, 61% 81%, 50% 100%, 39% 81%, 18% 82%, 19% 61%, 0% 50%, 19% 39%, 18% 18%, 39% 19%);
+}
+.welcome-collage-tile.tone-secondary { color: var(--md-sys-color-secondary); }
+.welcome-collage-tile.tone-on-80 { color: color-mix(in srgb, var(--md-sys-color-on-surface) 80%, transparent); }
+.welcome-collage-tile.tone-primary { color: var(--md-sys-color-primary); }
+.welcome-collage-tile.tone-on-50 { color: color-mix(in srgb, var(--md-sys-color-on-surface) 50%, transparent); }
+.welcome-collage-tile.tone-tertiary { color: var(--md-sys-color-tertiary); }
+
+/* --------------------------------------------------------------- bottom */
+.welcome-bottom {
+  flex: none; width: 100%; z-index: 2; padding: 12px clamp(12px, 4vw, 24px) 14px;
+  background: var(--md-sys-color-surface-container);
+  border-radius: 36px 36px 0 0;
+  box-shadow: 0 -6px 24px color-mix(in srgb, var(--md-sys-color-shadow) 16%, transparent);
+}
+.welcome-bottom-row {
+  width: 100%; max-width: 660px; min-height: 56px; margin: 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+}
+.welcome-step {
+  flex: 1; min-width: 0; padding-left: 16px;
+  color: var(--md-sys-color-on-surface-variant); font-size: 16px; line-height: 24px; letter-spacing: .5px;
+}
+.welcome-step.is-start {
+  color: var(--md-sys-color-primary); font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: 0;
+}
+.welcome-fab {
+  flex: none; width: 72px; height: 56px; border: 0; display: grid; place-items: center;
+  background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container);
+  cursor: pointer; will-change: transform;
+  transition: border-radius 600ms cubic-bezier(.4, 0, .2, 1), transform 900ms cubic-bezier(.4, 0, .2, 1), background-color 180ms ease;
+}
+.welcome-fab:hover { background: color-mix(in srgb, var(--md-sys-color-primary-container) 88%, var(--md-sys-color-on-primary-container)); }
+.welcome-fab .mi { display: block; font-size: 24px; transition: transform 900ms cubic-bezier(.4, 0, .2, 1); }
+.welcome-fab:focus-visible { outline: 3px solid var(--md-sys-color-secondary); outline-offset: 3px; }
+
+@media (max-width: 700px) {
+  .welcome-title-prefix { font-size: 36px; }
+  .welcome-title-name { font-size: 40px; }
+  .welcome-guide-title { font-size: 28px; }
+  .welcome-guide-desc { font-size: 15px; }
+  .welcome-close { top: 10px; right: 10px; }
+}
+@media (max-width: 480px) {
+  .welcome-page { padding-left: 14px; padding-right: 14px; }
+  .welcome-collage { height: 200px; }
+  .welcome-title-prefix { font-size: 32px; }
+  .welcome-title-name { font-size: 36px; }
+  .welcome-step-card { border-radius: 20px; padding: 12px 14px; }
+  .welcome-bottom { border-radius: 28px 28px 0 0; }
+  .welcome-step { padding-left: 8px; }
+}

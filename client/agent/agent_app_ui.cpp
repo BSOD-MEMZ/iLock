@@ -85,6 +85,9 @@ void AgentApp::FlushPendingUiCommands() {
   if (pendingSettingsOpen_) {
     if (SendUi(nlohmann::json{{"type", "open"}, {"target", "settings"}})) pendingSettingsOpen_ = false;
   }
+  if (pendingExitConfirm_) {
+    SendUi(nlohmann::json{{"type", "open"}, {"target", "exit-confirm"}});
+  }
   while (!pendingMessages_.empty()) {
     const nlohmann::json popup = pendingMessages_.front();
     if (!SendUi(nlohmann::json{{"type", "open"}, {"target", "message"}, {"message", popup}})) break;
@@ -116,7 +119,8 @@ void AgentApp::EnsureUi() {
 
 void AgentApp::EvaluateUiNeeds() {
   if (quitting_) return;
-  if (lockState_.locked || pendingLockOpen_ || pendingSettingsOpen_ || !pendingMessages_.empty()) {
+  if (lockState_.locked || pendingLockOpen_ || pendingSettingsOpen_ || pendingExitConfirm_ ||
+      !pendingMessages_.empty()) {
     EnsureUi();
   }
 }
@@ -146,6 +150,25 @@ void AgentApp::OpenSettings() {
   EnsureUi();
 }
 
+// Tray "退出 iLock" never quits directly: the agent has no window, so it asks
+// the Electron UI for the current lock-screen password (and the server records
+// the notify-level event before the agent is allowed to exit).
+void AgentApp::OpenExitConfirm() {
+  if (quitting_) return;
+  CancelUiExitTimers();
+  pendingExitConfirm_ = true;
+  if (uiReady_) {
+    SendUi(nlohmann::json{{"type", "open"}, {"target", "exit-confirm"}});
+  }
+  EnsureUi();
+  Log::Info("exit confirmation requested");
+}
+
+void AgentApp::CancelExitPrompt() {
+  pendingExitConfirm_ = false;
+  windowsConfirm_ = false;
+}
+
 void AgentApp::OpenMessagePopup(const nlohmann::json& message) {
   if (quitting_ || lockState_.locked) return;
   CancelUiExitTimers();
@@ -166,11 +189,11 @@ void AgentApp::CancelUiExitTimers() {
 
 bool AgentApp::ShouldUiExitNow() const {
   if (quitting_) return false;
-  if (lockState_.locked) return false;
+  if (lockState_.locked || pendingExitConfirm_) return false;
   if (pendingLockOpen_ || pendingSettingsOpen_ || !pendingMessages_.empty()) return false;
   if (!uiPipeConnected_ && !uiReady_) return false;
   if (!windowsKnown_) return false;
-  if (windowsSettings_ || windowsMessage_) return false;
+  if (windowsSettings_ || windowsMessage_ || windowsConfirm_) return false;
   return true;
 }
 
@@ -257,7 +280,7 @@ void AgentApp::OnUiPipeConnected(DWORD clientPid) {
   uiPipeConnected_ = true;
   uiReady_ = false;
   windowsKnown_ = false;
-  windowsLock_ = windowsSettings_ = windowsMessage_ = false;
+  windowsLock_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
   CancelUiExitTimers();
   KillTimer(hwnd_, TIMER_UI_DISCONNECT_GRACE);
   if (spawnedUiPid_ != 0) spawnedUiConnected_ = true;
@@ -274,11 +297,12 @@ void AgentApp::OnUiPipeDisconnected() {
   uiPipeConnected_ = false;
   uiReady_ = false;
   windowsKnown_ = false;
-  windowsLock_ = windowsSettings_ = windowsMessage_ = false;
+  windowsLock_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
   CancelUiExitTimers();
   ClearPendingUnlock();
   ClearPendingUnlockRequest();
   ClearPendingVerify();
+  ClearPendingAction();
   SetTimer(hwnd_, TIMER_UI_DISCONNECT_GRACE, kDisconnectGraceMs, nullptr);
   Log::Info("ui: pipe disconnected");
 }
@@ -317,7 +341,7 @@ void AgentApp::HandleUiHello(const nlohmann::json& msg) {
     Log::Info("ui: duplicate ui-hello; resending snapshots");
   }
   windowsKnown_ = false;
-  windowsLock_ = windowsSettings_ = windowsMessage_ = false;
+  windowsLock_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
   CancelUiExitTimers();
   SendSnapshotsToUi();
   FlushPendingUiCommands();
@@ -328,7 +352,8 @@ void AgentApp::HandleUiWindows(const nlohmann::json& msg) {
   windowsLock_ = ju::Bool(msg, "lock", false);
   windowsSettings_ = ju::Bool(msg, "settings", false);
   windowsMessage_ = ju::Bool(msg, "message", false);
-  if (lockState_.locked || windowsSettings_ || windowsMessage_) {
+  windowsConfirm_ = ju::Bool(msg, "confirm", false);
+  if (lockState_.locked || windowsSettings_ || windowsMessage_ || windowsConfirm_) {
     CancelUiExitTimers();
   } else {
     ArmUiExitGrace();
@@ -348,6 +373,32 @@ void AgentApp::ClearPendingUnlockRequest() {
 void AgentApp::ClearPendingVerify() {
   KillTimer(hwnd_, TIMER_VERIFY_TIMEOUT);
   pendingVerify_ = PendingRpc{};
+}
+
+void AgentApp::ClearPendingAction() {
+  KillTimer(hwnd_, TIMER_ACTION_TIMEOUT);
+  pendingAction_ = PendingRpc{};
+}
+
+// Server answer to security.confirm. Only an affirmative answer is allowed to
+// arm the quit timer; a wrong password keeps the confirmation window open.
+void AgentApp::HandleActionResult(const nlohmann::json& msg) {
+  const std::string requestId = ju::String(msg, "requestId", "");
+  if (!pendingAction_.active || requestId.empty() || requestId != pendingAction_.requestId) return;
+  KillTimer(hwnd_, TIMER_ACTION_TIMEOUT);
+  const PendingRpc pending = pendingAction_;
+  pendingAction_ = PendingRpc{};
+  if (ju::Bool(msg, "ok", false)) {
+    if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+      SendRpcOk(pending.rpcId, nlohmann::json{{"ok", true}});
+    }
+    SetTimer(hwnd_, TIMER_EXIT_AFTER_CONFIRM, 350, nullptr);
+    return;
+  }
+  const std::string error = ju::String(msg, "error", "");
+  if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+    SendUnlockRpcFailure(pending.rpcId, error.empty() ? "验证失败" : error);
+  }
 }
 
 void AgentApp::HandleUnlockResult(const nlohmann::json& msg) {
@@ -609,6 +660,48 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
   if (method == "toasts.clear") {
     toasts_ = nlohmann::json::array();
     PushToasts();
+    SendRpcOk(id, nlohmann::json{{"ok", true}});
+    return;
+  }
+  if (method == "security.confirm") {
+    const std::string action = ju::String(params, "action", "");
+    if (action != "exit") {
+      SendUnlockRpcFailure(id, "不支持的操作");
+      return;
+    }
+    if (!IsConnectedNow()) {
+      SendUnlockRpcFailure(id, "无法连接服务器，请稍后再试");
+      return;
+    }
+    if (pendingAction_.active) {
+      SendUnlockRpcFailure(id, "正在验证中，请稍候");
+      return;
+    }
+    std::string password;
+    if (params.contains("password")) password = ju::ScalarToString(params["password"]);
+    const std::string requestId = NewUuid();
+    pendingAction_.active = true;
+    pendingAction_.requestId = requestId;
+    pendingAction_.rpcId = id;
+    pendingAction_.uiGeneration = uiGeneration_;
+    SetTimer(hwnd_, TIMER_ACTION_TIMEOUT, kUnlockTimeoutMs, nullptr);
+    nlohmann::json request = nlohmann::json::object();
+    request["type"] = "action:authorize";
+    request["requestId"] = requestId;
+    request["action"] = action;
+    request["password"] = password;
+    if (!connection_ || !connection_->send(request)) {
+      ClearPendingAction();
+      SendUnlockRpcFailure(id, "发送失败");
+    }
+    return;
+  }
+  if (method == "security.cancel") {
+    if (pendingAction_.active) {
+      SendRpcError(id, "正在验证中，请稍候");
+      return;
+    }
+    CancelExitPrompt();
     SendRpcOk(id, nlohmann::json{{"ok", true}});
     return;
   }

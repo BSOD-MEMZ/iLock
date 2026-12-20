@@ -164,7 +164,11 @@ function bridgeInit(data) {
       reconnect: async () => ({ ok: true }),
       setServer: async (url) => ({ ok: true, serverUrl: String(url || ''), credentialsReset: false, bootstrapUpdated: null }),
     },
-    window: { setCursorEvents: () => {}, closeSettings: () => {}, onPowerAction: () => {} },
+    security: {
+      confirmExit: async (pw) => (pw === '2468' ? { ok: true } : { ok: false, error: '密码不正确' }),
+      cancelExit: async () => ({ ok: true }),
+    },
+    window: { setCursorEvents: () => {}, closeSettings: () => {}, closeConfirm: () => {}, onPowerAction: () => {} },
     settings: { request: () => {} },
     network: { status: async () => ({ kind: data.networkKind || 'wifi', internet: true, signal: data.networkSignal || 3 }) },
     wallpaper: { pickLocal: async () => '', monetSeed: async () => ({ seed: data.monetSeed || '#2f66e0' }) },
@@ -197,6 +201,11 @@ async function renderStatic(browser, { file, name, width, height, dark = true, d
 async function admin(browser) {
   if (!want('admin')) return;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', deviceScaleFactor: 1 });
+  // Keep the ordinary admin screenshots unobstructed; the welcome flow is
+  // opened explicitly through the profile menu further below.
+  await context.addInitScript(() => {
+    try { localStorage.setItem("ilock.welcomeDone", "1"); } catch (e) {}
+  });
   const page = await context.newPage();
   page.on('pageerror', (err) => console.error('[admin] pageerror:', err.message));
   await page.goto(BASE, { waitUntil: 'networkidle' });
@@ -257,6 +266,26 @@ async function admin(browser) {
   await page.waitForTimeout(500);
   await page.screenshot({ path: resolve(shots, 'admin-settings-modal.png') });
   console.log('wrote admin-settings-modal');
+  await page.locator('.settings-tab', { hasText: '配置文件' }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: resolve(shots, 'admin-settings-config.png') });
+  console.log('wrote admin-settings-config');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(350);
+
+  await page.locator('#btn-profile').click();
+  await page.waitForTimeout(250);
+  await page.locator('#menu-welcome').click();
+  await page.waitForTimeout(850);
+  await page.screenshot({ path: resolve(shots, 'admin-welcome.png') });
+  console.log('wrote admin-welcome');
+  for (const [index, name] of [[1, 'admin-welcome-install'], [2, 'admin-welcome-password'],
+    [3, 'admin-welcome-schedule'], [4, 'admin-welcome-daily'], [5, 'admin-welcome-finish']]) {
+    await page.locator('#welcome-root .welcome-fab').click();
+    await page.waitForTimeout(1000);
+    await page.screenshot({ path: resolve(shots, `${name}.png`) });
+    console.log('wrote', name);
+  }
   await context.close();
 }
 
@@ -418,6 +447,27 @@ try {
     await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-forest', width: 1920, height: 1080,
       data: pageData({ prefs: { ...prefs, wallpaper: 'preset:card_164_normal', accent: 'monet' } }),
+    });
+  }
+  if (want('confirm')) {
+    await renderStatic(browser, {
+      file: 'client/src/renderer/confirm.html', name: 'confirm-exit', width: 440, height: 372, data: pageData(),
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/confirm.html', name: 'confirm-exit-error', width: 440, height: 372, data: pageData(),
+      after: async (page) => {
+        await page.locator('#password input').fill('0000');
+        await page.locator('#confirm').click();
+        await page.waitForTimeout(350);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/confirm.html', name: 'confirm-exit-success', width: 440, height: 372, data: pageData(),
+      after: async (page) => {
+        await page.locator('#password input').fill('2468');
+        await page.locator('#confirm').click();
+        await page.waitForTimeout(350);
+      },
     });
   }
   if (want('message')) {

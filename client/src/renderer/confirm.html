@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self' data:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta name="color-scheme" content="light dark">
+  <title>退出 iLock</title>
+  <link rel="stylesheet" href="vendor/compose-m3e.css">
+  <link rel="stylesheet" href="confirm.css">
+</head>
+<body>
+  <main class="confirm-app">
+    <header class="confirm-bar">
+      <div class="confirm-brand">
+        <img class="confirm-mark" src="icon.svg" alt="" width="28" height="28">
+        <span>iLock 学生端</span>
+      </div>
+      <button id="close" class="confirm-close" type="button" aria-label="关闭">
+        <span class="mi mi-close" style="font-size:20px" aria-hidden="true"></span>
+      </button>
+    </header>
+
+    <section class="confirm-body">
+      <div class="confirm-icon" aria-hidden="true">
+        <span class="mi mi-power_settings_new" style="font-size:24px"></span>
+      </div>
+      <h1 id="confirm-title">退出 iLock</h1>
+      <p id="confirm-lead" class="confirm-lead">退出后，这台学生机将不再受老师控制，锁屏计划也会停止。</p>
+      <label class="confirm-field">
+        <span>当前锁屏密码</span>
+        <md-outlined-text-field id="password" type="password" inputmode="numeric" autocomplete="off" aria-label="当前锁屏密码"></md-outlined-text-field>
+      </label>
+      <p id="error" class="confirm-error" role="alert"></p>
+      <div class="confirm-actions">
+        <md-outlined-button id="cancel">取消</md-outlined-button>
+        <md-filled-button id="confirm" class="danger">退出程序</md-filled-button>
+      </div>
+    </section>
+  </main>
+  <script src="vendor/material-web.js"></script>
+  <script src="confirm.js"></script>
+</body>
+</html>

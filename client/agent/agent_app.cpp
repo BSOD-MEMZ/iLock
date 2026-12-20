@@ -404,7 +404,7 @@ void AgentApp::SetupTray() {
   tray_->onOpenSettings = [this] { OpenSettings(); };
   tray_->onToggleAlwaysOnTop = [this](bool value) { OnTrayToggleAlwaysOnTop(value); };
   tray_->onToggleKeepFocus = [this](bool value) { OnTrayToggleKeepFocus(value); };
-  tray_->onExit = [this] { RequestQuit(); };
+  tray_->onExit = [this] { OpenExitConfirm(); };
   if (!tray_->Add()) Log::Info("tray: Shell_NotifyIcon(NIM_ADD) failed");
 }
 
@@ -609,6 +609,14 @@ void AgentApp::ApplyConnectionState(Connection::State state, const std::string& 
         KillTimer(hwnd_, TIMER_VERIFY_TIMEOUT);
         const PendingRpc pending = pendingVerify_;
         pendingVerify_ = PendingRpc{};
+        if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+          SendUnlockRpcFailure(pending.rpcId, "连接已断开，请稍后再试");
+        }
+      }
+      if (pendingAction_.active) {
+        KillTimer(hwnd_, TIMER_ACTION_TIMEOUT);
+        const PendingRpc pending = pendingAction_;
+        pendingAction_ = PendingRpc{};
         if (uiReady_ && pending.uiGeneration == uiGeneration_) {
           SendUnlockRpcFailure(pending.rpcId, "连接已断开，请稍后再试");
         }
@@ -878,6 +886,8 @@ void AgentApp::HandleServerMessage(const nlohmann::json& msg) {
     HandleUnlockResult(msg);
   } else if (type == "unlock:verify:result") {
     HandleVerifyResult(msg);
+  } else if (type == "action:authorize:result") {
+    HandleActionResult(msg);
   } else if (type == "unlock:request:result") {
     HandleUnlockRequestResult(msg);
   } else if (type == "unlock:request:decision") {
@@ -1348,6 +1358,22 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       }
       break;
     }
+    case TIMER_ACTION_TIMEOUT: {
+      KillTimer(hwnd_, TIMER_ACTION_TIMEOUT);
+      if (pendingAction_.active) {
+        const PendingRpc pending = pendingAction_;
+        pendingAction_ = PendingRpc{};
+        if (uiReady_ && pending.uiGeneration == uiGeneration_) {
+          SendUnlockRpcFailure(pending.rpcId, "服务器响应超时");
+        }
+      }
+      break;
+    }
+    case TIMER_EXIT_AFTER_CONFIRM:
+      // Give the pipe a moment to flush the affirmative RPC reply, then exit.
+      KillTimer(hwnd_, TIMER_EXIT_AFTER_CONFIRM);
+      RequestQuit(true);
+      break;
     case TIMER_UI_WATCH:
       OnUiWatch();
       break;
@@ -1369,11 +1395,12 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
   }
 }
 
-void AgentApp::RequestQuit() {
+void AgentApp::RequestQuit(bool allowWhileLocked) {
   if (quitting_ || shutdownDone_) return;
-  if (lockState_.locked) return;
+  if (lockState_.locked && !allowWhileLocked) return;
   quitting_ = true;
-  Log::Info("tray exit requested");
+  Log::Info(allowWhileLocked ? "exit requested after lock-screen password confirmation"
+                             : "tray exit requested");
   Shutdown(true);
 }
 

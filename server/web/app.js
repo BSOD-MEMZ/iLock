@@ -34,7 +34,11 @@
     admin_profile: { icon: "settings", label: "用户中心" },
     unlock_password_changed: { icon: "unlock", label: "解锁密码" },
     clear_overrides: { icon: "refresh", label: "恢复计划" },
+    client_exit: { icon: "power-off", label: "退出程序" },
+    client_uninstall: { icon: "trash", label: "卸载程序" },
+    config_imported: { icon: "settings", label: "配置文件" },
   };
+  const RISK_EVENT_TYPES = new Set(["client_exit", "client_uninstall"]);
   const SEVERITY_LABELS = { info: "提示", warning: "提醒", danger: "高危" };
   const LEVEL_LABELS = { info: "普通", important: "重要", urgent: "紧急" };
   const THEME_KEY = "ilock.theme";
@@ -537,6 +541,35 @@
     };
     notification.onclose = () => { state.desktopNotifications.delete(ev.id); };
   }
+  // High-risk client actions (tray exit / uninstall) already had their lock
+  // password confirmed, so the server sends a notify event. Raise a desktop
+  // notification as well when the admin is not looking at the panel.
+  function maybeShowRiskDesktopNotification(ev) {
+    if (!ev || !ev.notify || !ev.id || !RISK_EVENT_TYPES.has(ev.type)) return;
+    const key = `ev-${ev.id}`;
+    if (state.desktopNotifySeen.has(key)) return;
+    state.desktopNotifySeen.add(key);
+    if (!notificationsSupported() || window.Notification.permission !== "granted" || !desktopNotifyPreferred()) return;
+    if (!document.hidden && document.hasFocus()) return;
+    let notification;
+    try {
+      notification = new window.Notification(ev.title || "iLock 提醒", {
+        body: ev.body || `${deviceNameFor(ev)} 执行了高危操作。`,
+        icon: "/icon.png",
+        tag: key,
+        requireInteraction: true,
+      });
+    } catch (e) {
+      return;
+    }
+    state.desktopNotifications.set(key, notification);
+    notification.onclick = () => {
+      try { window.focus(); } catch (e) {}
+      try { notification.close(); } catch (e) {}
+      switchView("events");
+    };
+    notification.onclose = () => { state.desktopNotifications.delete(key); };
+  }
   function updateTabTitle() {
     const count = state.unlockRequests.length;
     document.title = count ? `(${count}) 学生请求解锁 · iLock` : BASE_TITLE;
@@ -930,6 +963,7 @@
       const restoreView = localStorage.getItem("ilock.view");
       if (restoreView && ["monitor", "schedules", "blocklist", "messages", "events"].includes(restoreView)) switchView(restoreView);
     } catch (e) {}
+    maybeOpenWelcomeOnFirstRun();
   }
   function fillAvatar(node, name, avatar) {
     if (!node) return;
@@ -1105,6 +1139,7 @@
           const sev = ev.severity === "danger" ? "danger" : ev.severity === "warning" ? "warning" : "info";
           toast(ev.title, ev.body || "", sev, 5200);
         }
+        maybeShowRiskDesktopNotification(ev);
         break;
       }
       case "event_updated": {
@@ -2429,6 +2464,63 @@
     return approxBytes <= 8 * 1024 * 1024 ? png : dataUrl;
   }
 
+  // --------------------------------------------------- admin config file
+  function adminConfigFileName() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `ilock-admin-config-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+  }
+  async function exportAdminConfigFile() {
+    const data = await api("/api/config/export");
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = adminConfigFileName();
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast("配置文件已导出", "已保存到浏览器下载目录。", "success", 2400);
+  }
+  function importAdminConfigFile(file) {
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      toast("配置文件过大", "管理员配置文件不能超过 20 MB。", "warning");
+      return;
+    }
+    file.text().then((text) => {
+      let parsed;
+      try { parsed = JSON.parse(text); } catch (e) {
+        toast("配置文件格式无效", "请选择从 iLock 导出的 JSON 配置文件。", "warning");
+        return;
+      }
+      if (!parsed || parsed.format !== "ilock-admin-config" || parsed.version !== 1) {
+        toast("无法识别的配置文件", "请选择从 iLock「系统设置 → 配置文件」导出的文件。", "warning");
+        return;
+      }
+      confirmDialog({
+        title: "导入管理员配置文件",
+        message: "导入会覆盖当前系统设置、锁屏计划和网站警报规则，并替换全局壁纸。学生解锁密码和管理员账号不受影响。确定继续吗？",
+        confirmText: "导入并覆盖",
+        danger: true,
+        onConfirm: async () => {
+          const res = await api("/api/config/import", { method: "POST", body: parsed });
+          const data = await api("/api/state");
+          applyState(data);
+          renderAll();
+          const summary = (res && res.summary) || {};
+          const parts = [`${summary.settings ?? 0} 项系统设置`];
+          if (summary.schedules !== null && summary.schedules !== undefined) parts.push(`${summary.schedules} 个锁屏计划`);
+          if (summary.patterns !== null && summary.patterns !== undefined) parts.push(`${summary.patterns} 条网站警报规则`);
+          toast("配置文件已导入", parts.join("、"), "success", 3200);
+        },
+      });
+    }).catch(() => {
+      toast("读取配置文件失败", "请确认文件没有被其他程序占用。", "warning");
+    });
+  }
+
   // ------------------------------------------------------------ settings modal
   async function openSettingsModal() {
     try {
@@ -2549,10 +2641,31 @@
       } catch (e) { toast("保存失败", e.message, "danger"); save.disabled = false; }
     });
 
+    const configInput = document.createElement("input");
+    configInput.type = "file";
+    configInput.accept = ".json,application/json";
+    configInput.hidden = true;
+    configInput.addEventListener("change", () => {
+      const file = configInput.files && configInput.files[0];
+      configInput.value = "";
+      if (file) importAdminConfigFile(file);
+    });
+    const exportConfigBtn = el("button", { class: "btn tonal sm", type: "button" },
+      icon("copy", 14), "导出配置文件");
+    exportConfigBtn.addEventListener("click", async () => {
+      exportConfigBtn.disabled = true;
+      try { await exportAdminConfigFile(); }
+      catch (e) { toast("导出失败", e.message || "请稍后重试", "danger"); }
+      finally { exportConfigBtn.disabled = false; }
+    });
+    const importConfigBtn = el("button", { class: "btn tonal sm", type: "button", onclick: () => configInput.click() },
+      icon("settings", 14), "导入配置文件");
+
     const tabDefs = [
       { id: "general", label: "基础", icon: "settings" },
       { id: "lock", label: "锁屏与个性化", icon: "lock" },
       { id: "screen", label: "实时画面", icon: "monitor" },
+      { id: "config", label: "配置文件", icon: "copy" },
     ];
     const panels = {
       general: el("div", { class: "settings-panel" },
@@ -2588,6 +2701,9 @@
           el("label", { class: "field" }, el("span", {}, "缩略图宽度（160~640）"), screenWidth),
           el("label", { class: "field" }, el("span", {}, "JPEG 质量（20~50）"), screenQuality)
         )
+      ),
+      config: el("div", { class: "settings-panel" },
+        el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, exportConfigBtn, importConfigBtn, configInput)
       ),
     };
     const tabBar = el("div", { class: "settings-tabs", role: "tablist" });
@@ -2828,6 +2944,320 @@
     if (state.view === "events") renderEvents();
   }
 
+  // ------------------------------------------------------------ welcome guide
+  // The first-run guide ports PixelMusic's Compose SetupScreen visual language:
+  // the welcome page (title, beta pill, welcome_art vector, animated sine waves),
+  // horizontally paged content and the morphing/rotating extended FAB bottom bar.
+  // Guide pages adapt that layout to iLock-specific first steps for teachers.
+  const WELCOME_DONE_KEY = "ilock.welcomeDone";
+  const welcome = {
+    open: false, page: 0, pages: [], root: null, track: null,
+    stepEl: null, fab: null, fabIcon: null, returnFocus: null,
+  };
+
+  function welcomeSeen() {
+    try { return localStorage.getItem(WELCOME_DONE_KEY) === "1"; } catch (e) { return true; }
+  }
+  function markWelcomeSeen() {
+    try { localStorage.setItem(WELCOME_DONE_KEY, "1"); } catch (e) {}
+  }
+  function welcomeNode(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value === null || value === undefined || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2).toLowerCase(), value);
+      else if (value === true) node.setAttribute(key, "");
+      else node.setAttribute(key, String(value));
+    }
+    for (const child of children.flat(Infinity)) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+  function welcomeIcon(glyph, size = 24) {
+    return welcomeNode("span", {
+      class: "mi mi-" + glyph, style: "font-size:" + size + "px", "aria-hidden": "true",
+    });
+  }
+  // Matches SineWaveLine(strokeWidth, amplitude=4dp, waves=7.6, animate=true):
+  // one full phase cycle every 2 s. The SVG is wider than the viewport by one
+  // wavelength so translating it by exactly one period loops seamlessly.
+  function welcomeSineWave(colorVar, strokeWidth, alpha) {
+    const W = 600, H = 32, amplitude = 4, waves = 7.6, period = W / waves;
+    const x0 = -period, x1 = W + period, samples = 320;
+    const points = [];
+    for (let i = 0; i <= samples; i += 1) {
+      const x = x0 + ((x1 - x0) * i) / samples;
+      const y = H / 2 + amplitude * Math.sin((x / W) * Math.PI * 2 * waves);
+      points.push(x.toFixed(2) + " " + y.toFixed(2));
+    }
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const anim = reduced ? "" :
+      '<animateTransform attributeName="transform" type="translate" from="0 0" to="' +
+      (-period).toFixed(3) + ' 0" dur="2s" repeatCount="indefinite"/>';
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true" focusable="false">' +
+      "<g>" + anim +
+      '<path d="M ' + points.join(" L ") + '" fill="none" stroke="var(' + colorVar + ')" stroke-opacity="' + alpha +
+      '" stroke-width="' + strokeWidth + '" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' +
+      "</g></svg>";
+  }
+  function welcomeArtNode() {
+    const art = welcomeNode("div", { class: "welcome-artbox", "aria-hidden": "true" });
+    art.innerHTML = window.ILOCK_WELCOME_ART || "";
+    const surfaceWave = welcomeNode("div", { class: "welcome-wave welcome-wave--surface" });
+    surfaceWave.innerHTML = welcomeSineWave("--md-sys-color-surface", 16, 0.95);
+    const floor = welcomeNode("div", { class: "welcome-art-floor" });
+    const primaryWave = welcomeNode("div", { class: "welcome-wave welcome-wave--primary" });
+    primaryWave.innerHTML = welcomeSineWave("--md-sys-color-primary", 4, 0.95);
+    art.append(surfaceWave, floor, primaryWave);
+    return art;
+  }
+  function welcomeCollage(glyphs) {
+    const configs = [
+      { size: 160, align: "center", tone: "secondary", rot: -15 },
+      { size: 82, align: "top-start", tone: "on-80", rot: 15 },
+      { size: 82, align: "bottom-end", tone: "primary", rot: 5 },
+      { size: 102, align: "top-end", tone: "on-50", rot: -20 },
+      { size: 72, align: "bottom-start", tone: "tertiary", rot: 10 },
+    ];
+    const box = welcomeNode("div", { class: "welcome-collage", "aria-hidden": "true" });
+    configs.forEach((config, index) => {
+      box.append(welcomeNode("div", {
+        class: "welcome-collage-tile tone-" + config.tone,
+        "data-align": config.align,
+        style: "--size:" + config.size + "px;--rot:" + config.rot + "deg",
+      }, welcomeIcon(glyphs[index] || "check", Math.round(config.size * 0.38))));
+    });
+    return box;
+  }
+  function welcomeSteps(steps, { icons = false } = {}) {
+    const box = welcomeNode("div", { class: "welcome-steps" + (icons ? " welcome-steps--icons" : "") });
+    steps.forEach((step, index) => {
+      const marker = step.icon
+        ? welcomeNode("div", { class: "welcome-step-icon" }, welcomeIcon(step.icon, 24))
+        : welcomeNode("div", { class: "welcome-step-num" }, String(index + 1));
+      box.append(welcomeNode("div", { class: "welcome-step-card" }, marker,
+        welcomeNode("div", { class: "welcome-step-copy" },
+          welcomeNode("b", {}, step.title),
+          step.detail ? welcomeNode("span", {}, step.detail) : null)));
+    });
+    return box;
+  }
+  function welcomeCta(label, glyph, onclick) {
+    const leading = glyph ? welcomeIcon(glyph, 18) : null;
+    if (leading) leading.setAttribute("slot", "icon");
+    const button = welcomeNode("md-filled-button", { class: "welcome-cta", type: "button" },
+      leading, label);
+    button.addEventListener("click", onclick);
+    return button;
+  }
+  async function welcomeCopyInstallCommand() {
+    let enrollment = state.enrollment;
+    if (!enrollment || !enrollment.psCommand) {
+      try {
+        enrollment = await api("/api/enrollment");
+        state.enrollment = enrollment;
+      } catch (e) {
+        toast("获取安装命令失败", e.message || "请稍后重试", "danger");
+        return;
+      }
+    }
+    if (!enrollment || !enrollment.psCommand) {
+      toast("尚未生成安装命令", "请稍后重试。", "warning");
+      return;
+    }
+    copyText(enrollment.psCommand, "安装命令已复制，去学生电脑上粘贴吧");
+  }
+  function welcomeIntroPage() {
+    const head = welcomeNode("div", { class: "welcome-intro-head" },
+      welcomeNode("div", { class: "welcome-title" },
+        welcomeNode("span", { class: "welcome-title-prefix" }, "欢迎使用"),
+        welcomeNode("strong", { class: "welcome-title-name" }, "iLock")),
+      welcomeNode("div", { class: "welcome-beta" },
+        welcomeNode("span", { class: "welcome-beta-symbol" }, "β"),
+        welcomeNode("span", { class: "welcome-beta-label" }, "教学版")));
+    return welcomeNode("div", { class: "welcome-page welcome-page--welcome" }, head, welcomeArtNode(),
+      welcomeNode("p", { class: "welcome-intro" }, "跟着做完这几步，就能开始管理学生机了。"));
+  }
+  function welcomeGuidePage({ title, desc, steps, icons = false, cta = null }) {
+    return welcomeNode("div", { class: "welcome-page welcome-page--guide" },
+      welcomeNode("div", { class: "welcome-guide" },
+        welcomeNode("div", { class: "welcome-guide-head" },
+          welcomeNode("h2", { class: "welcome-guide-title" }, title),
+          welcomeNode("p", { class: "welcome-guide-desc" }, desc)),
+        welcomeNode("div", { class: "welcome-guide-body" }, welcomeSteps(steps, { icons })),
+        cta ? welcomeNode("div", { class: "welcome-guide-foot" }, cta) : null));
+  }
+  function welcomeFinishPage() {
+    return welcomeNode("div", { class: "welcome-page welcome-page--finish" },
+      welcomeNode("h2", { class: "welcome-finish-title" }, "全部准备好了！"),
+      welcomeCollage(["check", "verified_user", "settings", "notifications", "calendar_month"]),
+      welcomeNode("p", { class: "welcome-finish-body" }, "你现在可以开始管理学生机了。"));
+  }
+  function welcomePages() {
+    return [
+      welcomeIntroPage(),
+      welcomeGuidePage({
+        title: "安装学生端",
+        desc: "在每台要管理的学生电脑上安装一次。装好后，学生机会自动开机启动。",
+        steps: [
+          { title: "点下方「复制安装命令」", detail: "复制好以后，再去学生电脑上操作。" },
+          { title: "打开管理员终端", detail: "在学生电脑上右键开始菜单，选「终端(管理员)」或「Windows PowerShell(管理员)」。" },
+          { title: "粘贴并回车", detail: "在黑色窗口里按 Ctrl+V 粘贴，然后按回车。" },
+          { title: "等 1~2 分钟", detail: "学生机出现在「监控」里，就说明装好了。" },
+        ],
+        cta: welcomeCta("复制安装命令", "content_copy", welcomeCopyInstallCommand),
+      }),
+      welcomeGuidePage({
+        title: "设置解锁密码",
+        desc: "学生锁屏后，输入这个密码可以提前解锁。默认是 123456，请换成只有你知道的密码。",
+        steps: [
+          { title: "点下方「设置解锁密码」", detail: "会弹出一个输入框。" },
+          { title: "输入 4~64 位纯数字", detail: "不要用 123456 或学生知道的数字。" },
+          { title: "点「保存」", detail: "学生退出程序或卸载程序时，也必须输入这个密码，并且会在「通知」里提醒你。" },
+        ],
+        cta: welcomeCta("设置解锁密码", "lock", () => openUnlockPasswordModal()),
+      }),
+      welcomeGuidePage({
+        title: "新建锁屏计划",
+        desc: "到了计划时间，学生机会自动锁屏，不用你一台台去点。",
+        steps: [
+          { title: "点下方「新建锁屏计划」", detail: "会打开新建计划的窗口。" },
+          { title: "填名称，选星期", detail: "例如名称填「晚自习」，星期选周一到周五。" },
+          { title: "填开始和结束时间", detail: "例如 17:00 到 18:20。" },
+          { title: "点「创建计划」", detail: "计划会马上生效。" },
+        ],
+        cta: welcomeCta("新建锁屏计划", "calendar_month", () => scheduleModal()),
+      }),
+      welcomeGuidePage({
+        title: "平时怎么用",
+        desc: "记住三个地方就够了。",
+        icons: true,
+        steps: [
+          { icon: "desktop_windows", title: "监控", detail: "点一台学生机，右边会出现实时画面。" },
+          { icon: "chat_bubble", title: "消息", detail: "勾选学生机，再点「新建消息」，就能发通知。" },
+          { icon: "notifications", title: "通知", detail: "学生申请解锁、退出程序、卸载程序，都会在这里提醒你。" },
+        ],
+        cta: welcomeCta("去设备监控", "desktop_windows", () => { closeWelcome(true); switchView("monitor"); }),
+      }),
+      welcomeFinishPage(),
+    ];
+  }
+  function updateWelcomeChrome() {
+    const total = welcome.pages.length;
+    const last = welcome.page === total - 1;
+    const label = welcome.page === 0 ? "开始吧！" : "第 " + welcome.page + " 步，共 " + (total - 1) + " 步";
+    if (welcome.stepEl) {
+      if (welcome.stepEl.textContent !== label) {
+        welcome.stepEl.textContent = label;
+        if (typeof welcome.stepEl.animate === "function") {
+          welcome.stepEl.animate(
+            [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
+            { duration: 260, easing: "cubic-bezier(.2, 0, 0, 1)" },
+          );
+        }
+      }
+      welcome.stepEl.classList.toggle("is-start", welcome.page === 0);
+    }
+    if (welcome.fab) {
+      // Compose SetupBottomBar cycles the FAB corner radii by page % 3 and
+      // rotates the whole FAB by page * 360deg while counter-rotating the icon.
+      const shapes = ["50px 50px 50px 50px", "26px 26px 26px 26px", "18px 50px 18px 50px"];
+      welcome.fab.style.borderRadius = shapes[welcome.page % 3];
+      welcome.fab.style.transform = "rotate(" + welcome.page * 360 + "deg)";
+      welcome.fab.setAttribute("aria-label", last ? "完成" : "下一步");
+      welcome.fab.title = last ? "完成" : "下一步";
+    }
+    if (welcome.fabIcon) {
+      welcome.fabIcon.className = "mi mi-" + (last ? "check" : "arrow_forward");
+      welcome.fabIcon.style.transform = "rotate(" + (-welcome.page * 360) + "deg)";
+    }
+  }
+  function setWelcomePage(index, { animate = true } = {}) {
+    if (!welcome.open) return;
+    const next = Math.max(0, Math.min(welcome.pages.length - 1, index));
+    if (animate && next === welcome.page) return;
+    welcome.page = next;
+    if (welcome.track) {
+      if (!animate) welcome.track.classList.add("no-anim");
+      welcome.track.style.transform = "translate3d(-" + next * 100 + "%,0,0)";
+      if (!animate) requestAnimationFrame(() => { if (welcome.track) welcome.track.classList.remove("no-anim"); });
+    }
+    updateWelcomeChrome();
+  }
+  function advanceWelcome() {
+    if (!welcome.open) return;
+    if (welcome.page >= welcome.pages.length - 1) { closeWelcome(true); return; }
+    setWelcomePage(welcome.page + 1);
+  }
+  function closeWelcome(markSeen = true) {
+    if (!welcome.open) return;
+    welcome.open = false;
+    if (welcome.root) {
+      welcome.root.classList.add("hidden");
+      welcome.root.innerHTML = "";
+      welcome.root.onkeydown = null;
+    }
+    const app = $("#app");
+    if (app) app.removeAttribute("inert");
+    document.body.classList.remove("welcome-open");
+    if (markSeen) markWelcomeSeen();
+    const back = welcome.returnFocus;
+    if (back && back.isConnected) { try { back.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function openWelcome() {
+    const root = $("#welcome-root");
+    if (!root) return;
+    if (activeDialog) closeModal();
+    welcome.returnFocus = document.activeElement;
+    welcome.pages = welcomePages();
+    welcome.page = 0;
+    welcome.root = root;
+    welcome.track = welcomeNode("div", { class: "welcome-track" }, ...welcome.pages);
+    welcome.stepEl = welcomeNode("div", { class: "welcome-step is-start" }, "开始吧！");
+    welcome.fabIcon = welcomeIcon("arrow_forward", 24);
+    welcome.fab = welcomeNode("button", {
+      class: "welcome-fab", type: "button", "aria-label": "下一步", title: "下一步",
+      onclick: advanceWelcome,
+    }, welcome.fabIcon);
+    const closeButton = welcomeNode("button", {
+      class: "welcome-close", type: "button", "aria-label": "关闭使用向导", title: "关闭使用向导",
+      onclick: () => closeWelcome(true),
+    }, welcomeIcon("close", 22));
+    root.innerHTML = "";
+    root.append(closeButton,
+      welcomeNode("div", { class: "welcome-viewport" }, welcome.track),
+      welcomeNode("footer", { class: "welcome-bottom" },
+        welcomeNode("div", { class: "welcome-bottom-row" }, welcome.stepEl, welcome.fab)));
+    root.onkeydown = (event) => {
+      if (event.key === "Escape") { event.preventDefault(); closeWelcome(true); }
+      else if (event.key === "ArrowRight") { event.preventDefault(); advanceWelcome(); }
+      else if (event.key === "ArrowLeft") { event.preventDefault(); setWelcomePage(welcome.page - 1); }
+    };
+    root.classList.remove("hidden");
+    const app = $("#app");
+    if (app) app.setAttribute("inert", "");
+    document.body.classList.add("welcome-open");
+    welcome.open = true;
+    welcome.track.classList.add("no-anim");
+    updateWelcomeChrome();
+    requestAnimationFrame(() => {
+      if (welcome.track) welcome.track.classList.remove("no-anim");
+      try { root.focus({ preventScroll: true }); } catch (e) {}
+    });
+  }
+  function maybeOpenWelcomeOnFirstRun() {
+    if (!state.token || !state.admin || !state.settings) return;
+    if (welcomeSeen() || welcome.open) return;
+    setTimeout(() => {
+      if (!state.token || !state.admin || !state.settings || welcomeSeen() || welcome.open) return;
+      if (activeDialog) return;
+      openWelcome();
+    }, 350);
+  }
+
   // ------------------------------------------------------------ boot & listeners
   function bindGlobal() {
     $("#login-form").addEventListener("submit", submitLogin);
@@ -2863,6 +3293,7 @@
     });
     $("#profile-menu").addEventListener("closed", () => $("#btn-profile").setAttribute("aria-expanded", "false"));
     $("#menu-user-center").addEventListener("click", () => { closeProfileMenu(); openUserCenterModal(); });
+    $("#menu-welcome").addEventListener("click", () => { closeProfileMenu(); openWelcome(); });
     $("#menu-change-password").addEventListener("click", () => { closeProfileMenu(); openPasswordModal(); });
     $("#menu-logout").addEventListener("click", () => { closeProfileMenu(); doLogout(); });
     window.addEventListener("beforeunload", () => {

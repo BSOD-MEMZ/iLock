@@ -1180,3 +1180,249 @@ def test_client_config_carries_schedule_device_bindings(server):
     cfg = dev.ws.recv_until(lambda m: m["type"] == "config" and len(m["config"]["schedules"]) == 2)
     global_entry = next(s for s in cfg["config"]["schedules"] if s["name"] == "全局")
     assert global_entry["deviceIds"] is None
+
+
+# ------------------------------------------------- high-risk client actions
+def test_action_authorize_ws_notifies_admin_even_with_correct_password(server):
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "2468"})
+    admin = WsClient(server, f"/ws/admin?token={token}")
+    admin.recv_until(lambda m: m["type"] == "ready")
+    dev = _enroll(server, machine_id="ACTION-WS", name="讲台机")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    _lock_device(server, headers, dev)
+    before = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    before_ids = [e["id"] for e in before["events"]]
+    before_lock = before["devices"][0]["lock"]
+
+    dev.ws.send({"type": "action:authorize", "requestId": "act-bad", "action": "exit", "password": "0000"})
+    bad = dev.ws.recv_until(lambda m: m["type"] == "action:authorize:result" and m["requestId"] == "act-bad")
+    assert bad == {"type": "action:authorize:result", "requestId": "act-bad", "ok": False,
+                   "error": "密码不正确"}
+    time.sleep(0.3)
+    unchanged = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert [e["id"] for e in unchanged["events"]] == before_ids
+    assert unchanged["devices"][0]["lock"] == before_lock
+
+    # Correct password: the action is recorded as a notify-level event even
+    # though nothing was unlocked or broken.
+    dev.ws.send({"type": "action:authorize", "requestId": "act-ok", "action": "exit", "password": "2468"})
+    ok = dev.ws.recv_until(lambda m: m["type"] == "action:authorize:result" and m["requestId"] == "act-ok")
+    assert ok == {"type": "action:authorize:result", "requestId": "act-ok", "ok": True}
+    pushed = admin.recv_until(lambda m: m["type"] == "event" and m["event"]["type"] == "client_exit")
+    ev = pushed["event"]
+    assert ev["notify"] is True and ev["severity"] == "warning"
+    assert ev["deviceId"] == dev.id and ev["title"] == "学生机退出了 iLock"
+    assert ev["data"] == {"action": "exit", "deviceName": "讲台机", "passwordVerified": True}
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["devices"][0]["lock"] == before_lock
+    assert any(e["type"] == "client_exit" for e in st["events"])
+    assert st["unreadCount"] >= 1
+
+    # Uninstall is the danger-level variant.
+    dev.ws.send({"type": "action:authorize", "requestId": "act-uninstall", "action": "uninstall",
+                 "password": "2468"})
+    un = dev.ws.recv_until(lambda m: m["type"] == "action:authorize:result" and m["requestId"] == "act-uninstall")
+    assert un["ok"] is True
+    pushed = admin.recv_until(lambda m: m["type"] == "event" and m["event"]["type"] == "client_uninstall")
+    assert pushed["event"]["severity"] == "danger" and pushed["event"]["notify"] is True
+    admin.close()
+
+
+def test_client_http_action_and_uninstaller_confirmation(server):
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "13579"})
+    admin = WsClient(server, f"/ws/admin?token={token}")
+    admin.recv_until(lambda m: m["type"] == "ready")
+    dev = _enroll(server, machine_id="ACTION-HTTP", name="一号机")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    url = f"{server.base}/api/client/action"
+    body = {"deviceId": dev.id, "deviceSecret": dev.secret, "password": "13579", "action": "uninstall"}
+
+    # Unknown/disabled credentials never reveal whether a device exists.
+    r = httpx.post(url, json={**body, "deviceSecret": "wrong-secret"})
+    assert r.status_code == 401
+    r = httpx.post(url, json={**body, "deviceId": "missing-device"})
+    assert r.status_code == 401
+    # Unknown action / wrong password are rejected without an audit event.
+    before_ids = [e["id"] for e in httpx.get(f"{server.base}/api/state", headers=headers).json()["events"]]
+    r = httpx.post(url, json={**body, "action": "format-disk"})
+    assert r.status_code == 400 and r.json()["detail"] == "不支持的操作"
+    r = httpx.post(url, json={**body, "password": "00000"})
+    assert r.status_code == 400 and r.json()["detail"] == "密码不正确"
+    time.sleep(0.2)
+    after_ids = [e["id"] for e in httpx.get(f"{server.base}/api/state", headers=headers).json()["events"]]
+    assert after_ids == before_ids
+
+    ok = httpx.post(url, json=body)
+    assert ok.status_code == 200 and ok.json()["ok"] is True
+    pushed = admin.recv_until(lambda m: m["type"] == "event" and m["event"]["type"] == "client_uninstall")
+    ev = pushed["event"]
+    assert ev["severity"] == "danger" and ev["notify"] is True
+    assert ev["data"]["action"] == "uninstall" and ev["data"]["passwordVerified"] is True
+    assert ev["deviceId"] == dev.id
+    # Device credential remains valid for heartbeat reconnects; the HTTP path
+    # did not touch lock state.
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["devices"][0]["online"] is True
+
+    # Disabled devices cannot authorize their own removal, even with password.
+    r = httpx.patch(f"{server.base}/api/devices/{dev.id}", headers=headers, json={"disabled": True})
+    assert r.status_code == 200
+    r = httpx.post(url, json=body)
+    assert r.status_code == 403 and r.json()["detail"] == "设备已被管理员禁用"
+    admin.close()
+
+
+def test_install_script_registers_shortcuts_uninstall_entry_and_password_uninstaller(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "2468"})
+    ps = httpx.get(f"{server.base}/install.ps1").text
+    # Autostart + both shared/user shortcut locations + Control Panel entry.
+    assert "Set-ItemProperty -Path $runKey -Name 'iLockAgent'" in ps
+    for needle in (
+        "GetFolderPath('CommonPrograms')", "GetFolderPath('CommonDesktopDirectory')",
+        "GetFolderPath('Programs')", "GetFolderPath('DesktopDirectory')",
+        "iLock 学生端.lnk", "WScript.Shell",
+        "Microsoft\\Windows\\CurrentVersion\\Uninstall\\iLockClient",
+        "DisplayName", "UninstallString", "NoModify", "NoRepair", "EstimatedSize",
+        "uninstall.ps1", "action = 'uninstall'",
+        "/api/client/action", "当前锁屏密码",
+    ):
+        assert needle in ps, needle
+    assert "$uninstallFile = Join-Path $installDir 'uninstall.ps1'" in ps
+    assert "WriteAllText($uninstallFile, $uninstallScript" in ps
+    assert ps.index("Uninstall\\iLockClient") < ps.index("Start-Process -FilePath $exePath")
+    # The installed uninstaller asks the server to verify the lock-screen
+    # password and only then removes files, shortcuts and registry values.
+    assert "Confirm-WithServer" in ps and "PasswordBox" in ps
+    assert "Stop-Process" in ps and "Remove-Item -LiteralPath $installDir" in ps
+    assert "param([string]$StateDir = '')" in ps
+
+
+def test_admin_config_export_import_roundtrip(server):
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    admin = WsClient(server, f"/ws/admin?token={token}")
+    admin.recv_until(lambda m: m["type"] == "ready")
+    dev = _enroll(server, machine_id="CONFIG-EXPORT", name="配置机")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "2468"})
+    r = httpx.put(f"{server.base}/api/settings", headers=headers, json={
+        "schoolName": "实验中学", "timezone": "Asia/Tokyo", "lockNotice": "上课请安静",
+        "lockPersonalization": True, "unlockDurationMinutes": 20,
+        "offlineTimeoutSeconds": 40, "screenIntervalMs": 1200,
+        "screenWidth": 500, "screenQuality": 35,
+    })
+    assert r.status_code == 200, r.text
+    r = httpx.post(f"{server.base}/api/schedules", headers=headers, json={
+        "name": "上午", "days": [1, 2, 3, 4, 5], "startTime": "08:00", "endTime": "11:30",
+        "enabled": True, "deviceIds": [dev.id],
+    })
+    assert r.status_code == 200
+    r = httpx.put(f"{server.base}/api/blocklist", headers=headers,
+                  json={"enabled": True, "patterns": ["www.bilibili.com", "douyin.com"]})
+    assert r.status_code == 200
+    png = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4"
+           "2mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    r = httpx.put(f"{server.base}/api/global-wallpaper", headers=headers,
+                  json={"dataUrl": png, "name": "校徽.png"})
+    assert r.status_code == 200, r.text
+
+    exported = httpx.get(f"{server.base}/api/config/export", headers=headers)
+    assert exported.status_code == 200
+    cfg = exported.json()
+    assert cfg["format"] == "ilock-admin-config" and cfg["version"] == 1
+    assert cfg["settings"]["schoolName"] == "实验中学"
+    assert cfg["settings"]["timezone"] == "Asia/Tokyo"
+    assert cfg["settings"]["unlockDurationMinutes"] == 20
+    assert cfg["schedules"] == [{
+        "name": "上午", "days": [1, 2, 3, 4, 5], "startTime": "08:00", "endTime": "11:30",
+        "enabled": True, "deviceIds": [dev.id],
+    }]
+    assert cfg["blocklist"]["patterns"] == ["bilibili.com", "douyin.com"]
+    assert cfg["globalWallpaper"]["mime"] == "image/png"
+    assert cfg["globalWallpaper"]["name"] == "校徽.png"
+    # Credentials never leave the server through the export file.
+    raw = exported.text
+    assert "password_hash" not in raw
+    assert "unlock_password" not in raw
+
+    # Destroy the live configuration, then restore it from the exported file.
+    httpx.put(f"{server.base}/api/settings", headers=headers, json={
+        "schoolName": "被改掉", "timezone": "UTC", "unlockDurationMinutes": 5,
+        "lockPersonalization": False, "screenIntervalMs": 5000, "screenWidth": 640, "screenQuality": 50,
+    })
+    sched_id = httpx.get(f"{server.base}/api/schedules", headers=headers).json()["schedules"][0]["id"]
+    assert httpx.delete(f"{server.base}/api/schedules/{sched_id}", headers=headers).status_code == 200
+    assert httpx.put(f"{server.base}/api/blocklist", headers=headers,
+                     json={"enabled": False, "patterns": []}).status_code == 200
+    assert httpx.delete(f"{server.base}/api/global-wallpaper", headers=headers).status_code == 200
+
+    imported = httpx.post(f"{server.base}/api/config/import", headers=headers, json=cfg)
+    assert imported.status_code == 200, imported.text
+    result = imported.json()
+    assert result["ok"] is True
+    assert result["summary"] == {"settings": 11, "schedules": 1, "patterns": 2, "wallpaper": "replaced"}
+    assert result["settings"]["schoolName"] == "实验中学"
+    assert result["settings"]["lockPersonalization"] is True
+    assert result["settings"]["screenQuality"] == 35
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["settings"]["schoolName"] == "实验中学"
+    assert st["settings"]["timezone"] == "Asia/Tokyo"
+    assert st["blocklist"]["patterns"] == ["bilibili.com", "douyin.com"]
+    assert [s["name"] for s in st["schedules"]] == ["上午"]
+    assert st["schedules"][0]["deviceIds"] == [dev.id]
+    assert st["settings"]["globalWallpaperName"] == "校徽.png"
+    assert httpx.get(f"{server.base}/api/global-wallpaper").content.startswith(b"\x89PNG")
+    # Connected students receive the restored config and schedule; the import
+    # itself is visible in the notification center.
+    pushed_cfg = dev.ws.recv_until(
+        lambda m: m["type"] == "config" and m["config"]["schoolName"] == "实验中学"
+        and m["config"]["lockPersonalization"] is True
+        and m["config"]["webMonitor"]["patterns"] == ["bilibili.com", "douyin.com"]
+        and [s["name"] for s in m["config"]["schedules"]] == ["上午"]
+    )
+    assert pushed_cfg["config"]["schoolName"] == "实验中学"
+    ev = admin.recv_until(lambda m: m["type"] == "event" and m["event"]["type"] == "config_imported")
+    assert ev["event"]["notify"] is True and ev["event"]["data"]["summary"]["schedules"] == 1
+    admin.close()
+
+
+def test_admin_config_import_validates_before_writing_and_requires_admin(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    httpx.put(f"{server.base}/api/settings", headers=headers, json={"schoolName": "原学校"})
+    httpx.post(f"{server.base}/api/schedules", headers=headers, json={
+        "name": "原计划", "days": [1], "startTime": "08:00", "endTime": "09:00", "enabled": True,
+    })
+    original = httpx.get(f"{server.base}/api/config/export", headers=headers).json()
+    # Missing auth.
+    assert httpx.get(f"{server.base}/api/config/export").status_code == 401
+    assert httpx.post(f"{server.base}/api/config/import", json=original).status_code == 401
+    # Wrong format/version.
+    for bad in ({**original, "format": "something-else"}, {**original, "version": 99}):
+        r = httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad)
+        assert r.status_code == 400
+    # A later invalid schedule must prevent the earlier settings from applying.
+    bad = {
+        **original,
+        "settings": {**original["settings"], "schoolName": "不应写入"},
+        "schedules": [{"name": "坏计划", "days": [1], "startTime": "08:00", "endTime": "08:00"}],
+    }
+    r = httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad)
+    assert r.status_code == 400 and "时间无效" in r.json()["detail"]
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["settings"]["schoolName"] == "原学校"
+    assert [s["name"] for s in st["schedules"]] == ["原计划"]
+    # Invalid setting range and wallpaper magic are rejected as well.
+    bad = {**original, "settings": {**original["settings"], "screenQuality": 99}}
+    assert httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad).status_code == 400
+    bad = {**original, "globalWallpaper": {"name": "x.png", "mime": "image/png", "data": "aGVsbG8="}}
+    assert httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad).status_code == 400
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["settings"]["schoolName"] == "原学校"
+    assert st["settings"]["screenQuality"] == original["settings"]["screenQuality"]

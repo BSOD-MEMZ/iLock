@@ -59,6 +59,7 @@ Commands:
 ```json
 {"type":"open","target":"lock"}
 {"type":"open","target":"settings"}
+{"type":"open","target":"exit-confirm"}
 {"type":"open","target":"message","message":{"id":1,"ts":"…","title":"…","body":"…","level":"info"}}
 {"type":"close","target":"lock"}
 {"type":"power","action":"shutdown"}
@@ -81,14 +82,15 @@ any queued `open` commands. The UI must not start windows before it has received
 
 ```json
 {"type":"ui-hello","version":"0.1.0"}
-{"type":"windows","lock":true,"settings":false,"message":false}
+{"type":"windows","lock":true,"settings":false,"message":false,"confirm":false}
 {"type":"rpc","id":12,"method":"unlock.attempt","params":{"password":"123456"}}
 ```
 
 The UI sends `windows` whenever the set of open windows changes and right before
-it exits. When `lock`, `settings` and `message` are all false the UI exits itself;
-the agent may also terminate a UI process that did not exit after `close lock`
-when its last reported window state had no settings/message windows.
+it exits. These four booleans cover the lock screen, settings, teacher-message
+popups and the exit-confirmation window. When all four are false the UI exits
+itself; the agent may also terminate a UI process that did not exit after
+`close lock` when its last reported window state had no other windows.
 
 ### RPC methods
 
@@ -96,6 +98,8 @@ when its last reported window state had no settings/message windows.
 | --- | --- | --- |
 | `unlock.attempt` | `{password}` | `{ok, error?, unlockUntil?}` |
 | `unlock.verify` | `{password}` | `{ok, error?}` — read-only check for the settings Connection tab |
+| `security.confirm` | `{action:"exit", password}` | `{ok, error?}` — validates the current lock-screen password with the server, records the admin-notify `client_exit` event, and makes the agent exit (even while locked) after returning the reply |
+| `security.cancel` | `{action:"exit"}` | `{ok, error?}` — clears the pending exit-confirm prompt; rejected while a `security.confirm` request is in flight |
 | `unlock.request` | `{reason?}` | `{ok, error?, message?}` |
 | `unlock.accident` | `{}` | `{ok}` |
 | `unlock.status` | `{}` | `{enabled, durationMinutes, connected, pinLength}` |
@@ -128,6 +132,24 @@ notifications. Failures are `"无法连接服务器，请稍后再试"` when off
 pending, `"正在验证中，请稍候"` for a concurrent call, or the server's error
 text (for example `"密码不正确"`, `"管理员尚未设置学生解锁密码"`).
 
+### High-risk action confirmation
+
+Tray exit never quits the agent directly. The tray callback calls
+`OpenExitConfirm`, which keeps the UI alive and sends
+`{"type":"open","target":"exit-confirm"}`. The Electron confirmation window calls
+`security.confirm`; the agent forwards
+`{"type":"action:authorize","requestId":"…","action":"exit","password":"…"}`
+to the server (8 s timeout). The server validates the password with the same
+throttle as unlocking and **always** records a `client_exit` (warning,
+`notify=true`) event on success. Only after the server replies `ok:true` does the
+agent return the RPC success and set a short exit timer; a rejection is passed
+back as `{ok:false,error}` and the window stays open. `security.cancel` clears the
+prompt.
+
+The uninstaller uses `POST /api/client/action` with the local `deviceId` /
+`deviceSecret` instead of this WebSocket path, but shares the same server-side
+password check and `client_uninstall` (danger, `notify=true`) event.
+
 ## Tray menu
 
 - title entry (disabled): connection/lock status
@@ -135,7 +157,11 @@ text (for example `"密码不正确"`, `"管理员尚未设置学生解锁密码
 - **锁屏时置顶** (checkbox, synced to `prefs.alwaysOnTop`; disabled while locked)
 - **保持锁屏焦点** (checkbox, synced to `prefs.keepFocus`; default true)
 - separator
-- **退出 iLock** (disabled while locked) → send `quit`, stop network, exit
+- **退出 iLock** (always clickable) → ensure UI, send `open exit-confirm`; the UI
+  collects the current lock-screen password and calls `security.confirm`. Once
+  the server accepts it the agent sends `quit`, stops the network and exits even
+  if the device is locked. Cancelling the dialog or a wrong password does not
+  exit.
 
 Left-click the tray icon opens settings. A second agent instance signals the first
 one to open settings and exits. The agent itself has no window.
@@ -144,9 +170,9 @@ one to open settings and exits. The agent itself has no window.
 
 - Lock becomes required → ensure UI, send `open lock`; the UI opens the full-screen
   lock window. If the UI is already running for settings, reuse that process.
-- Lock ends → send `close lock`; the UI destroys the lock window. If no settings or
-  message window is open, the UI exits and the agent must terminate it if it has
-  not exited within a short grace period.
+- Lock ends → send `close lock`; the UI destroys the lock window. If no settings,
+  message or exit-confirmation window is open, the UI exits and the agent must
+  terminate it if it has not exited within a short grace period.
 - Settings requested while locked is allowed: the UI places the settings window
   above the lock screen.
 - A teacher message while locked is stored and pushed via `messages` (it is shown

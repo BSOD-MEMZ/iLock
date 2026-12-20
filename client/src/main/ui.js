@@ -12,7 +12,7 @@
 
 const {
   app, BrowserWindow, ipcMain, screen, globalShortcut, powerSaveBlocker,
-  dialog, nativeImage, net: electronNet,
+  dialog, nativeImage, nativeTheme, net: electronNet,
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -41,6 +41,7 @@ const RENDERER_DIR = path.join(__dirname, "..", "renderer");
 const PRELOAD_PATH = path.join(__dirname, "..", "preload", "index.js");
 const LOCK_PAGE = path.join(RENDERER_DIR, "lock.html");
 const SETTINGS_PAGE = path.join(RENDERER_DIR, "settings.html");
+const CONFIRM_PAGE = path.join(RENDERER_DIR, "confirm.html");
 const DATA_DIR = path.join(app.getPath("appData"), "iLockClient");
 const POLICY_FILE = path.join(DATA_DIR, "policy.json");
 
@@ -61,6 +62,7 @@ let messagesInitialized = false;
 
 let lockWindow = null;
 let settingsWindow = null;
+let confirmWindow = null;
 let messagePopup = null;
 let toastCapture = null;
 let smtcMedia = null;
@@ -219,6 +221,7 @@ function handleAgentLine(line) {
     case "open":
       if (msg.target === "lock") openLockWindow();
       else if (msg.target === "settings") openSettingsWindow();
+      else if (msg.target === "exit-confirm") openExitConfirmWindow();
       else if (msg.target === "message") {
         if (!state.lock.locked && messagePopup) {
           clearNoWindowWatch();
@@ -274,7 +277,7 @@ function connectAgent() {
     clearNoWindowWatch();
     noWindowTimer = setTimeout(() => {
       if (quitting) return;
-      if (!lockWindowAlive() && !settingsWindowAlive() && !messageBusy()) app.quit();
+      if (!lockWindowAlive() && !settingsWindowAlive() && !confirmWindowAlive() && !messageBusy()) app.quit();
     }, 5000);
     if (process.argv.includes("--settings")) {
       setTimeout(() => { if (!quitting) openSettingsWindow(); }, 150);
@@ -499,11 +502,23 @@ function lockWindowAlive() {
 function settingsWindowAlive() {
   return Boolean(settingsWindow && !settingsWindow.isDestroyed());
 }
+function confirmWindowAlive() {
+  return Boolean(confirmWindow && !confirmWindow.isDestroyed());
+}
 function messageBusy() {
   return Boolean(messagePopup && typeof messagePopup.isBusy === "function" && messagePopup.isBusy());
 }
 function hasVisibleSettings() {
   return settingsWindowAlive();
+}
+function raiseConfirmAboveLock() {
+  if (!confirmWindowAlive()) return;
+  try {
+    confirmWindow.setAlwaysOnTop(true, "screen-saver");
+    confirmWindow.show();
+    confirmWindow.focus();
+    confirmWindow.moveTop();
+  } catch (e) {}
 }
 function clearNoWindowWatch() {
   clearTimeout(noWindowTimer);
@@ -516,12 +531,13 @@ function reportWindowsState() {
     lock: lockWindowAlive(),
     settings: settingsWindowAlive(),
     message: messageBusy(),
+    confirm: confirmWindowAlive(),
   });
 }
 function maybeQuitIfNoWindowsSoon() {
   setTimeout(() => {
     if (quitting) return;
-    if (!lockWindowAlive() && !settingsWindowAlive() && !messageBusy()) app.quit();
+    if (!lockWindowAlive() && !settingsWindowAlive() && !confirmWindowAlive() && !messageBusy()) app.quit();
   }, 80);
 }
 function broadcast(channel, payload) {
@@ -661,17 +677,22 @@ function createLockWindow() {
         registerLockShortcuts();
       }
     } catch (e) {}
+    // A password confirmation opened while the lock screen was active must
+    // stay above it (its modal window is topmost).
+    raiseConfirmAboveLock();
     reportWindowsState();
   });
 
   lockWindow.on("focus", () => {
-    if (state.lock.locked && !hasVisibleSettings()) registerLockShortcuts();
+    if (state.lock.locked && !hasVisibleSettings() && !confirmWindowAlive()) registerLockShortcuts();
   });
   lockWindow.on("blur", () => {
-    if (!state.lock.locked || state.prefs.keepFocus === false || hasVisibleSettings()) return;
+    if (!state.lock.locked || state.prefs.keepFocus === false || hasVisibleSettings() ||
+        confirmWindowAlive()) return;
     clearTimeout(lockBlurTimer);
     lockBlurTimer = setTimeout(() => {
-      if (!lockWindowAlive() || !state.lock.locked || hasVisibleSettings() || quitting) return;
+      if (!lockWindowAlive() || !state.lock.locked || hasVisibleSettings() ||
+          confirmWindowAlive() || quitting) return;
       if (lockWindow.isFocused()) return;
       try { lockWindow.focus(); lockWindow.moveTop(); } catch (e) {}
     }, 250);
@@ -751,6 +772,63 @@ function raiseSettingsAboveLock() {
     apply();
     settingsRaiseTimer = setTimeout(apply, 600);
   }, 180);
+}
+
+// ------------------------------------------------------------ exit confirmation
+// Tray "退出 iLock" and other high-risk actions are confirmed here, never by
+// the resident agent. The password is verified by the server through the
+// agent, which also records a notify-level event for the administrator.
+function openExitConfirmWindow() {
+  clearNoWindowWatch();
+  if (confirmWindowAlive()) {
+    raiseConfirmAboveLock();
+    reportWindowsState();
+    return;
+  }
+  confirmWindow = new BrowserWindow({
+    width: 440, height: 372,
+    resizable: false, minimizable: false, maximizable: false, frame: false,
+    show: false, title: "退出 iLock",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#141218" : "#FEF7FF",
+    webPreferences: {
+      preload: PRELOAD_PATH,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      additionalArguments: ["--ilock-page=confirm"],
+    },
+  });
+  confirmWindow.setMenu(null);
+  confirmWindow.loadFile(CONFIRM_PAGE);
+  try { confirmWindow.setAlwaysOnTop(true, "screen-saver"); } catch (e) {}
+  confirmWindow.once("ready-to-show", () => {
+    if (!confirmWindowAlive() || quitting) return;
+    try {
+      confirmWindow.center();
+      confirmWindow.show();
+      confirmWindow.focus();
+      confirmWindow.moveTop();
+    } catch (e) {}
+    reportWindowsState();
+  });
+  confirmWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+  confirmWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  confirmWindow.on("closed", () => {
+    confirmWindow = null;
+    if (!quitting && agentConnected) {
+      // Closing the dialog without the explicit Cancel RPC (X button / crash)
+      // must release the agent's pending exit prompt.
+      agentRequestRaw("security.cancel", { action: "exit" }).catch(() => {});
+    }
+    // Return focus to the lock screen if it is still required, unless a
+    // settings window now owns the foreground.
+    if (!quitting && state.lock.locked && lockWindowAlive() && !settingsWindowAlive()) {
+      try { lockWindow.show(); lockWindow.focus(); lockWindow.moveTop(); registerLockShortcuts(); } catch (e) {}
+    }
+    reportWindowsState();
+    maybeQuitIfNoWindowsSoon();
+  });
+  reportWindowsState();
 }
 
 // ------------------------------------------------------------ settings window
@@ -1032,6 +1110,32 @@ function registerIpc() {
   });
   ipcMain.handle("system:start-apps", () => system.listStartApps());
   ipcMain.handle("system:launch-app", (event, appId) => system.launchApp(String(appId || "")));
+  // Password-gated tray exit. The agent sends action:authorize to the server
+  // (which records the admin alert) and only then starts the exit sequence.
+  ipcMain.handle("security:confirm-exit", async (event, password) => {
+    try {
+      const reply = await agentRequestRaw("security.confirm", {
+        action: "exit", password: String(password || ""),
+      }, 15000);
+      if (reply && (reply.ok === true || (reply.result && reply.result.ok === true))) return { ok: true };
+      return {
+        ok: false,
+        error: (reply && (reply.error || (reply.result && reply.result.error))) || "验证失败，请稍后再试",
+      };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || "验证失败，请稍后再试" };
+    }
+  });
+  ipcMain.handle("security:cancel-exit", async () => {
+    try { return await agentResult("security.cancel", { action: "exit" }); }
+    catch (e) { return { ok: false, error: (e && e.message) || "操作失败" }; }
+  });
+  ipcMain.handle("window:close-confirm", () => {
+    if (confirmWindowAlive()) {
+      try { confirmWindow.close(); } catch (e) {}
+    }
+    return true;
+  });
   ipcMain.handle("window:close-settings", () => {
     if (settingsWindowAlive()) {
       try { settingsWindow.close(); } catch (e) {}

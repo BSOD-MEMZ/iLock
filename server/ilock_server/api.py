@@ -120,6 +120,16 @@ class GlobalWallpaperBody(BaseModel):
     name: str | None = Field(default=None, max_length=120)
 
 
+class ClientActionBody(BaseModel):
+    deviceId: str = Field(min_length=1, max_length=80)
+    deviceSecret: str = Field(min_length=1, max_length=512)
+    password: str = Field(default="", max_length=64)
+    action: str = Field(min_length=1, max_length=32)
+
+
+ADMIN_CONFIG_FORMAT = "ilock-admin-config"
+ADMIN_CONFIG_VERSION = 1
+
 GLOBAL_WALLPAPER_MAX_BYTES = 8 * 1024 * 1024
 GLOBAL_WALLPAPER_DATA_URL = re.compile(
     r"^data:image/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)$"
@@ -170,6 +180,308 @@ def _ps_quote(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+UNINSTALL_SCRIPT_TEMPLATE = r"""#requires -Version 5.1
+# iLock 学生端卸载程序。卸载前必须验证当前锁屏密码，成功后先通知服务器，再删除本机程序。
+param([string]$StateDir = '')
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.ServicePointManager]::SecurityProtocol
+} catch { }
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+
+$appName = 'iLock 学生端'
+$installDir = $PSScriptRoot
+$machineDir = Join-Path $env:ProgramFiles 'iLockClient'
+$isMachine = ($installDir.TrimEnd('\') -ieq $machineDir.TrimEnd('\'))
+$originalStateDir = $StateDir
+$windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if (-not (Test-Path -LiteralPath $windowsPowerShell)) { $windowsPowerShell = 'powershell.exe' }
+
+function Test-IsAdmin {
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+if ($isMachine -and -not (Test-IsAdmin)) {
+    try {
+        $quotedScript = '"' + $PSCommandPath + '"'
+        $quotedState = '"' + $env:APPDATA + '"'
+        Start-Process -FilePath $windowsPowerShell -Verb RunAs -WindowStyle Hidden -ArgumentList (
+            '-NoProfile -ExecutionPolicy Bypass -File ' + $quotedScript + ' -StateDir ' + $quotedState
+        ) | Out-Null
+    } catch {
+        [System.Windows.MessageBox]::Show('需要管理员权限才能卸载 iLock 学生端。', $appName, 'OK', 'Warning') | Out-Null
+    }
+    exit 0
+}
+
+if ([string]::IsNullOrWhiteSpace($originalStateDir)) { $originalStateDir = $env:APPDATA }
+$statePath = Join-Path $originalStateDir 'iLockClient\state.json'
+if (-not (Test-Path -LiteralPath $statePath)) {
+    [System.Windows.MessageBox]::Show('找不到学生端数据，无法验证锁屏密码。请先启动一次 iLock 学生端并连接服务器。', $appName, 'OK', 'Warning') | Out-Null
+    exit 1
+}
+try {
+    $deviceState = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+} catch {
+    $deviceState = $null
+}
+if ($null -eq $deviceState -or -not $deviceState.deviceId -or -not $deviceState.deviceSecret) {
+    [System.Windows.MessageBox]::Show('学生端尚未完成注册，无法验证锁屏密码。请先连接服务器后再卸载。', $appName, 'OK', 'Warning') | Out-Null
+    exit 1
+}
+$script:DeviceId = [string]$deviceState.deviceId
+$script:DeviceSecret = [string]$deviceState.deviceSecret
+
+$script:ServerCandidates = @()
+foreach ($raw in @($deviceState.serverUrl) + @($deviceState.serverUrls)) {
+    $url = ([string]$raw).Trim().TrimEnd('/')
+    if ($url -and ($script:ServerCandidates -notcontains $url)) { $script:ServerCandidates += $url }
+}
+$bootstrapPath = Join-Path $installDir 'bootstrap.json'
+if (Test-Path -LiteralPath $bootstrapPath) {
+    try {
+        $bootstrap = Get-Content -LiteralPath $bootstrapPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($raw in @($bootstrap.serverUrl) + @($bootstrap.serverUrls)) {
+            $url = ([string]$raw).Trim().TrimEnd('/')
+            if ($url -and ($script:ServerCandidates -notcontains $url)) { $script:ServerCandidates += $url }
+        }
+    } catch { }
+}
+if ($script:ServerCandidates.Count -eq 0) {
+    [System.Windows.MessageBox]::Show('找不到服务器地址，无法验证锁屏密码。', $appName, 'OK', 'Warning') | Out-Null
+    exit 1
+}
+
+function Get-HttpErrorMessage($err) {
+    try {
+        $response = $err.Exception.Response
+        if ($null -eq $response) { return $null }
+        $detail = $null
+        try {
+            $stream = $response.GetResponseStream()
+            if ($stream) {
+                $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+                $text = $reader.ReadToEnd()
+                try {
+                    $payload = $text | ConvertFrom-Json
+                    if ($payload -and $payload.detail) { $detail = [string]$payload.detail }
+                } catch { }
+            }
+        } catch { }
+        if (-not $detail) {
+            $status = 0
+            try { $status = [int]$response.StatusCode } catch { }
+            if ($status -gt 0) { $detail = "服务器拒绝了卸载请求（HTTP $status）" } else { $detail = '服务器拒绝了卸载请求' }
+        }
+        return $detail
+    } catch {
+        return $null
+    }
+}
+
+function Confirm-WithServer([string]$password) {
+    $payload = @{
+        deviceId = $script:DeviceId
+        deviceSecret = $script:DeviceSecret
+        password = $password
+        action = 'uninstall'
+    } | ConvertTo-Json -Compress
+    $lastError = '无法连接服务器，请检查网络后重试。'
+    foreach ($base in $script:ServerCandidates) {
+        try {
+            $result = Invoke-RestMethod -Uri ($base + '/api/client/action') -Method Post -ContentType 'application/json' -Body $payload -TimeoutSec 10 -ErrorAction Stop
+            if ($result -and $result.ok) { return $true }
+            $lastError = '服务器未确认卸载请求，请稍后重试。'
+        } catch {
+            $detail = Get-HttpErrorMessage $_
+            if ($detail) { throw $detail }
+            $lastError = '无法连接服务器，请检查网络后重试。'
+        }
+    }
+    throw $lastError
+}
+
+[xml]$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="卸载 iLock 学生端" Width="460" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize" Topmost="True"
+        Background="#FEF7FF" Foreground="#1D1B20" FontFamily="Microsoft YaHei UI"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+  <Window.Resources>
+    <Style x:Key="RoundButton" TargetType="Button">
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Padding" Value="18,0"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="20" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Surface" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <StackPanel Margin="28,26,28,24">
+    <TextBlock Text="卸载 iLock 学生端" FontSize="24" FontWeight="SemiBold" Foreground="#1D1B20"/>
+    <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontSize="13" LineHeight="20" Foreground="#49454F"
+               Text="卸载前需要输入当前锁屏密码。卸载后，这台学生机将不再受老师控制。"/>
+    <TextBlock Margin="0,20,0,6" Text="当前锁屏密码" FontSize="12" FontWeight="SemiBold" Foreground="#49454F"/>
+    <PasswordBox x:Name="PasswordInput" Height="42" FontSize="18" MaxLength="64" Padding="10,6"
+                 BorderBrush="#79747E" BorderThickness="1" Background="White"/>
+    <TextBlock x:Name="ErrorText" Margin="0,8,0,0" MinHeight="20" TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="#B3261E"/>
+    <TextBlock x:Name="StatusText" Margin="0,2,0,0" MinHeight="18" TextWrapping="Wrap" FontSize="12" Foreground="#6750A4"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+      <Button x:Name="CancelButton" Content="取消" Width="88" Margin="0,0,10,0" IsCancel="True"
+              Style="{StaticResource RoundButton}" Background="#E8DEF8" Foreground="#1D192B"/>
+      <Button x:Name="ConfirmButton" Content="卸载" Width="104" IsDefault="True"
+              Style="{StaticResource RoundButton}" Background="#B3261E" Foreground="White"/>
+    </StackPanel>
+  </StackPanel>
+</Window>
+"@
+$reader = New-Object System.Xml.XmlNodeReader $xaml
+$script:Window = [Windows.Markup.XamlReader]::Load($reader)
+$script:PasswordInput = $script:Window.FindName('PasswordInput')
+$script:ErrorText = $script:Window.FindName('ErrorText')
+$script:StatusText = $script:Window.FindName('StatusText')
+$script:ConfirmButton = $script:Window.FindName('ConfirmButton')
+$script:CancelButton = $script:Window.FindName('CancelButton')
+
+$script:ConfirmButton.Add_Click({
+    $password = $script:PasswordInput.Password
+    if ($password -notmatch '^[0-9]{4,64}$') {
+        $script:ErrorText.Text = '请输入当前锁屏密码（4~64 位数字）。'
+        return
+    }
+    $script:ErrorText.Text = ''
+    $script:StatusText.Text = '正在验证锁屏密码…'
+    $script:ConfirmButton.IsEnabled = $false
+    $script:CancelButton.IsEnabled = $false
+    try {
+        [void](Confirm-WithServer -Password $password)
+        $script:Window.DialogResult = $true
+    } catch {
+        $script:StatusText.Text = ''
+        $script:ErrorText.Text = $_.Exception.Message
+        $script:PasswordInput.SelectAll()
+        [void]$script:PasswordInput.Focus()
+        $script:ConfirmButton.IsEnabled = $true
+        $script:CancelButton.IsEnabled = $true
+    }
+})
+$script:CancelButton.Add_Click({
+    $script:Window.DialogResult = $false
+})
+$script:Window.Add_Loaded({
+    [void]$script:PasswordInput.Focus()
+})
+
+$accepted = $false
+try {
+    [void]$script:Window.ShowDialog()
+    $accepted = ($script:Window.DialogResult -eq $true)
+} catch {
+    $accepted = $false
+}
+if (-not $accepted) { exit 0 }
+
+# The server has recorded a notify-level event before any local file is touched.
+Set-Location -LiteralPath $env:TEMP
+$prefix = $installDir.TrimEnd('\') + '\'
+foreach ($processName in @('iLockAgent', 'iLockClient')) {
+    Get-Process -Name $processName -ErrorAction SilentlyContinue | ForEach-Object {
+        try {
+            if ($_.Path -and $_.Path.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+    }
+}
+for ($i = 0; $i -lt 30; $i++) {
+    $stillRunning = $false
+    foreach ($processName in @('iLockAgent', 'iLockClient')) {
+        foreach ($proc in @(Get-Process -Name $processName -ErrorAction SilentlyContinue)) {
+            try {
+                if ($proc.Path -and $proc.Path.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $stillRunning = $true
+                }
+            } catch { }
+        }
+    }
+    if (-not $stillRunning) { break }
+    Start-Sleep -Milliseconds 200
+}
+
+foreach ($folderType in @('CommonPrograms', 'Programs', 'CommonDesktopDirectory', 'DesktopDirectory')) {
+    try {
+        $folder = [Environment]::GetFolderPath($folderType)
+        if (-not $folder) { continue }
+        $shortcut = Join-Path $folder 'iLock 学生端.lnk'
+        if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
+    } catch { }
+}
+
+foreach ($runKey in @(
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run',
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+)) {
+    foreach ($valueName in @('iLockAgent', 'iLockClient')) {
+        try {
+            $value = Get-ItemPropertyValue -Path $runKey -Name $valueName -ErrorAction Stop
+            if ($valueName -eq 'iLockClient' -or ([string]$value).ToLowerInvariant().Contains($installDir.ToLowerInvariant())) {
+                Remove-ItemProperty -Path $runKey -Name $valueName -ErrorAction SilentlyContinue
+            }
+        } catch { }
+    }
+}
+
+foreach ($uninstallKey in @(
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\iLockClient',
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\iLockClient',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\iLockClient',
+    'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\iLockClient'
+)) {
+    try {
+        if (Test-Path $uninstallKey) { Remove-Item -Path $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
+    } catch { }
+}
+
+$directoryRemoved = $false
+try {
+    Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction Stop
+    $directoryRemoved = $true
+} catch { }
+if (-not $directoryRemoved -or (Test-Path -LiteralPath $installDir)) {
+    try {
+        $cleanup = '/d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q "' + $installDir + '"'
+        Start-Process -FilePath $env:ComSpec -ArgumentList $cleanup -WindowStyle Hidden | Out-Null
+    } catch { }
+}
+
+[System.Windows.MessageBox]::Show('iLock 学生端已卸载。', $appName, 'OK', 'Information') | Out-Null
+exit 0
+"""
+
+
+def build_uninstall_script() -> str:
+    return UNINSTALL_SCRIPT_TEMPLATE
+
+
 def build_install_script(server_url: str, client_version: str = "0.1.0",
                          server_urls: list[str] | None = None) -> str:
     server_url = server_url.rstrip("/")
@@ -182,7 +494,8 @@ def build_install_script(server_url: str, client_version: str = "0.1.0",
         urls = [server_url]
     safe_url = server_url.replace("'", "''")
     safe_urls = ", ".join(_ps_quote(url) for url in urls)
-    return f"""# iLock 学生端静默安装脚本 (client {client_version})
+    safe_version = _ps_quote(str(client_version))
+    script = f"""# iLock 学生端静默安装脚本 (client {client_version})
 # 用法: irm {server_url}/install.ps1 -UseBasicParsing | iex
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -198,6 +511,12 @@ $server = '{safe_url}'
 # on-demand Electron UI that the agent starts for lock/settings/messages.
 $exeName = 'iLockAgent.exe'
 $uiExeName = 'iLockClient.exe'
+$clientVersion = {safe_version}
+# Written next to the app below. It asks for the current lock-screen password
+# before removing anything and reports the uninstall to the server.
+$uninstallScript = @'
+__ILOCK_UNINSTALL_SCRIPT__
+'@
 
 $running = Get-Process -Name 'iLockAgent','iLockClient' -ErrorAction SilentlyContinue
 if ($running) {{ $running | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }}
@@ -240,31 +559,82 @@ try {{
 
     $exePath = Join-Path $installDir $exeName
     $uiExePath = Join-Path $installDir $uiExeName
+    $uninstallFile = Join-Path $installDir 'uninstall.ps1'
+    [System.IO.File]::WriteAllText($uninstallFile, $uninstallScript, (New-Object System.Text.UTF8Encoding($true)))
     $led = Join-Path $env:WINDIR 'System32\\icacls.exe'
     if (Test-Path $led) {{
         & $led $exePath /grant '*S-1-1-0:(RX)' *> $null
         & $led $uiExePath /grant '*S-1-1-0:(RX)' *> $null
     }}
 
-    # Remove the old Electron autostart value (it must not launch the UI at
-    # login) from both hives so upgrades from the old client are clean.
+    # Remove old iLock autostart values from both hives so upgrades (including
+    # per-user -> machine installs) cannot leave a stale launch entry behind.
     foreach ($rk in @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run')) {{
         Remove-ItemProperty -Path $rk -Name 'iLockClient' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $rk -Name 'iLockAgent' -ErrorAction SilentlyContinue
     }}
     New-Item -Path $runKey -Force | Out-Null
     Set-ItemProperty -Path $runKey -Name 'iLockAgent' -Value ('"' + $exePath + '"')
 
-    $programs = [Environment]::GetFolderPath('Programs')
+    # Start-menu and desktop shortcuts. A machine install writes the shared
+    # (Public / All Users) copies so every account on the computer sees them.
+    if ($isAdmin) {{
+        $shortcutDirs = @([Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('CommonDesktopDirectory'))
+    }} else {{
+        $shortcutDirs = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('DesktopDirectory'))
+    }}
+    $oldShortcutDirs = @(
+        [Environment]::GetFolderPath('Programs'),
+        [Environment]::GetFolderPath('DesktopDirectory'),
+        [Environment]::GetFolderPath('CommonPrograms'),
+        [Environment]::GetFolderPath('CommonDesktopDirectory')
+    ) | Where-Object {{ $_ }} | Select-Object -Unique
+    foreach ($dir in $oldShortcutDirs) {{
+        $oldLink = Join-Path $dir 'iLock 学生端.lnk'
+        if (Test-Path -LiteralPath $oldLink) {{ Remove-Item -LiteralPath $oldLink -Force -ErrorAction SilentlyContinue }}
+    }}
     try {{
         $shell = New-Object -ComObject WScript.Shell
-        $lnk = $shell.CreateShortcut((Join-Path $programs 'iLock 学生端.lnk'))
-        $lnk.TargetPath = $exePath
-        $lnk.Arguments = '--settings'
-        $lnk.WorkingDirectory = $installDir
-        $lnk.IconLocation = $exePath
-        $lnk.Description = 'iLock 教室学生端'
-        $lnk.Save()
+        foreach ($dir in $shortcutDirs) {{
+            if (-not $dir) {{ continue }}
+            $lnk = $shell.CreateShortcut((Join-Path $dir 'iLock 学生端.lnk'))
+            $lnk.TargetPath = $exePath
+            $lnk.Arguments = '--settings'
+            $lnk.WorkingDirectory = $installDir
+            $lnk.IconLocation = $exePath + ',0'
+            $lnk.Description = 'iLock 教室学生端'
+            $lnk.Save()
+        }}
     }} catch {{ }}
+
+    # Programs and Features / Control Panel uninstall entry. Removing the stale
+    # registration from the other hive also cleans old per-user installs.
+    if ($isAdmin) {{
+        $uninstallKey = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\iLockClient'
+        $staleUninstallKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\iLockClient'
+    }} else {{
+        $uninstallKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\iLockClient'
+        $staleUninstallKey = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\iLockClient'
+    }}
+    try {{
+        if (Test-Path $staleUninstallKey) {{ Remove-Item -Path $staleUninstallKey -Recurse -Force -ErrorAction SilentlyContinue }}
+    }} catch {{ }}
+    New-Item -Path $uninstallKey -Force | Out-Null
+    $installedBytes = (Get-ChildItem -LiteralPath $installDir -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    $estimatedKb = 0
+    if ($installedBytes) {{ $estimatedKb = [int][Math]::Ceiling($installedBytes / 1KB) }}
+    Set-ItemProperty -Path $uninstallKey -Name 'DisplayName' -Value 'iLock 学生端'
+    Set-ItemProperty -Path $uninstallKey -Name 'DisplayVersion' -Value $clientVersion
+    Set-ItemProperty -Path $uninstallKey -Name 'Publisher' -Value 'iLock'
+    Set-ItemProperty -Path $uninstallKey -Name 'InstallLocation' -Value $installDir
+    Set-ItemProperty -Path $uninstallKey -Name 'DisplayIcon' -Value ($exePath + ',0')
+    $winPs = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    if (-not (Test-Path -LiteralPath $winPs)) {{ $winPs = 'powershell.exe' }}
+    Set-ItemProperty -Path $uninstallKey -Name 'UninstallString' -Value ('"' + $winPs + '" -NoProfile -ExecutionPolicy Bypass -File "' + $uninstallFile + '"')
+    Set-ItemProperty -Path $uninstallKey -Name 'InstallDate' -Value (Get-Date -Format 'yyyyMMdd')
+    New-ItemProperty -Path $uninstallKey -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $uninstallKey -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $uninstallKey -Name 'EstimatedSize' -Value $estimatedKb -PropertyType DWord -Force | Out-Null
 
     Start-Process -FilePath $exePath -WorkingDirectory $installDir
 }} finally {{
@@ -272,6 +642,7 @@ try {{
     Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
 }}
 """
+    return script.replace("__ILOCK_UNINSTALL_SCRIPT__", build_uninstall_script().rstrip("\n"))
 
 
 def build_install_cmd(server_url: str) -> str:
@@ -460,6 +831,234 @@ def create_app(
             "clientZipName": CLIENT_ZIP_NAME,
             "clientZipSize": zip_path.stat().st_size if zip_path.is_file() else 0,
             "clientZipMtime": iso(datetime.fromtimestamp(zip_path.stat().st_mtime, tz=timezone.utc)) if zip_path.is_file() else None,
+        }
+
+    # ------------------------------------------------------ admin config file
+    def admin_config_export(session: dict) -> dict[str, Any]:
+        """Portable administrator configuration.
+
+        Secrets are deliberately absent: the admin login hash, admin sessions
+        and the student unlock-password hash stay on this server. Global
+        wallpaper bytes are embedded so a config file is self-contained.
+        """
+        schedules_out = []
+        for row in db.query("SELECT * FROM schedules ORDER BY id"):
+            try:
+                device_ids = json.loads(row["device_ids"]) if row["device_ids"] else []
+            except Exception:
+                device_ids = []
+            schedules_out.append({
+                "name": row["name"],
+                "days": sorted(schedule_engine.parse_days(row["days"])),
+                "startTime": row["start_time"],
+                "endTime": row["end_time"],
+                "enabled": bool(row["enabled"]),
+                "deviceIds": [str(i) for i in device_ids] if isinstance(device_ids, list) else [],
+            })
+        wallpaper_out = None
+        wp_path = global_wallpaper_path()
+        if wp_path is not None:
+            wallpaper_out = {
+                "name": str(cfg.get("global_wallpaper_name") or wp_path.name),
+                "mime": mimetypes.guess_type(wp_path.name)[0] or "application/octet-stream",
+                "data": base64.b64encode(wp_path.read_bytes()).decode("ascii"),
+            }
+        return {
+            "format": ADMIN_CONFIG_FORMAT,
+            "version": ADMIN_CONFIG_VERSION,
+            "exportedAt": iso(rt.now()),
+            "serverVersion": __version__,
+            "exportedBy": session["username"],
+            "settings": {
+                "timezone": cfg.get("timezone"),
+                "lockNotice": cfg.get("lock_notice"),
+                "schoolName": cfg.get("school_name"),
+                "lockPersonalization": bool(cfg.get("lock_personalization", False)),
+                "unlockDurationMinutes": cfg.get("unlock_duration_minutes"),
+                "offlineTimeoutSeconds": cfg.get("offline_timeout_seconds"),
+                "screenIntervalMs": cfg.get("screen_interval_ms"),
+                "screenWidth": cfg.get("screen_width"),
+                "screenQuality": cfg.get("screen_quality"),
+                "publicServerUrl": cfg.get("public_server_url") or "",
+                "webMonitorEnabled": bool(cfg.get("web_monitor_enabled", True)),
+            },
+            "schedules": schedules_out,
+            "blocklist": blocklist_public(),
+            "globalWallpaper": wallpaper_out,
+        }
+
+    def parse_admin_config(body: Any) -> dict[str, Any]:
+        """Validate every imported field before anything is written."""
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="配置文件格式无效")
+        if body.get("format") != ADMIN_CONFIG_FORMAT:
+            raise HTTPException(status_code=400, detail="这不是 iLock 管理员配置文件")
+        if body.get("version") != ADMIN_CONFIG_VERSION:
+            raise HTTPException(status_code=400, detail="不支持的配置文件版本")
+
+        def require_bool(value: Any, label: str) -> bool:
+            if not isinstance(value, bool):
+                raise HTTPException(status_code=400, detail=f"{label} 应为布尔值")
+            return value
+
+        def require_int(value: Any, label: str, lo: int, hi: int) -> int:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise HTTPException(status_code=400, detail=f"{label} 应为整数")
+            if not lo <= value <= hi:
+                raise HTTPException(status_code=400, detail=f"{label} 需在 {lo}~{hi} 之间")
+            return value
+
+        def require_text(value: Any, label: str, max_len: int) -> str:
+            if not isinstance(value, str):
+                raise HTTPException(status_code=400, detail=f"{label} 应为文本")
+            if len(value) > max_len:
+                raise HTTPException(status_code=400, detail=f"{label} 不能超过 {max_len} 个字符")
+            return value
+
+        raw_settings = body.get("settings", {})
+        if not isinstance(raw_settings, dict):
+            raise HTTPException(status_code=400, detail="settings 格式无效")
+        updates: dict[str, Any] = {}
+        screen_changed = False
+        if "timezone" in raw_settings:
+            tz_value = require_text(raw_settings["timezone"], "时区", 80).strip()
+            try:
+                ZoneInfo(tz_value)
+            except ZoneInfoNotFoundError:
+                raise HTTPException(status_code=400, detail="时区无效")
+            updates["timezone"] = tz_value
+        if "lockNotice" in raw_settings:
+            updates["lock_notice"] = require_text(raw_settings["lockNotice"], "锁屏寄语", 200).strip()[:200]
+        if "schoolName" in raw_settings:
+            updates["school_name"] = require_text(raw_settings["schoolName"], "学校 / 系统名称", 60).strip()[:60]
+        if "lockPersonalization" in raw_settings:
+            updates["lock_personalization"] = require_bool(
+                raw_settings["lockPersonalization"], "锁定学生个性化功能")
+        if "unlockDurationMinutes" in raw_settings:
+            updates["unlock_duration_minutes"] = require_int(
+                raw_settings["unlockDurationMinutes"], "解锁时长（分钟）", 1, 1440)
+        if "offlineTimeoutSeconds" in raw_settings:
+            updates["offline_timeout_seconds"] = require_int(
+                raw_settings["offlineTimeoutSeconds"], "离线判定时间（秒）", 20, 300)
+        if "screenIntervalMs" in raw_settings:
+            updates["screen_interval_ms"] = require_int(
+                raw_settings["screenIntervalMs"], "画面刷新间隔（毫秒）", 300, 10000)
+            screen_changed = True
+        if "screenWidth" in raw_settings:
+            updates["screen_width"] = require_int(
+                raw_settings["screenWidth"], "缩略图宽度", 160, 640)
+            screen_changed = True
+        if "screenQuality" in raw_settings:
+            updates["screen_quality"] = require_int(
+                raw_settings["screenQuality"], "画面质量", 20, 50)
+            screen_changed = True
+        if "publicServerUrl" in raw_settings:
+            url = require_text(raw_settings["publicServerUrl"], "服务器对外地址", 200).strip().rstrip("/")
+            if url:
+                parsed = urlparse(url)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    raise HTTPException(status_code=400, detail="服务器对外地址应为 http(s)://主机:端口 形式")
+            updates["public_server_url"] = url
+        if "webMonitorEnabled" in raw_settings:
+            updates["web_monitor_enabled"] = require_bool(
+                raw_settings["webMonitorEnabled"], "网站访问监测")
+
+        schedules: list[dict[str, Any]] | None = None
+        if "schedules" in body:
+            raw_schedules = body["schedules"]
+            if not isinstance(raw_schedules, list):
+                raise HTTPException(status_code=400, detail="schedules 格式无效")
+            if len(raw_schedules) > 200:
+                raise HTTPException(status_code=400, detail="锁屏计划最多 200 个")
+            schedules = []
+            for index, item in enumerate(raw_schedules, start=1):
+                if not isinstance(item, dict):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个锁屏计划格式无效")
+                name = require_text(item.get("name", ""), f"第 {index} 个计划名称", 60).strip()
+                if not name:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个计划名称不能为空")
+                days = schedule_engine.days_to_string(schedule_engine.parse_days(item.get("days")))
+                if not days:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个计划未选择星期")
+                start = require_text(item.get("startTime", ""), f"第 {index} 个计划开始时间", 10)
+                end = require_text(item.get("endTime", ""), f"第 {index} 个计划结束时间", 10)
+                if not schedule_engine.validate_window(start, end):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"第 {index} 个计划时间无效（HH:MM，开始与结束不能相同）")
+                enabled_raw = item.get("enabled", True)
+                if not isinstance(enabled_raw, bool):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个计划 enabled 应为布尔值")
+                raw_ids = item.get("deviceIds") or []
+                if not isinstance(raw_ids, list):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个计划 deviceIds 格式无效")
+                if len(raw_ids) > 5000:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个计划绑定设备过多")
+                ids: list[str] = []
+                for device_id in raw_ids:
+                    if not isinstance(device_id, str):
+                        raise HTTPException(status_code=400, detail=f"第 {index} 个计划 deviceIds 应为文本")
+                    device_id = device_id.strip()
+                    if device_id and device_id not in ids:
+                        ids.append(device_id)
+                schedules.append({
+                    "name": name, "days": days, "start_time": start, "end_time": end,
+                    "enabled": enabled_raw, "device_ids": ids,
+                })
+
+        blocklist_update = None
+        if "blocklist" in body:
+            raw_blocklist = body["blocklist"]
+            if not isinstance(raw_blocklist, dict):
+                raise HTTPException(status_code=400, detail="blocklist 格式无效")
+            enabled = raw_blocklist.get("enabled", True)
+            if not isinstance(enabled, bool):
+                raise HTTPException(status_code=400, detail="网站警报 enabled 应为布尔值")
+            raw_patterns = raw_blocklist.get("patterns", [])
+            if not isinstance(raw_patterns, list):
+                raise HTTPException(status_code=400, detail="网站警报规则格式无效")
+            if len(raw_patterns) > 500:
+                raise HTTPException(status_code=400, detail="规则数量过多（最多 500 条）")
+            if any(not isinstance(p, str) for p in raw_patterns):
+                raise HTTPException(status_code=400, detail="网站警报规则应为文本")
+            patterns = normalize_patterns(raw_patterns)
+            blocklist_update = {"enabled": enabled, "patterns": patterns}
+
+        wallpaper_update: dict[str, Any] | None = None
+        if "globalWallpaper" in body:
+            raw_wallpaper = body["globalWallpaper"]
+            if raw_wallpaper is None:
+                wallpaper_update = {"remove": True}
+            else:
+                if not isinstance(raw_wallpaper, dict):
+                    raise HTTPException(status_code=400, detail="globalWallpaper 格式无效")
+                mime = str(raw_wallpaper.get("mime") or "").strip().lower()
+                ext_map = {"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg",
+                           "image/webp": "webp", "image/gif": "gif"}
+                ext = ext_map.get(mime)
+                if ext is None:
+                    raise HTTPException(status_code=400, detail="全局壁纸格式无效")
+                data = raw_wallpaper.get("data")
+                if not isinstance(data, str):
+                    raise HTTPException(status_code=400, detail="全局壁纸数据无效")
+                if len(data) > 16_000_000:
+                    raise HTTPException(status_code=400, detail="全局壁纸不能超过 8 MB")
+                try:
+                    raw = base64.b64decode(data, validate=True)
+                except (binascii.Error, ValueError):
+                    raise HTTPException(status_code=400, detail="全局壁纸数据无效")
+                if not raw or len(raw) > GLOBAL_WALLPAPER_MAX_BYTES:
+                    raise HTTPException(status_code=400, detail="全局壁纸不能超过 8 MB")
+                if not any(raw.startswith(prefix) for prefix in GLOBAL_WALLPAPER_MAGIC.get(ext, ())):
+                    raise HTTPException(status_code=400, detail="全局壁纸内容与格式不一致")
+                if ext == "webp" and len(raw) >= 12 and raw[8:12] != b"WEBP":
+                    raise HTTPException(status_code=400, detail="WebP 文件无效")
+                name = require_text(raw_wallpaper.get("name", ""), "全局壁纸名称", 120).strip()[:120]
+                wallpaper_update = {"remove": False, "ext": ext, "raw": raw,
+                                    "name": name or f"全局壁纸.{ext}"}
+        return {
+            "settings": updates, "screen_changed": screen_changed, "schedules": schedules,
+            "blocklist": blocklist_update, "wallpaper": wallpaper_update,
         }
 
     # ------------------------------------------------------------------ CORS
@@ -1050,6 +1649,116 @@ def create_app(
         await rt.add_event("unlock_password_changed", "学生解锁密码已更新", body_text, "info", None,
                            {"actor": session["username"], "enabled": bool(password)}, notify=False)
         return {"ok": True, "hasUnlockPassword": bool(password)}
+
+    # ------------------------------------------------- client high-risk action
+    @app.post("/api/client/action")
+    async def client_action(body: ClientActionBody):
+        """Password-gated tray exit / uninstall confirmation for the client.
+
+        The uninstaller uses this HTTP route because it runs without a
+        WebSocket; the tray agent uses the equivalent ``action:authorize``
+        WebSocket message. Both log the same notify-level event on success.
+        """
+        device_id = body.deviceId.strip()
+        if not rt.device_credentials_ok(device_id, body.deviceSecret):
+            raise HTTPException(status_code=401, detail="设备凭据无效")
+        row = rt.get_device_row(device_id)
+        if row is None:
+            raise HTTPException(status_code=401, detail="设备凭据无效")
+        if row["disabled"]:
+            raise HTTPException(status_code=403, detail="设备已被管理员禁用")
+        event, error = await rt.authorize_device_action(device_id, body.password, body.action)
+        if error:
+            raise HTTPException(status_code=429 if "频繁" in error else 400, detail=error)
+        return {"ok": True, "eventId": event["id"] if event else None}
+
+    # ------------------------------------------------------ admin config file
+    @app.get("/api/config/export")
+    async def export_admin_config(session: dict = Depends(require_admin)):
+        return admin_config_export(session)
+
+    @app.post("/api/config/import")
+    async def import_admin_config(request: Request, session: dict = Depends(require_admin)):
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(status_code=400, detail="配置文件格式无效")
+        parsed = parse_admin_config(body)
+        now_iso = iso(rt.now())
+        async with rt_lock(app):
+            for key, value in parsed["settings"].items():
+                cfg.set(key, value)
+            if parsed["blocklist"] is not None:
+                b = parsed["blocklist"]
+                cfg.set("web_monitor_enabled", b["enabled"])
+                cfg.set("blocklist", b["patterns"])
+                cfg.set("blocklist_updated_at", now_iso)
+            wallpaper = parsed["wallpaper"]
+            if wallpaper is not None:
+                if wallpaper["remove"]:
+                    for existing in data_dir.glob("global-wallpaper.*"):
+                        try:
+                            existing.unlink()
+                        except OSError:
+                            pass
+                    cfg.set("global_wallpaper", "")
+                    cfg.set("global_wallpaper_rev", "")
+                    cfg.set("global_wallpaper_name", "")
+                else:
+                    stored = f"global-wallpaper.{wallpaper['ext']}"
+                    dest = data_dir / stored
+                    temp = data_dir / (stored + ".tmp")
+                    temp.write_bytes(wallpaper["raw"])
+                    os.replace(temp, dest)
+                    for existing in data_dir.glob("global-wallpaper.*"):
+                        if existing != dest and existing.suffix != ".tmp":
+                            try:
+                                existing.unlink()
+                            except OSError:
+                                pass
+                    rev = hashlib.sha256(wallpaper["raw"]).hexdigest()[:16]
+                    cfg.set("global_wallpaper", stored)
+                    cfg.set("global_wallpaper_rev", rev)
+                    cfg.set("global_wallpaper_name", wallpaper["name"])
+            if parsed["schedules"] is not None:
+                db.execute("DELETE FROM schedules")
+                for item in parsed["schedules"]:
+                    db.execute(
+                        "INSERT INTO schedules(name, days, start_time, end_time, enabled, device_ids, "
+                        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (item["name"], item["days"], item["start_time"], item["end_time"],
+                         1 if item["enabled"] else 0,
+                         json.dumps(item["device_ids"]) if item["device_ids"] else None,
+                         now_iso, now_iso),
+                    )
+        await rt.push_config()
+        for d in db.query("SELECT id FROM devices"):
+            await rt.evaluate_device(d["id"], force_payload_push=True)
+            await rt.push_device(d["id"])
+        if parsed["screen_changed"]:
+            await rt.restart_screen_streams()
+        summary = {
+            "settings": len(parsed["settings"]),
+            "schedules": len(parsed["schedules"]) if parsed["schedules"] is not None else None,
+            "patterns": len(parsed["blocklist"]["patterns"]) if parsed["blocklist"] is not None else None,
+            "wallpaper": None if wallpaper is None else ("removed" if wallpaper["remove"] else "replaced"),
+        }
+        await rt.add_event(
+            "config_imported", "已导入管理员配置文件",
+            f"管理员 {session['username']} 导入了配置文件："
+            f"{summary['settings']} 项系统设置"
+            f"{'、' + str(summary['schedules']) + ' 个锁屏计划' if summary['schedules'] is not None else ''}"
+            f"{'、' + str(summary['patterns']) + ' 条网站警报规则' if summary['patterns'] is not None else ''}。",
+            "warning", None,
+            {"actor": session["username"], "summary": summary}, notify=True,
+        )
+        return {
+            "ok": True,
+            "settings": settings_public(request),
+            "schedules": rt.schedules_public(),
+            "blocklist": blocklist_public(),
+            "summary": summary,
+        }
 
     # ------------------------------------------------------ install info
     @app.get("/api/enrollment")

@@ -65,11 +65,16 @@ const api = {
     startApps: () => ipcRenderer.invoke("system:start-apps"),
     launchApp: (appId) => ipcRenderer.invoke("system:launch-app", appId),
   },
+  security: {
+    confirmExit: (password) => ipcRenderer.invoke("security:confirm-exit", String(password || "")),
+    cancelExit: () => ipcRenderer.invoke("security:cancel-exit"),
+  },
   window: {
     setIgnoreMouse: (ignore) => ipcRenderer.invoke("window:set-ignore-mouse", Boolean(ignore)),
     setCursorEvents: (enabled) => ipcRenderer.invoke("window:set-cursor-events", Boolean(enabled)),
     setAlwaysOnTop: (value) => ipcRenderer.invoke("window:set-always-on-top", Boolean(value)),
     closeSettings: () => ipcRenderer.invoke("window:close-settings"),
+    closeConfirm: () => ipcRenderer.invoke("window:close-confirm"),
     onPowerAction: (handler) => subscribe("ui:power-action", handler),
     onOpenSettingsRequest: (handler) => subscribe("ui:open-settings-request", handler),
   },

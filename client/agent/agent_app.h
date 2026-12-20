@@ -166,6 +166,8 @@ class AgentApp {
   void EvaluateUiNeeds();
   void RequestOpenLock();
   void OpenSettings();
+  void OpenExitConfirm();
+  void CancelExitPrompt();
   void OpenMessagePopup(const nlohmann::json& message);
   void OnUiPipeConnected(DWORD clientPid);
   void OnUiPipeDisconnected();
@@ -200,9 +202,11 @@ class AgentApp {
   void ClearPendingUnlock();
   void ClearPendingUnlockRequest();
   void ClearPendingVerify();
+  void ClearPendingAction();
   void HandleUnlockResult(const nlohmann::json& msg);
   void HandleUnlockRequestResult(const nlohmann::json& msg);
   void HandleVerifyResult(const nlohmann::json& msg);
+  void HandleActionResult(const nlohmann::json& msg);
 
   // messages / power
   void StartPowerTask(bool restart, bool fromRpc, bool fromServer, const nlohmann::json& rpcId,
@@ -211,7 +215,7 @@ class AgentApp {
 
   // timers / lifecycle
   void OnTimer(UINT_PTR timerId);
-  void RequestQuit();
+  void RequestQuit(bool allowWhileLocked = false);
   void Shutdown(bool sendUiQuit);
 
   // --------------------------------------------------------------- fields --
@@ -265,8 +269,10 @@ class AgentApp {
   bool windowsLock_ = false;
   bool windowsSettings_ = false;
   bool windowsMessage_ = false;
+  bool windowsConfirm_ = false;
   bool pendingLockOpen_ = false;
   bool pendingSettingsOpen_ = false;
+  bool pendingExitConfirm_ = false;
   std::deque<nlohmann::json> pendingMessages_;
   DWORD spawnedUiPid_ = 0;
   uint64_t spawnedUiAt_ = 0;
@@ -276,6 +282,7 @@ class AgentApp {
   PendingRpc pendingUnlock_;
   PendingRpc pendingUnlockRequest_;
   PendingRpc pendingVerify_;
+  PendingRpc pendingAction_;
 
   nlohmann::json messages_ = nlohmann::json::array();
   nlohmann::json toasts_ = nlohmann::json::array();

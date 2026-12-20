@@ -95,7 +95,9 @@ void TrayIcon::ShowContextMenu() {
               kMenuAlwaysOnTop, L"锁屏时置顶");
   AppendMenuW(menu, MF_STRING | (keepFocus ? MF_CHECKED : 0), kMenuKeepFocus, L"保持锁屏焦点");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING | (locked ? MF_GRAYED : 0), kMenuExit, L"退出 iLock");
+  // Password confirmation happens in the Electron UI (the agent has no
+  // window), so the item is always clickable, including while locked.
+  AppendMenuW(menu, MF_STRING, kMenuExit, L"退出 iLock");
 
   POINT pt{};
   GetCursorPos(&pt);
@@ -116,7 +118,7 @@ void TrayIcon::ShowContextMenu() {
       if (onToggleKeepFocus) onToggleKeepFocus(!keepFocus);
       break;
     case kMenuExit:
-      if (!locked && onExit) onExit();
+      if (onExit) onExit();
       break;
     default:
       break;

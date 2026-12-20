@@ -1,0 +1,44 @@
+/* Exit confirmation window. Layout only; tokens and controls come from
+ * vendor/compose-m3e.css and @material/web. */
+html, body { height: 100%; overflow: hidden; }
+body { background: var(--md-sys-color-surface); color: var(--md-sys-color-on-surface); }
+.confirm-app { height: 100vh; display: flex; flex-direction: column; }
+.confirm-bar {
+  flex: none; height: 48px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 10px 0 18px; -webkit-app-region: drag; user-select: none;
+}
+.confirm-brand { display: flex; align-items: center; gap: 8px; color: var(--md-sys-color-on-surface-variant); font-size: 12px; font-weight: 500; }
+.confirm-mark { width: 24px; height: 24px; border-radius: 7px; display: block; object-fit: contain; }
+.confirm-close {
+  width: 36px; height: 36px; border: 0; border-radius: 50%; display: grid; place-items: center;
+  background: transparent; color: var(--md-sys-color-on-surface-variant); cursor: pointer;
+  -webkit-app-region: no-drag; transition: background 150ms var(--md-sys-motion-easing-standard);
+}
+.confirm-close:hover { background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent); }
+.confirm-close:disabled { opacity: .4; cursor: default; }
+.confirm-body { flex: 1; min-height: 0; padding: 0 24px 20px; display: flex; flex-direction: column; align-items: stretch; }
+.confirm-icon {
+  width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center;
+  background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container);
+  margin-bottom: 8px; flex: none;
+}
+.confirm-body h1 {
+  margin: 0; font-family: var(--m3e-font-brand); font-size: 26px; line-height: 32px; font-weight: 500;
+  letter-spacing: 0; color: var(--md-sys-color-on-surface);
+}
+.confirm-lead { margin: 6px 0 14px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; line-height: 19px; }
+.confirm-field { display: block; }
+.confirm-field > span { display: block; margin-bottom: 4px; color: var(--md-sys-color-on-surface-variant); font-size: 12px; line-height: 16px; font-weight: 500; }
+.confirm-field md-outlined-text-field { width: 100%; }
+.confirm-field md-outlined-text-field::part(input) { font-size: 18px; letter-spacing: 2px; }
+.confirm-error { min-height: 20px; margin: 6px 0 0; color: var(--md-sys-color-error); font-size: 12px; line-height: 18px; }
+.confirm-error.ok { color: var(--md-sys-color-primary); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.confirm-actions md-outlined-button, .confirm-actions md-filled-button { min-width: 96px; }
+md-filled-button.danger {
+  --md-filled-button-container-color: var(--md-sys-color-error);
+  --md-filled-button-label-text-color: var(--md-sys-color-on-error);
+  --md-filled-button-hover-label-text-color: var(--md-sys-color-on-error);
+  --md-filled-button-focus-label-text-color: var(--md-sys-color-on-error);
+  --md-filled-button-pressed-label-text-color: var(--md-sys-color-on-error);
+}

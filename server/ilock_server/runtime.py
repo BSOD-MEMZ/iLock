@@ -787,6 +787,11 @@ class Runtime:
 
     # ---------------------------------------------------------- device msgs
     async def handle_device_message(self, conn: DeviceConn, msg: dict) -> None:
+        # Ignore trailing messages from a connection that has already been
+        # replaced (reconnect) or dropped by a full user-data restore. This
+        # prevents pre-restore reports from leaking into the imported database.
+        if self.connections.get(conn.device_id) is not conn:
+            return
         t = msg.get("type")
         if t == "heartbeat":
             # last_seen was refreshed by the WS loop.
@@ -1560,6 +1565,50 @@ class Runtime:
         self._stopping = False
         if self._ticker_task is None or self._ticker_task.done():
             self._ticker_task = asyncio.create_task(self.ticker(), name="ilock-ticker")
+
+    async def disconnect_for_restore(self, keep_admin_id: int | None) -> None:
+        """Drop live connections and caches before/after a full data restore.
+
+        Imported rows replace every device and all accounts except the
+        importing administrator. Existing WebSockets must not keep writing old
+        in-memory state into the restored database, so device connections are
+        forgotten first (their close handlers then become no-ops) and every
+        other admin connection is closed. The importing admin's connection is
+        kept so the browser can continue without a login round-trip.
+        """
+        devices = list(self.connections.values())
+        self.connections.clear()
+        for conn in devices:
+            try:
+                await conn.ws.close(code=1012)
+            except Exception:
+                pass
+        for admin in list(self.admins):
+            if keep_admin_id is not None and admin.admin_id == keep_admin_id:
+                continue
+            self.admins.discard(admin)
+            for device_id in list(admin.subscribed):
+                subs = self._screen_subs.get(device_id)
+                if subs and admin in subs:
+                    subs.discard(admin)
+            admin.subscribed.clear()
+            try:
+                await admin.ws.close(code=4001)
+            except Exception:
+                pass
+        for admin in self.admins:
+            admin.subscribed.clear()
+        self._screen_subs.clear()
+        self._last_lock_payload.clear()
+        self._lock_state_since.clear()
+        self._tamper_seen.clear()
+        self._unlock_request_seen.clear()
+        self._unlock_resolving.clear()
+        self._unlock_rate.clear()
+        self._accident_seen.clear()
+        self._web_alert_seen.clear()
+        self.pending_unlocks.clear()
+        self._last_ping = 0.0
 
     async def stop(self) -> None:
         self._stopping = True

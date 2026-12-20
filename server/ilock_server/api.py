@@ -128,7 +128,10 @@ class ClientActionBody(BaseModel):
 
 
 ADMIN_CONFIG_FORMAT = "ilock-admin-config"
-ADMIN_CONFIG_VERSION = 1
+ADMIN_CONFIG_VERSION = 2
+ADMIN_CONFIG_SUPPORTED_VERSIONS = (1, 2)
+PASSWORD_HASH_RE = re.compile(r"^pbkdf2_sha256\$[0-9]+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$")
+DEVICE_SECRET_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
 GLOBAL_WALLPAPER_MAX_BYTES = 8 * 1024 * 1024
 GLOBAL_WALLPAPER_DATA_URL = re.compile(
@@ -835,11 +838,15 @@ def create_app(
 
     # ------------------------------------------------------ admin config file
     def admin_config_export(session: dict) -> dict[str, Any]:
-        """Portable administrator configuration.
+        """Full move-a-teacher-PC backup.
 
-        Secrets are deliberately absent: the admin login hash, admin sessions
-        and the student unlock-password hash stay on this server. Global
-        wallpaper bytes are embedded so a config file is self-contained.
+        Unlike version 1 this includes everything needed to continue on a fresh
+        server: admin accounts, the lock-screen password hash, every joined
+        student device (including its IPs, machine id and reconnect secret
+        hash), schedules, message history/delivery state and the event log.
+        Login sessions are intentionally not exported. Global wallpaper bytes
+        are embedded so the file is self-contained. Treat the file as
+        sensitive: it carries password/device-secret hashes.
         """
         schedules_out = []
         for row in db.query("SELECT * FROM schedules ORDER BY id"):
@@ -848,12 +855,15 @@ def create_app(
             except Exception:
                 device_ids = []
             schedules_out.append({
+                "id": row["id"],
                 "name": row["name"],
                 "days": sorted(schedule_engine.parse_days(row["days"])),
                 "startTime": row["start_time"],
                 "endTime": row["end_time"],
                 "enabled": bool(row["enabled"]),
                 "deviceIds": [str(i) for i in device_ids] if isinstance(device_ids, list) else [],
+                "createdAt": row["created_at"],
+                "updatedAt": row["updated_at"],
             })
         wallpaper_out = None
         wp_path = global_wallpaper_path()
@@ -863,12 +873,84 @@ def create_app(
                 "mime": mimetypes.guess_type(wp_path.name)[0] or "application/octet-stream",
                 "data": base64.b64encode(wp_path.read_bytes()).decode("ascii"),
             }
+        admins_out = []
+        for row in db.query("SELECT * FROM admins ORDER BY id"):
+            admins_out.append({
+                "id": row["id"],
+                "username": row["username"],
+                "passwordHash": row["password_hash"],
+                "avatar": row["avatar"] or "",
+                "createdAt": row["created_at"],
+            })
+        devices_out = []
+        for row in db.query("SELECT * FROM devices ORDER BY first_seen, id"):
+            try:
+                local_ips = json.loads(row["local_ips"]) if row["local_ips"] else []
+            except Exception:
+                local_ips = []
+            try:
+                info = json.loads(row["info"]) if row["info"] else None
+            except Exception:
+                info = None
+            devices_out.append({
+                "id": row["id"],
+                "secretHash": row["secret_hash"],
+                "machineId": row["machine_id"],
+                "name": row["name"],
+                "hostname": row["hostname"],
+                "username": row["username"],
+                "osInfo": row["os_info"],
+                "ip": row["ip"],
+                "localIps": local_ips if isinstance(local_ips, list) else [],
+                "clientVersion": row["client_version"],
+                "lastSeen": row["last_seen"],
+                "firstSeen": row["first_seen"],
+                "overrideState": row["override_state"],
+                "overrideUntil": row["override_until"],
+                "overrideSetAt": row["override_set_at"],
+                "disabled": bool(row["disabled"]),
+                "info": info if isinstance(info, dict) else None,
+                "createdAt": row["created_at"],
+            })
+        messages_out = []
+        for row in db.query("SELECT * FROM messages ORDER BY id"):
+            try:
+                message_ids = json.loads(row["device_ids"]) if row["device_ids"] else None
+            except Exception:
+                message_ids = None
+            messages_out.append({
+                "id": row["id"],
+                "ts": row["ts"],
+                "title": row["title"],
+                "body": row["body"],
+                "level": row["level"],
+                "deviceIds": message_ids if isinstance(message_ids, list) else None,
+                "delivered": int(row["delivered"] or 0),
+            })
+        deliveries_out = []
+        for row in db.query("SELECT * FROM message_deliveries ORDER BY message_id, device_id"):
+            deliveries_out.append({
+                "messageId": row["message_id"],
+                "deviceId": row["device_id"],
+                "deliveredAt": row["delivered_at"],
+                "ackedAt": row["acked_at"],
+            })
+        events_out = [rt.event_public(row) for row in db.query("SELECT * FROM events ORDER BY id")]
+        counts = {
+            "admins": len(admins_out),
+            "devices": len(devices_out),
+            "schedules": len(schedules_out),
+            "messages": len(messages_out),
+            "events": len(events_out),
+        }
         return {
             "format": ADMIN_CONFIG_FORMAT,
             "version": ADMIN_CONFIG_VERSION,
             "exportedAt": iso(rt.now()),
             "serverVersion": __version__,
             "exportedBy": session["username"],
+            "counts": counts,
+            "admins": admins_out,
             "settings": {
                 "timezone": cfg.get("timezone"),
                 "lockNotice": cfg.get("lock_notice"),
@@ -881,10 +963,17 @@ def create_app(
                 "screenQuality": cfg.get("screen_quality"),
                 "publicServerUrl": cfg.get("public_server_url") or "",
                 "webMonitorEnabled": bool(cfg.get("web_monitor_enabled", True)),
+                "unlockPasswordHash": cfg.get("unlock_password_hash") or "",
+                "adminSessionDays": cfg.get("admin_session_days"),
+                "maxUploadBytes": cfg.get("max_upload_bytes"),
             },
             "schedules": schedules_out,
             "blocklist": blocklist_public(),
             "globalWallpaper": wallpaper_out,
+            "devices": devices_out,
+            "messages": messages_out,
+            "messageDeliveries": deliveries_out,
+            "events": events_out,
         }
 
     def parse_admin_config(body: Any) -> dict[str, Any]:
@@ -892,9 +981,17 @@ def create_app(
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="配置文件格式无效")
         if body.get("format") != ADMIN_CONFIG_FORMAT:
-            raise HTTPException(status_code=400, detail="这不是 iLock 管理员配置文件")
-        if body.get("version") != ADMIN_CONFIG_VERSION:
-            raise HTTPException(status_code=400, detail="不支持的配置文件版本")
+            raise HTTPException(status_code=400, detail="不是 iLock 用户数据文件")
+        version = body.get("version")
+        if version not in ADMIN_CONFIG_SUPPORTED_VERSIONS:
+            raise HTTPException(status_code=400, detail="不支持的用户数据版本")
+        full = version == 2
+        if full:
+            required = ("admins", "settings", "schedules", "blocklist", "globalWallpaper",
+                        "devices", "messages", "messageDeliveries", "events")
+            missing = [key for key in required if key not in body]
+            if missing:
+                raise HTTPException(status_code=400, detail=f"用户数据文件不完整（缺少 {missing[0]}）")
 
         def require_bool(value: Any, label: str) -> bool:
             if not isinstance(value, bool):
@@ -914,6 +1011,17 @@ def create_app(
             if len(value) > max_len:
                 raise HTTPException(status_code=400, detail=f"{label} 不能超过 {max_len} 个字符")
             return value
+
+        def optional_text(value: Any, label: str, max_len: int) -> str | None:
+            if value is None:
+                return None
+            return require_text(value, label, max_len).strip() or None
+
+        def require_avatar(value: Any, label: str) -> str:
+            avatar = require_text(value, label, 300_000)
+            if avatar and not re.match(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$", avatar):
+                raise HTTPException(status_code=400, detail=f"{label}格式无效")
+            return avatar
 
         raw_settings = body.get("settings", {})
         if not isinstance(raw_settings, dict):
@@ -962,6 +1070,18 @@ def create_app(
         if "webMonitorEnabled" in raw_settings:
             updates["web_monitor_enabled"] = require_bool(
                 raw_settings["webMonitorEnabled"], "网站访问监测")
+        if "unlockPasswordHash" in raw_settings:
+            password_hash = require_text(
+                raw_settings["unlockPasswordHash"], "学生解锁密码哈希", 400).strip()
+            if password_hash and not PASSWORD_HASH_RE.fullmatch(password_hash):
+                raise HTTPException(status_code=400, detail="学生解锁密码哈希无效")
+            updates["unlock_password_hash"] = password_hash
+        if "adminSessionDays" in raw_settings:
+            updates["admin_session_days"] = require_int(
+                raw_settings["adminSessionDays"], "管理员登录有效期（天）", 1, 30)
+        if "maxUploadBytes" in raw_settings:
+            updates["max_upload_bytes"] = require_int(
+                raw_settings["maxUploadBytes"], "上传大小限制（字节）", 1024, 200 * 1024 * 1024)
 
         schedules: list[dict[str, Any]] | None = None
         if "schedules" in body:
@@ -971,6 +1091,7 @@ def create_app(
             if len(raw_schedules) > 200:
                 raise HTTPException(status_code=400, detail="锁屏计划最多 200 个")
             schedules = []
+            schedule_ids: set[int] = set()
             for index, item in enumerate(raw_schedules, start=1):
                 if not isinstance(item, dict):
                     raise HTTPException(status_code=400, detail=f"第 {index} 个锁屏计划格式无效")
@@ -1001,9 +1122,22 @@ def create_app(
                     device_id = device_id.strip()
                     if device_id and device_id not in ids:
                         ids.append(device_id)
+                schedule_id = None
+                if item.get("id") is not None:
+                    schedule_id = require_int(item["id"], f"第 {index} 个计划 ID", 1, 2**62)
+                    if schedule_id in schedule_ids:
+                        raise HTTPException(status_code=400, detail=f"第 {index} 个计划 ID 重复")
+                    schedule_ids.add(schedule_id)
+                created_at = item.get("createdAt")
+                updated_at = item.get("updatedAt")
+                if created_at is not None:
+                    created_at = require_text(created_at, f"第 {index} 个计划创建时间", 40)
+                if updated_at is not None:
+                    updated_at = require_text(updated_at, f"第 {index} 个计划更新时间", 40)
                 schedules.append({
-                    "name": name, "days": days, "start_time": start, "end_time": end,
-                    "enabled": enabled_raw, "device_ids": ids,
+                    "id": schedule_id, "name": name, "days": days, "start_time": start,
+                    "end_time": end, "enabled": enabled_raw, "device_ids": ids,
+                    "created_at": created_at, "updated_at": updated_at,
                 })
 
         blocklist_update = None
@@ -1022,7 +1156,10 @@ def create_app(
             if any(not isinstance(p, str) for p in raw_patterns):
                 raise HTTPException(status_code=400, detail="网站警报规则应为文本")
             patterns = normalize_patterns(raw_patterns)
-            blocklist_update = {"enabled": enabled, "patterns": patterns}
+            updated_at = None
+            if raw_blocklist.get("updatedAt") is not None:
+                updated_at = require_text(raw_blocklist["updatedAt"], "网站警报规则更新时间", 40)
+            blocklist_update = {"enabled": enabled, "patterns": patterns, "updated_at": updated_at}
 
         wallpaper_update: dict[str, Any] | None = None
         if "globalWallpaper" in body:
@@ -1056,9 +1193,222 @@ def create_app(
                 name = require_text(raw_wallpaper.get("name", ""), "全局壁纸名称", 120).strip()[:120]
                 wallpaper_update = {"remove": False, "ext": ext, "raw": raw,
                                     "name": name or f"全局壁纸.{ext}"}
+
+        admins: list[dict[str, Any]] | None = None
+        if "admins" in body:
+            raw_admins = body["admins"]
+            if not isinstance(raw_admins, list) or not raw_admins:
+                raise HTTPException(status_code=400, detail="用户数据必须包含至少一个管理员账号")
+            if len(raw_admins) > 50:
+                raise HTTPException(status_code=400, detail="管理员账号数量过多（最多 50 个）")
+            admins = []
+            seen_usernames: set[str] = set()
+            for index, item in enumerate(raw_admins, start=1):
+                if not isinstance(item, dict):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个管理员账号格式无效")
+                username = require_text(item.get("username", ""), f"第 {index} 个管理员用户名", 32).strip()
+                if not username:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个管理员用户名不能为空")
+                if username.casefold() in seen_usernames:
+                    raise HTTPException(status_code=400, detail=f"管理员用户名重复：{username}")
+                seen_usernames.add(username.casefold())
+                password_hash = require_text(
+                    item.get("passwordHash", ""), f"第 {index} 个管理员密码哈希", 400).strip()
+                if not PASSWORD_HASH_RE.fullmatch(password_hash):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 个管理员密码哈希无效")
+                avatar = require_avatar(item.get("avatar", ""), f"第 {index} 个管理员头像")
+                created_at = optional_text(item.get("createdAt"), f"第 {index} 个管理员创建时间", 40)
+                admins.append({
+                    "username": username, "password_hash": password_hash,
+                    "avatar": avatar, "created_at": created_at,
+                })
+
+        devices: list[dict[str, Any]] | None = None
+        if "devices" in body:
+            raw_devices = body["devices"]
+            if not isinstance(raw_devices, list):
+                raise HTTPException(status_code=400, detail="devices 格式无效")
+            if len(raw_devices) > 10_000:
+                raise HTTPException(status_code=400, detail="学生机数量过多（最多 10000 台）")
+            devices = []
+            seen_device_ids: set[str] = set()
+            for index, item in enumerate(raw_devices, start=1):
+                if not isinstance(item, dict):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 台学生机格式无效")
+                device_id = require_text(item.get("id", ""), f"第 {index} 台学生机 ID", 80).strip()
+                if not device_id:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 台学生机 ID 不能为空")
+                if device_id in seen_device_ids:
+                    raise HTTPException(status_code=400, detail=f"学生机 ID 重复：{device_id}")
+                seen_device_ids.add(device_id)
+                secret_hash = require_text(
+                    item.get("secretHash", ""), f"第 {index} 台学生机密钥哈希", 128).strip()
+                if not DEVICE_SECRET_HASH_RE.fullmatch(secret_hash):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 台学生机密钥哈希无效")
+                name = require_text(item.get("name", ""), f"第 {index} 台学生机名称", 80).strip()
+                if not name:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 台学生机名称不能为空")
+                raw_local_ips = item.get("localIps") or []
+                if not isinstance(raw_local_ips, list) or len(raw_local_ips) > 32:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 台学生机本机 IP 列表格式无效")
+                local_ips: list[str] = []
+                for value in raw_local_ips:
+                    value = require_text(value, f"第 {index} 台学生机本机 IP", 64).strip()
+                    if value and value not in local_ips:
+                        local_ips.append(value)
+                info = item.get("info")
+                if info is not None and not isinstance(info, dict):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 台学生机 info 格式无效")
+                override_state = optional_text(
+                    item.get("overrideState"), f"第 {index} 台学生机覆盖状态", 16)
+                if override_state not in (None, "lock", "unlock"):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 台学生机覆盖状态无效")
+                devices.append({
+                    "id": device_id,
+                    "secret_hash": secret_hash,
+                    "machine_id": optional_text(item.get("machineId"), f"第 {index} 台学生机机器 ID", 200),
+                    "name": name,
+                    "hostname": optional_text(item.get("hostname"), f"第 {index} 台学生机主机名", 120),
+                    "username": optional_text(item.get("username"), f"第 {index} 台学生机用户名", 120),
+                    "os_info": optional_text(item.get("osInfo"), f"第 {index} 台学生机系统信息", 200),
+                    "ip": optional_text(item.get("ip"), f"第 {index} 台学生机 IP", 80),
+                    "local_ips": local_ips,
+                    "client_version": optional_text(
+                        item.get("clientVersion"), f"第 {index} 台学生机版本", 40),
+                    "last_seen": optional_text(item.get("lastSeen"), f"第 {index} 台学生机最后在线时间", 40),
+                    "first_seen": optional_text(item.get("firstSeen"), f"第 {index} 台学生机首次发现时间", 40),
+                    "override_state": override_state,
+                    "override_until": optional_text(
+                        item.get("overrideUntil"), f"第 {index} 台学生机覆盖到期时间", 40),
+                    "override_set_at": optional_text(
+                        item.get("overrideSetAt"), f"第 {index} 台学生机覆盖设置时间", 40),
+                    "disabled": require_bool(item.get("disabled", False), f"第 {index} 台学生机禁用状态"),
+                    "info": info,
+                    "created_at": optional_text(item.get("createdAt"), f"第 {index} 台学生机创建时间", 40),
+                })
+
+        messages: list[dict[str, Any]] | None = None
+        message_ids: set[int] = set()
+        if "messages" in body:
+            raw_messages = body["messages"]
+            if not isinstance(raw_messages, list):
+                raise HTTPException(status_code=400, detail="messages 格式无效")
+            if len(raw_messages) > 100_000:
+                raise HTTPException(status_code=400, detail="消息数量过多（最多 100000 条）")
+            messages = []
+            for index, item in enumerate(raw_messages, start=1):
+                if not isinstance(item, dict):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条消息格式无效")
+                message_id = require_int(item.get("id"), f"第 {index} 条消息 ID", 1, 2**62)
+                if message_id in message_ids:
+                    raise HTTPException(status_code=400, detail=f"消息 ID 重复：{message_id}")
+                message_ids.add(message_id)
+                ts = require_text(item.get("ts", ""), f"第 {index} 条消息时间", 40).strip()
+                if not ts:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条消息时间不能为空")
+                title = require_text(item.get("title", ""), f"第 {index} 条消息标题", 80).strip()
+                if not title:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条消息标题不能为空")
+                body_text = require_text(item.get("body", ""), f"第 {index} 条消息正文", 500)
+                level = item.get("level", "info")
+                if level not in ("info", "important", "urgent"):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条消息级别无效")
+                raw_targets = item.get("deviceIds")
+                target_ids: list[str] | None = None
+                if raw_targets is not None:
+                    if not isinstance(raw_targets, list) or len(raw_targets) > 5000:
+                        raise HTTPException(status_code=400, detail=f"第 {index} 条消息目标设备格式无效")
+                    target_ids = []
+                    for value in raw_targets:
+                        value = require_text(value, f"第 {index} 条消息目标设备", 80).strip()
+                        if value and value not in target_ids:
+                            target_ids.append(value)
+                delivered = require_int(item.get("delivered", 0), f"第 {index} 条消息送达数", 0, 1_000_000)
+                messages.append({
+                    "id": message_id, "ts": ts, "title": title, "body": body_text,
+                    "level": level, "device_ids": target_ids, "delivered": delivered,
+                })
+
+        deliveries: list[dict[str, Any]] | None = None
+        if "messageDeliveries" in body:
+            raw_deliveries = body["messageDeliveries"]
+            if not isinstance(raw_deliveries, list):
+                raise HTTPException(status_code=400, detail="messageDeliveries 格式无效")
+            if len(raw_deliveries) > 200_000:
+                raise HTTPException(status_code=400, detail="消息投递记录数量过多（最多 200000 条）")
+            if messages is None:
+                raise HTTPException(status_code=400, detail="messageDeliveries 必须与 messages 一起导入")
+            deliveries = []
+            seen_pairs: set[tuple[int, str]] = set()
+            known_device_ids = {d["id"] for d in devices} if devices is not None else None
+            for index, item in enumerate(raw_deliveries, start=1):
+                if not isinstance(item, dict):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条投递记录格式无效")
+                message_id = require_int(item.get("messageId"), f"第 {index} 条投递记录消息 ID", 1, 2**62)
+                device_id = require_text(
+                    item.get("deviceId", ""), f"第 {index} 条投递记录设备 ID", 80).strip()
+                if message_id not in message_ids:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条投递记录引用了不存在的消息")
+                if not device_id:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条投递记录设备 ID 不能为空")
+                if known_device_ids is not None and device_id not in known_device_ids:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条投递记录引用了不存在的学生机")
+                pair = (message_id, device_id)
+                if pair in seen_pairs:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条投递记录重复")
+                seen_pairs.add(pair)
+                deliveries.append({
+                    "message_id": message_id, "device_id": device_id,
+                    "delivered_at": optional_text(
+                        item.get("deliveredAt"), f"第 {index} 条投递记录送达时间", 40),
+                    "acked_at": optional_text(item.get("ackedAt"), f"第 {index} 条投递记录确认时间", 40),
+                })
+
+        events: list[dict[str, Any]] | None = None
+        if "events" in body:
+            raw_events = body["events"]
+            if not isinstance(raw_events, list):
+                raise HTTPException(status_code=400, detail="events 格式无效")
+            if len(raw_events) > 200_000:
+                raise HTTPException(status_code=400, detail="通知记录数量过多（最多 200000 条）")
+            events = []
+            seen_event_ids: set[int] = set()
+            for index, item in enumerate(raw_events, start=1):
+                if not isinstance(item, dict):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条通知格式无效")
+                event_id = require_int(item.get("id"), f"第 {index} 条通知 ID", 1, 2**62)
+                if event_id in seen_event_ids:
+                    raise HTTPException(status_code=400, detail=f"通知 ID 重复：{event_id}")
+                seen_event_ids.add(event_id)
+                ts = require_text(item.get("ts", ""), f"第 {index} 条通知时间", 40).strip()
+                if not ts:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条通知时间不能为空")
+                event_type = require_text(item.get("type", ""), f"第 {index} 条通知类型", 64).strip()
+                if not event_type:
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条通知类型不能为空")
+                severity = item.get("severity", "info")
+                if severity not in ("info", "warning", "danger"):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条通知级别无效")
+                title = require_text(item.get("title", ""), f"第 {index} 条通知标题", 200).strip()
+                body_text = require_text(item.get("body", ""), f"第 {index} 条通知正文", 5000)
+                data = item.get("data")
+                if data is not None and not isinstance(data, dict):
+                    raise HTTPException(status_code=400, detail=f"第 {index} 条通知 data 格式无效")
+                events.append({
+                    "id": event_id, "ts": ts, "type": event_type, "severity": severity,
+                    "title": title, "body": body_text,
+                    "device_id": optional_text(item.get("deviceId"), f"第 {index} 条通知设备 ID", 80),
+                    "data": data,
+                    "notify": require_bool(item.get("notify", False), f"第 {index} 条通知提醒状态"),
+                    "read": require_bool(item.get("read", False), f"第 {index} 条通知已读状态"),
+                })
+
         return {
-            "settings": updates, "screen_changed": screen_changed, "schedules": schedules,
+            "version": version, "full": full, "settings": updates,
+            "screen_changed": screen_changed, "schedules": schedules,
             "blocklist": blocklist_update, "wallpaper": wallpaper_update,
+            "admins": admins, "devices": devices, "messages": messages,
+            "deliveries": deliveries, "events": events,
         }
 
     # ------------------------------------------------------------------ CORS
@@ -1682,18 +2032,181 @@ def create_app(
         try:
             body = await request.json()
         except Exception:
-            raise HTTPException(status_code=400, detail="配置文件格式无效")
+            raise HTTPException(status_code=400, detail="用户数据文件格式无效")
         parsed = parse_admin_config(body)
         now_iso = iso(rt.now())
+        wallpaper = parsed["wallpaper"]
+        current_admin_id = int(session["adminId"])
+        current_token_hash = str(session["tokenHash"])
+        wallpaper_temp: Path | None = None
+        wallpaper_stored = ""
         async with rt_lock(app):
-            for key, value in parsed["settings"].items():
-                cfg.set(key, value)
-            if parsed["blocklist"] is not None:
-                b = parsed["blocklist"]
-                cfg.set("web_monitor_enabled", b["enabled"])
-                cfg.set("blocklist", b["patterns"])
-                cfg.set("blocklist_updated_at", now_iso)
-            wallpaper = parsed["wallpaper"]
+            # Stage the wallpaper bytes in a temp file before the DB transaction;
+            # the current wallpaper files stay untouched until the transaction
+            # commits. This keeps a failed import from corrupting the old file.
+            if wallpaper is not None and not wallpaper["remove"]:
+                wallpaper_stored = f"global-wallpaper.{wallpaper['ext']}"
+                wallpaper_temp = data_dir / (wallpaper_stored + ".import.tmp")
+                wallpaper_temp.write_bytes(wallpaper["raw"])
+
+            def put_setting(conn, key: str, value: Any) -> None:
+                conn.execute(
+                    "INSERT INTO settings(key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, json.dumps(value, ensure_ascii=False)),
+                )
+
+            try:
+                with db.transaction() as conn:
+                    # ---- settings / website rules / wallpaper pointers
+                    for key, value in parsed["settings"].items():
+                        put_setting(conn, key, value)
+                    if parsed["blocklist"] is not None:
+                        blocklist_in = parsed["blocklist"]
+                        put_setting(conn, "web_monitor_enabled", blocklist_in["enabled"])
+                        put_setting(conn, "blocklist", blocklist_in["patterns"])
+                        put_setting(conn, "blocklist_updated_at",
+                                    blocklist_in.get("updated_at") or now_iso)
+                    if wallpaper is not None:
+                        if wallpaper["remove"]:
+                            for key in ("global_wallpaper", "global_wallpaper_rev",
+                                        "global_wallpaper_name"):
+                                put_setting(conn, key, "")
+                        else:
+                            rev = hashlib.sha256(wallpaper["raw"]).hexdigest()[:16]
+                            put_setting(conn, "global_wallpaper", wallpaper_stored)
+                            put_setting(conn, "global_wallpaper_rev", rev)
+                            put_setting(conn, "global_wallpaper_name", wallpaper["name"])
+
+                    if parsed["schedules"] is not None:
+                        conn.execute("DELETE FROM schedules")
+                        for item in parsed["schedules"]:
+                            created_at = item["created_at"] or now_iso
+                            updated_at = item["updated_at"] or created_at
+                            device_ids_json = (json.dumps(item["device_ids"])
+                                               if item["device_ids"] else None)
+                            if item["id"] is not None:
+                                conn.execute(
+                                    "INSERT INTO schedules(id, name, days, start_time, end_time, "
+                                    "enabled, device_ids, created_at, updated_at) "
+                                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                    (item["id"], item["name"], item["days"], item["start_time"],
+                                     item["end_time"], 1 if item["enabled"] else 0,
+                                     device_ids_json, created_at, updated_at),
+                                )
+                            else:
+                                conn.execute(
+                                    "INSERT INTO schedules(name, days, start_time, end_time, "
+                                    "enabled, device_ids, created_at, updated_at) "
+                                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                    (item["name"], item["days"], item["start_time"], item["end_time"],
+                                     1 if item["enabled"] else 0, device_ids_json,
+                                     created_at, updated_at),
+                                )
+
+                    # ---- administrator accounts. Keep the importing admin's
+                    # row id (and therefore its current session) but replace its
+                    # credentials with the primary account from the backup.
+                    if parsed["admins"] is not None:
+                        imported_admins = parsed["admins"]
+                        primary = next(
+                            (a for a in imported_admins
+                             if a["username"].casefold() == str(session["username"]).casefold()),
+                            imported_admins[0],
+                        )
+                        extras = [a for a in imported_admins if a is not primary]
+                        conn.execute("DELETE FROM admins WHERE id != ?", (current_admin_id,))
+                        conn.execute("DELETE FROM sessions WHERE token_hash != ?",
+                                     (current_token_hash,))
+                        updated = conn.execute(
+                            "UPDATE admins SET username = ?, password_hash = ?, avatar = ?, "
+                            "created_at = ? WHERE id = ?",
+                            (primary["username"], primary["password_hash"], primary["avatar"],
+                             primary["created_at"] or now_iso, current_admin_id),
+                        )
+                        if updated.rowcount != 1:
+                            raise RuntimeError("importing admin account disappeared")
+                        for extra in extras:
+                            conn.execute(
+                                "INSERT INTO admins(username, password_hash, avatar, created_at) "
+                                "VALUES (?, ?, ?, ?)",
+                                (extra["username"], extra["password_hash"], extra["avatar"],
+                                 extra["created_at"] or now_iso),
+                            )
+
+                    # ---- devices (records replace the old set)
+                    if parsed["devices"] is not None:
+                        conn.execute("DELETE FROM devices")
+                        for item in parsed["devices"]:
+                            conn.execute(
+                                "INSERT INTO devices(id, secret_hash, machine_id, name, hostname, "
+                                "username, os_info, ip, local_ips, client_version, online, "
+                                "connected_at, last_seen, first_seen, override_state, override_until, "
+                                "override_set_at, reported_locked, reported_reason, reported_at, info, "
+                                "expect_offline_until, expect_offline_reason, disabled, created_at) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, "
+                                "NULL, NULL, NULL, ?, NULL, NULL, ?, ?)",
+                                (item["id"], item["secret_hash"], item["machine_id"], item["name"],
+                                 item["hostname"], item["username"], item["os_info"], item["ip"],
+                                 json.dumps(item["local_ips"], ensure_ascii=False),
+                                 item["client_version"], item["last_seen"],
+                                 item["first_seen"] or now_iso, item["override_state"],
+                                 item["override_until"], item["override_set_at"],
+                                 json.dumps(item["info"], ensure_ascii=False)
+                                 if item["info"] is not None else None,
+                                 1 if item["disabled"] else 0, item["created_at"] or now_iso),
+                            )
+
+                    # ---- teacher messages, delivery state and notification log
+                    if parsed["messages"] is not None:
+                        conn.execute("DELETE FROM message_deliveries")
+                        conn.execute("DELETE FROM messages")
+                        for item in parsed["messages"]:
+                            conn.execute(
+                                "INSERT INTO messages(id, ts, title, body, level, device_ids, delivered) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                (item["id"], item["ts"], item["title"], item["body"], item["level"],
+                                 json.dumps(item["device_ids"], ensure_ascii=False)
+                                 if item["device_ids"] is not None else None,
+                                 item["delivered"]),
+                            )
+                        for item in parsed["deliveries"] or []:
+                            conn.execute(
+                                "INSERT INTO message_deliveries(message_id, device_id, delivered_at, "
+                                "acked_at) VALUES (?, ?, ?, ?)",
+                                (item["message_id"], item["device_id"], item["delivered_at"],
+                                 item["acked_at"]),
+                            )
+                    if parsed["events"] is not None:
+                        conn.execute("DELETE FROM events")
+                        for item in parsed["events"]:
+                            conn.execute(
+                                "INSERT INTO events(id, ts, type, severity, title, body, device_id, "
+                                "data, notify, read) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                (item["id"], item["ts"], item["type"], item["severity"],
+                                 item["title"], item["body"], item["device_id"],
+                                 json.dumps(item["data"], ensure_ascii=False)
+                                 if item["data"] is not None else None,
+                                 1 if item["notify"] else 0, 1 if item["read"] else 0),
+                            )
+            except HTTPException:
+                if wallpaper_temp is not None:
+                    try:
+                        wallpaper_temp.unlink()
+                    except OSError:
+                        pass
+                raise
+            except Exception:
+                if wallpaper_temp is not None:
+                    try:
+                        wallpaper_temp.unlink()
+                    except OSError:
+                        pass
+                log.exception("full user-data import failed; transaction rolled back")
+                raise HTTPException(status_code=500, detail="导入失败，现有用户数据未被修改")
+
+            # The transaction committed: make the staged wallpaper live and
+            # clean up older wallpaper files.
             if wallpaper is not None:
                 if wallpaper["remove"]:
                     for existing in data_dir.glob("global-wallpaper.*"):
@@ -1701,54 +2214,50 @@ def create_app(
                             existing.unlink()
                         except OSError:
                             pass
-                    cfg.set("global_wallpaper", "")
-                    cfg.set("global_wallpaper_rev", "")
-                    cfg.set("global_wallpaper_name", "")
-                else:
-                    stored = f"global-wallpaper.{wallpaper['ext']}"
-                    dest = data_dir / stored
-                    temp = data_dir / (stored + ".tmp")
-                    temp.write_bytes(wallpaper["raw"])
-                    os.replace(temp, dest)
+                elif wallpaper_temp is not None:
+                    dest = data_dir / wallpaper_stored
+                    os.replace(wallpaper_temp, dest)
                     for existing in data_dir.glob("global-wallpaper.*"):
                         if existing != dest and existing.suffix != ".tmp":
                             try:
                                 existing.unlink()
                             except OSError:
                                 pass
-                    rev = hashlib.sha256(wallpaper["raw"]).hexdigest()[:16]
-                    cfg.set("global_wallpaper", stored)
-                    cfg.set("global_wallpaper_rev", rev)
-                    cfg.set("global_wallpaper_name", wallpaper["name"])
-            if parsed["schedules"] is not None:
-                db.execute("DELETE FROM schedules")
-                for item in parsed["schedules"]:
-                    db.execute(
-                        "INSERT INTO schedules(name, days, start_time, end_time, enabled, device_ids, "
-                        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (item["name"], item["days"], item["start_time"], item["end_time"],
-                         1 if item["enabled"] else 0,
-                         json.dumps(item["device_ids"]) if item["device_ids"] else None,
-                         now_iso, now_iso),
-                    )
-        await rt.push_config()
-        for d in db.query("SELECT id FROM devices"):
-            await rt.evaluate_device(d["id"], force_payload_push=True)
-            await rt.push_device(d["id"])
-        if parsed["screen_changed"]:
-            await rt.restart_screen_streams()
+
+        if parsed["full"]:
+            # A full restore replaces device and admin rows, so stale live
+            # sessions must not write pre-restore state back into the DB.
+            await rt.disconnect_for_restore(current_admin_id)
+        else:
+            # Legacy v1 files only changed configuration; keep the old behavior
+            # for connected clients (push config, re-evaluate, keep screens).
+            await rt.push_config()
+            for d in db.query("SELECT id FROM devices"):
+                await rt.evaluate_device(d["id"], force_payload_push=True)
+                await rt.push_device(d["id"])
+            if parsed["screen_changed"]:
+                await rt.restart_screen_streams()
+
         summary = {
+            "version": parsed["version"],
             "settings": len(parsed["settings"]),
             "schedules": len(parsed["schedules"]) if parsed["schedules"] is not None else None,
             "patterns": len(parsed["blocklist"]["patterns"]) if parsed["blocklist"] is not None else None,
             "wallpaper": None if wallpaper is None else ("removed" if wallpaper["remove"] else "replaced"),
+            "admins": len(parsed["admins"]) if parsed["admins"] is not None else None,
+            "devices": len(parsed["devices"]) if parsed["devices"] is not None else None,
+            "messages": len(parsed["messages"]) if parsed["messages"] is not None else None,
+            "messageDeliveries": len(parsed["deliveries"]) if parsed["deliveries"] is not None else None,
+            "events": len(parsed["events"]) if parsed["events"] is not None else None,
         }
+        parts = [f"{summary['settings']} 项系统设置"]
+        for key, label in (("admins", "管理员账号"), ("devices", "学生机"), ("schedules", "锁屏计划"),
+                           ("patterns", "网站警报规则"), ("messages", "消息"), ("events", "通知记录")):
+            if summary[key] is not None:
+                parts.append(f"{summary[key]} 个{label}")
         await rt.add_event(
-            "config_imported", "已导入管理员配置文件",
-            f"管理员 {session['username']} 导入了配置文件："
-            f"{summary['settings']} 项系统设置"
-            f"{'、' + str(summary['schedules']) + ' 个锁屏计划' if summary['schedules'] is not None else ''}"
-            f"{'、' + str(summary['patterns']) + ' 条网站警报规则' if summary['patterns'] is not None else ''}。",
+            "config_imported", "已导入用户数据",
+            f"管理员 {session['username']} 导入了用户数据：" + "、".join(parts) + "。",
             "warning", None,
             {"actor": session["username"], "summary": summary}, notify=True,
         )

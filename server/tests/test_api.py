@@ -1303,126 +1303,336 @@ def test_install_script_registers_shortcuts_uninstall_entry_and_password_uninsta
     assert "param([string]$StateDir = '')" in ps
 
 
-def test_admin_config_export_import_roundtrip(server):
-    set_admin_password(server, "admin-pass")
-    headers, token = api_login(server)
-    admin = WsClient(server, f"/ws/admin?token={token}")
-    admin.recv_until(lambda m: m["type"] == "ready")
-    dev = _enroll(server, machine_id="CONFIG-EXPORT", name="配置机")
+def _backup_png_data_url():
+    return ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4"
+            "2mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+
+
+def _seed_full_user_data(srv, *, machine_id: str, name: str, ip: str, local_ips: list[str]):
+    """Populate a server with one device and every kind of user data."""
+    set_admin_password(srv, "admin-pass")
+    headers, token = api_login(srv)
+    httpx.put(f"{srv.base}/api/unlock-password", headers=headers, json={"password": "2468"})
+    dev = Device(srv, name=name, machine_id=machine_id, extra={"ip": ip, "ips": local_ips})
     dev.ws.recv_until(lambda m: m["type"] == "lock")
-    httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": "2468"})
-    r = httpx.put(f"{server.base}/api/settings", headers=headers, json={
-        "schoolName": "实验中学", "timezone": "Asia/Tokyo", "lockNotice": "上课请安静",
+    assert httpx.put(f"{srv.base}/api/settings", headers=headers, json={
+        "schoolName": "恢复学校", "timezone": "Asia/Tokyo", "lockNotice": "上课请安静",
         "lockPersonalization": True, "unlockDurationMinutes": 20,
         "offlineTimeoutSeconds": 40, "screenIntervalMs": 1200,
         "screenWidth": 500, "screenQuality": 35,
-    })
-    assert r.status_code == 200, r.text
-    r = httpx.post(f"{server.base}/api/schedules", headers=headers, json={
+    }).status_code == 200
+    schedule = httpx.post(f"{srv.base}/api/schedules", headers=headers, json={
         "name": "上午", "days": [1, 2, 3, 4, 5], "startTime": "08:00", "endTime": "11:30",
         "enabled": True, "deviceIds": [dev.id],
     })
-    assert r.status_code == 200
-    r = httpx.put(f"{server.base}/api/blocklist", headers=headers,
-                  json={"enabled": True, "patterns": ["www.bilibili.com", "douyin.com"]})
-    assert r.status_code == 200
-    png = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4"
-           "2mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
-    r = httpx.put(f"{server.base}/api/global-wallpaper", headers=headers,
-                  json={"dataUrl": png, "name": "校徽.png"})
-    assert r.status_code == 200, r.text
+    assert schedule.status_code == 200, schedule.text
+    schedule_id = schedule.json()["schedule"]["id"]
+    assert httpx.put(f"{srv.base}/api/blocklist", headers=headers, json={
+        "enabled": True, "patterns": ["www.bilibili.com", "douyin.com"],
+    }).status_code == 200
+    assert httpx.put(f"{srv.base}/api/global-wallpaper", headers=headers, json={
+        "dataUrl": _backup_png_data_url(), "name": "校徽.png",
+    }).status_code == 200
+    assert httpx.post(f"{srv.base}/api/messages", headers=headers, json={
+        "title": "备份消息", "body": "明天带课本", "level": "important", "deviceIds": [dev.id],
+    }).status_code == 200
+    return headers, token, dev, schedule_id
 
+
+def test_user_data_export_contains_full_migratable_state(server):
+    headers, token, dev, schedule_id = _seed_full_user_data(
+        server, machine_id="FULL-EXPORT-MACHINE", name="完整备份机",
+        ip="192.168.50.23", local_ips=["192.168.50.23", "10.0.0.23"],
+    )
     exported = httpx.get(f"{server.base}/api/config/export", headers=headers)
     assert exported.status_code == 200
     cfg = exported.json()
-    assert cfg["format"] == "ilock-admin-config" and cfg["version"] == 1
-    assert cfg["settings"]["schoolName"] == "实验中学"
-    assert cfg["settings"]["timezone"] == "Asia/Tokyo"
-    assert cfg["settings"]["unlockDurationMinutes"] == 20
-    assert cfg["schedules"] == [{
-        "name": "上午", "days": [1, 2, 3, 4, 5], "startTime": "08:00", "endTime": "11:30",
-        "enabled": True, "deviceIds": [dev.id],
-    }]
+    assert cfg["format"] == "ilock-admin-config" and cfg["version"] == 2
+    assert "sessions" not in cfg
+    # Login/admin credentials and the student unlock hash travel with the file.
+    from ilock_server.security import verify_password
+    admin_row = cfg["admins"][0]
+    assert admin_row["username"] == "admin"
+    assert verify_password("admin-pass", admin_row["passwordHash"])
+    assert verify_password("2468", cfg["settings"]["unlockPasswordHash"])
+    assert cfg["settings"]["schoolName"] == "恢复学校"
+    assert cfg["settings"]["adminSessionDays"] >= 1
+    # Joined machines keep their IPs, machine identity and reconnect credential
+    # hash, which is what makes the backup usable on a fresh server.
+    device = next(d for d in cfg["devices"] if d["id"] == dev.id)
+    assert device["name"] == "完整备份机"
+    assert device["machineId"] == "FULL-EXPORT-MACHINE"
+    assert device["ip"] == "192.168.50.23"
+    assert device["localIps"] == ["192.168.50.23", "10.0.0.23"]
+    assert device["secretHash"] and len(device["secretHash"]) == 64
+    assert device["createdAt"] and device["firstSeen"]
+    # Schedules preserve their IDs and timestamps for the migrated panel.
+    schedule = next(s for s in cfg["schedules"] if s["id"] == schedule_id)
+    assert schedule["name"] == "上午" and schedule["createdAt"] and schedule["updatedAt"]
+    assert schedule["deviceIds"] == [dev.id]
     assert cfg["blocklist"]["patterns"] == ["bilibili.com", "douyin.com"]
     assert cfg["globalWallpaper"]["mime"] == "image/png"
-    assert cfg["globalWallpaper"]["name"] == "校徽.png"
-    # Credentials never leave the server through the export file.
-    raw = exported.text
-    assert "password_hash" not in raw
-    assert "unlock_password" not in raw
+    # Messages, delivery rows and the notification log are all included.
+    message = next(m for m in cfg["messages"] if m["title"] == "备份消息")
+    assert message["deviceIds"] == [dev.id]
+    assert any(d["messageId"] == message["id"] and d["deviceId"] == dev.id
+               for d in cfg["messageDeliveries"])
+    assert any(e["type"] == "message_sent" for e in cfg["events"])
+    assert cfg["counts"] == {
+        "admins": len(cfg["admins"]), "devices": len(cfg["devices"]),
+        "schedules": len(cfg["schedules"]), "messages": len(cfg["messages"]),
+        "events": len(cfg["events"]),
+    }
+    # Session tokens are never part of a backup file.
+    assert token not in exported.text
+    dev.close()
 
-    # Destroy the live configuration, then restore it from the exported file.
-    httpx.put(f"{server.base}/api/settings", headers=headers, json={
+
+def test_user_data_import_roundtrip_restores_everything(server):
+    headers, token, dev, schedule_id = _seed_full_user_data(
+        server, machine_id="ROUNDTRIP-MACHINE", name="往返机",
+        ip="192.168.60.10", local_ips=["192.168.60.10"],
+    )
+    token_admin = WsClient(server, f"/ws/admin?token={token}")
+    token_admin.recv_until(lambda m: m["type"] == "ready")
+    cfg = httpx.get(f"{server.base}/api/config/export", headers=headers).json()
+    original_events = len(cfg["events"])
+
+    # Damage the live dataset in every section, and add unrelated records.
+    assert httpx.put(f"{server.base}/api/settings", headers=headers, json={
         "schoolName": "被改掉", "timezone": "UTC", "unlockDurationMinutes": 5,
         "lockPersonalization": False, "screenIntervalMs": 5000, "screenWidth": 640, "screenQuality": 50,
-    })
-    sched_id = httpx.get(f"{server.base}/api/schedules", headers=headers).json()["schedules"][0]["id"]
-    assert httpx.delete(f"{server.base}/api/schedules/{sched_id}", headers=headers).status_code == 200
+    }).status_code == 200
+    assert httpx.put(f"{server.base}/api/unlock-password", headers=headers,
+                     json={"password": "9999"}).status_code == 200
+    assert httpx.delete(f"{server.base}/api/schedules/{schedule_id}", headers=headers).status_code == 200
     assert httpx.put(f"{server.base}/api/blocklist", headers=headers,
                      json={"enabled": False, "patterns": []}).status_code == 200
     assert httpx.delete(f"{server.base}/api/global-wallpaper", headers=headers).status_code == 200
+    extra = _enroll(server, machine_id="EXTRA-MACHINE", name="多余机")
+    extra.ws.recv_until(lambda m: m["type"] == "lock")
+    assert httpx.post(f"{server.base}/api/messages", headers=headers, json={
+        "title": "多余消息", "body": "应被覆盖", "deviceIds": [extra.id],
+    }).status_code == 200
+    assert httpx.patch(f"{server.base}/api/devices/{extra.id}", headers=headers,
+                       json={"disabled": True}).status_code == 200
 
     imported = httpx.post(f"{server.base}/api/config/import", headers=headers, json=cfg)
     assert imported.status_code == 200, imported.text
     result = imported.json()
-    assert result["ok"] is True
-    assert result["summary"] == {"settings": 11, "schedules": 1, "patterns": 2, "wallpaper": "replaced"}
-    assert result["settings"]["schoolName"] == "实验中学"
-    assert result["settings"]["lockPersonalization"] is True
-    assert result["settings"]["screenQuality"] == 35
-    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
-    assert st["settings"]["schoolName"] == "实验中学"
-    assert st["settings"]["timezone"] == "Asia/Tokyo"
-    assert st["blocklist"]["patterns"] == ["bilibili.com", "douyin.com"]
-    assert [s["name"] for s in st["schedules"]] == ["上午"]
-    assert st["schedules"][0]["deviceIds"] == [dev.id]
-    assert st["settings"]["globalWallpaperName"] == "校徽.png"
+    summary = result["summary"]
+    assert summary["version"] == 2 and summary["admins"] == 1 and summary["devices"] == 1
+    assert summary["schedules"] == 1 and summary["messages"] >= 1
+    assert summary["events"] == original_events and summary["wallpaper"] == "replaced"
+
+    # The importing admin session survives even though the account row was
+    # replaced by the backup's copy of it.
+    st = httpx.get(f"{server.base}/api/state", headers=headers)
+    assert st.status_code == 200
+    state = st.json()
+    assert state["admin"]["username"] == "admin"
+    assert state["settings"]["schoolName"] == "恢复学校"
+    assert state["settings"]["timezone"] == "Asia/Tokyo"
+    assert state["settings"]["screenQuality"] == 35
+    assert state["blocklist"]["patterns"] == ["bilibili.com", "douyin.com"]
+    assert [s["id"] for s in state["schedules"]] == [schedule_id]
+    assert [s["name"] for s in state["schedules"]] == ["上午"]
+    assert len(state["devices"]) == 1
+    restored = state["devices"][0]
+    assert restored["id"] == dev.id and not restored["online"]
+    assert restored["ip"] == "192.168.60.10" and restored["localIps"] == ["192.168.60.10"]
+    assert restored["machineId"] == "ROUNDTRIP-MACHINE"
     assert httpx.get(f"{server.base}/api/global-wallpaper").content.startswith(b"\x89PNG")
-    # Connected students receive the restored config and schedule; the import
-    # itself is visible in the notification center.
-    pushed_cfg = dev.ws.recv_until(
-        lambda m: m["type"] == "config" and m["config"]["schoolName"] == "实验中学"
-        and m["config"]["lockPersonalization"] is True
-        and m["config"]["webMonitor"]["patterns"] == ["bilibili.com", "douyin.com"]
-        and [s["name"] for s in m["config"]["schedules"]] == ["上午"]
-    )
-    assert pushed_cfg["config"]["schoolName"] == "实验中学"
-    ev = admin.recv_until(lambda m: m["type"] == "event" and m["event"]["type"] == "config_imported")
-    assert ev["event"]["notify"] is True and ev["event"]["data"]["summary"]["schedules"] == 1
-    admin.close()
-
-
-def test_admin_config_import_validates_before_writing_and_requires_admin(server):
-    set_admin_password(server, "admin-pass")
-    headers, _ = api_login(server)
-    httpx.put(f"{server.base}/api/settings", headers=headers, json={"schoolName": "原学校"})
-    httpx.post(f"{server.base}/api/schedules", headers=headers, json={
-        "name": "原计划", "days": [1], "startTime": "08:00", "endTime": "09:00", "enabled": True,
+    message_titles = [m["title"] for m in httpx.get(
+        f"{server.base}/api/messages?limit=100", headers=headers).json()["messages"]]
+    assert "备份消息" in message_titles and "多余消息" not in message_titles
+    # The old device connection was dropped; its imported credentials still
+    # work for HTTP actions (including the restored lock-screen password).
+    restored_action = httpx.post(f"{server.base}/api/client/action", json={
+        "deviceId": dev.id, "deviceSecret": dev.secret, "password": "2468", "action": "exit",
     })
+    assert restored_action.status_code == 200, restored_action.text
+    # Restoring is written to the notification center for the current admin.
+    ev = token_admin.recv_until(
+        lambda m: m["type"] == "event" and m["event"]["type"] == "config_imported")
+    assert ev["event"]["title"] == "已导入用户数据"
+    assert ev["event"]["data"]["summary"]["devices"] == 1
+    token_admin.close()
+    extra.close()
+    dev.close()
+
+
+def test_user_data_import_on_fresh_server_continues_the_same_installation(server, tmp_path):
+    # ---- old teacher PC
+    old_headers, old_token, old_dev, schedule_id = _seed_full_user_data(
+        server, machine_id="MIGRATE-MACHINE", name="迁移机",
+        ip="192.168.77.10", local_ips=["192.168.77.10", "10.77.0.10"],
+    )
+    avatar = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4"
+              "2mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    assert httpx.put(f"{server.base}/api/auth/profile", headers=old_headers, json={
+        "username": "迁移老师", "avatar": avatar,
+    }).status_code == 200
+    backup = httpx.get(f"{server.base}/api/config/export", headers=old_headers).json()
+    old_id, old_secret = old_dev.id, old_dev.secret
+    old_events = len(backup["events"])
+
+    # ---- fresh teacher PC
+    b_root = tmp_path / "server_b"
+    b_root.mkdir()
+    fresh = LiveServer(b_root)
+    try:
+        set_admin_password(fresh, "fresh-pass")
+        fresh_headers, _ = api_login(fresh, password="fresh-pass")
+        b_only = Device(fresh, name="新电脑专属机", machine_id="FRESH-ONLY-MACHINE")
+        b_only.ws.recv_until(lambda m: m["type"] == "lock")
+        assert httpx.put(f"{fresh.base}/api/settings", headers=fresh_headers,
+                         json={"schoolName": "新电脑原设置"}).status_code == 200
+
+        imported = httpx.post(f"{fresh.base}/api/config/import", headers=fresh_headers, json=backup)
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["settings"]["schoolName"] == "恢复学校"
+
+        # The old importing session stays valid, now carrying the backup's
+        # admin identity. The backup's credentials replace the local admin.
+        st = httpx.get(f"{fresh.base}/api/state", headers=fresh_headers)
+        assert st.status_code == 200
+        state = st.json()
+        assert state["admin"]["username"] == "迁移老师"
+        assert state["admin"]["avatar"] == avatar
+        assert [d["id"] for d in state["devices"]] == [old_id]
+        device = state["devices"][0]
+        assert device["ip"] == "192.168.77.10"
+        assert device["localIps"] == ["192.168.77.10", "10.77.0.10"]
+        assert device["machineId"] == "MIGRATE-MACHINE"
+        migrated_headers, _ = api_login(fresh, username="迁移老师", password="admin-pass")
+        assert httpx.get(f"{fresh.base}/api/state", headers=migrated_headers).status_code == 200
+        assert httpx.post(f"{fresh.base}/api/auth/login",
+                          json={"username": "admin", "password": "fresh-pass"}).status_code == 401
+        assert httpx.post(f"{fresh.base}/api/auth/login",
+                          json={"username": "迁移老师", "password": "fresh-pass"}).status_code == 401
+        # Data from deleted local records must not survive.
+        assert "新电脑专属机" not in [d["name"] for d in state["devices"]]
+        events = httpx.get(f"{fresh.base}/api/events?limit=200", headers=fresh_headers).json()["events"]
+        assert any(e["type"] == "config_imported" for e in events)
+        assert len([e for e in events if e["type"] == "config_imported"]) == 1
+        message_titles = [m["title"] for m in httpx.get(
+            f"{fresh.base}/api/messages?limit=100", headers=fresh_headers).json()["messages"]]
+        assert "备份消息" in message_titles
+        assert httpx.get(f"{fresh.base}/api/global-wallpaper").content.startswith(b"\x89PNG")
+        assert httpx.get(f"{fresh.base}/api/state", headers=fresh_headers).json()[
+            "schedules"][0]["id"] == schedule_id
+
+        # The old student machine reconnects with its old credentials: the
+        # server recognises it instead of enrolling a duplicate, and the old
+        # lock-screen password still verifies.
+        moved = Device(fresh, name="ignored", machine_id="MIGRATE-MACHINE",
+                       device_id=old_id, secret=old_secret,
+                       extra={"ips": ["192.168.77.10", "10.77.0.10"]})
+        assert moved.welcome["deviceId"] == old_id
+        assert moved.welcome.get("secret") == ""
+        moved.ws.send({"type": "unlock:verify", "requestId": "migrated-pw", "password": "2468"})
+        verified = moved.ws.recv_until(
+            lambda m: m["type"] == "unlock:verify:result" and m["requestId"] == "migrated-pw")
+        assert verified["ok"] is True
+        st2 = httpx.get(f"{fresh.base}/api/state", headers=fresh_headers).json()
+        assert [d["id"] for d in st2["devices"]] == [old_id]
+        assert len(st2["devices"]) == 1 and st2["devices"][0]["online"] is True
+        moved.close()
+        b_only.close()
+    finally:
+        fresh.stop()
+    old_dev.close()
+
+
+def test_legacy_v1_config_file_still_imports_without_touching_devices_or_accounts(server):
+    set_admin_password(server, "admin-pass")
+    headers, token = api_login(server)
+    dev = _enroll(server, machine_id="LEGACY-MACHINE", name="旧文件保留机")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    before_events = [e["id"] for e in httpx.get(f"{server.base}/api/state", headers=headers).json()["events"]]
+    v1 = {
+        "format": "ilock-admin-config", "version": 1,
+        "settings": {"schoolName": "旧格式学校", "timezone": "Asia/Tokyo", "unlockDurationMinutes": 30,
+                     "lockPersonalization": True},
+        "schedules": [{"name": "旧计划", "days": [1, 2], "startTime": "10:00", "endTime": "11:00",
+                       "enabled": True, "deviceIds": []}],
+        "blocklist": {"enabled": True, "patterns": ["example.com"]},
+        "globalWallpaper": None,
+    }
+    imported = httpx.post(f"{server.base}/api/config/import", headers=headers, json=v1)
+    assert imported.status_code == 200, imported.text
+    result = imported.json()
+    assert result["summary"]["version"] == 1
+    assert result["summary"]["devices"] is None and result["summary"]["admins"] is None
+    assert result["summary"]["schedules"] == 1
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert st["settings"]["schoolName"] == "旧格式学校"
+    assert st["settings"]["timezone"] == "Asia/Tokyo"
+    assert [s["name"] for s in st["schedules"]] == ["旧计划"]
+    assert st["blocklist"]["patterns"] == ["example.com"]
+    assert any(d["id"] == dev.id for d in st["devices"])
+    assert httpx.get(f"{server.base}/api/auth/me", headers=headers).status_code == 200
+    # A legacy v1 file does not clear the notification log; it appends the import event.
+    after_events = [e["id"] for e in httpx.get(f"{server.base}/api/state", headers=headers).json()["events"]]
+    assert set(before_events).issubset(set(after_events))
+    dev.close()
+
+
+def test_user_data_import_validates_and_never_partially_writes(server):
+    headers, _, _, _ = _seed_full_user_data(
+        server, machine_id="VALIDATE-MACHINE", name="校验机",
+        ip="192.168.88.10", local_ips=["192.168.88.10"],
+    )
     original = httpx.get(f"{server.base}/api/config/export", headers=headers).json()
+    before = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    before_school = before["settings"]["schoolName"]
+    before_schedules = [s["name"] for s in before["schedules"]]
+    before_device_ids = [d["id"] for d in before["devices"]]
+    before_admins = server.app.state.db.query("SELECT id, username, password_hash FROM admins ORDER BY id")
+    before_admin_rows = [tuple(r) for r in before_admins]
+    before_messages = server.app.state.db.query_one("SELECT COUNT(*) AS c FROM messages")["c"]
+
     # Missing auth.
     assert httpx.get(f"{server.base}/api/config/export").status_code == 401
     assert httpx.post(f"{server.base}/api/config/import", json=original).status_code == 401
-    # Wrong format/version.
-    for bad in ({**original, "format": "something-else"}, {**original, "version": 99}):
+    # Wrong format/version and incomplete v2 sections.
+    for bad in ({**original, "format": "something-else"},
+                {**original, "version": 99},
+                {k: v for k, v in original.items() if k != "devices"},
+                {k: v for k, v in original.items() if k != "admins"}):
         r = httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad)
-        assert r.status_code == 400
-    # A later invalid schedule must prevent the earlier settings from applying.
-    bad = {
-        **original,
-        "settings": {**original["settings"], "schoolName": "不应写入"},
-        "schedules": [{"name": "坏计划", "days": [1], "startTime": "08:00", "endTime": "08:00"}],
-    }
-    r = httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad)
-    assert r.status_code == 400 and "时间无效" in r.json()["detail"]
-    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
-    assert st["settings"]["schoolName"] == "原学校"
-    assert [s["name"] for s in st["schedules"]] == ["原计划"]
-    # Invalid setting range and wallpaper magic are rejected as well.
-    bad = {**original, "settings": {**original["settings"], "screenQuality": 99}}
-    assert httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad).status_code == 400
-    bad = {**original, "globalWallpaper": {"name": "x.png", "mime": "image/png", "data": "aGVsbG8="}}
-    assert httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad).status_code == 400
-    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
-    assert st["settings"]["schoolName"] == "原学校"
-    assert st["settings"]["screenQuality"] == original["settings"]["screenQuality"]
+        assert r.status_code == 400, bad.get("version")
+    # Bad nested values in each section, with changes in earlier sections, must
+    # roll the whole import back.
+    mutations = []
+    mutations.append({**original, "settings": {**original["settings"], "schoolName": "不应写入"},
+                      "schedules": [{"name": "坏计划", "days": [1], "startTime": "08:00",
+                                     "endTime": "08:00"}]})
+    mutations.append({**original, "settings": {
+        **original["settings"], "schoolName": "不应写入", "unlockPasswordHash": "not-a-hash"}})
+    mutations.append({**original, "settings": {**original["settings"], "screenQuality": 99}})
+    mutations.append({**original, "globalWallpaper": {
+        "name": "x.png", "mime": "image/png", "data": "aGVsbG8="}})
+    bad_admin = {**original["admins"][0], "passwordHash": "broken"}
+    mutations.append({**original, "admins": [bad_admin]})
+    bad_device = {**original["devices"][0], "secretHash": "bad"}
+    mutations.append({**original, "devices": [bad_device]})
+    bad_delivery = {**original["messageDeliveries"][0], "messageId": 999999}
+    mutations.append({**original, "messageDeliveries": [bad_delivery]})
+    bad_event = {**original["events"][0], "severity": "nuclear"}
+    mutations.append({**original, "events": [bad_event]})
+    for bad in mutations:
+        r = httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad)
+        assert r.status_code == 400, (r.status_code, r.text, bad)
+        st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+        assert st["settings"]["schoolName"] == before_school
+        assert [s["name"] for s in st["schedules"]] == before_schedules
+        assert [d["id"] for d in st["devices"]] == before_device_ids
+        assert st["settings"]["screenQuality"] == original["settings"]["screenQuality"]
+        rows = [tuple(r) for r in server.app.state.db.query(
+            "SELECT id, username, password_hash FROM admins ORDER BY id")]
+        assert rows == before_admin_rows
+        assert server.app.state.db.query_one("SELECT COUNT(*) AS c FROM messages")["c"] == before_messages
+    # Login still works with the original account.
+    assert httpx.get(f"{server.base}/api/auth/me", headers=headers).status_code == 200

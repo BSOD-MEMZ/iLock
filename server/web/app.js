@@ -36,7 +36,7 @@
     clear_overrides: { icon: "refresh", label: "恢复计划" },
     client_exit: { icon: "power-off", label: "退出程序" },
     client_uninstall: { icon: "trash", label: "卸载程序" },
-    config_imported: { icon: "settings", label: "配置文件" },
+    config_imported: { icon: "settings", label: "用户数据" },
   };
   const RISK_EVENT_TYPES = new Set(["client_exit", "client_uninstall"]);
   const SEVERITY_LABELS = { info: "提示", warning: "提醒", danger: "高危" };
@@ -2464,11 +2464,42 @@
     return approxBytes <= 8 * 1024 * 1024 ? png : dataUrl;
   }
 
-  // --------------------------------------------------- admin config file
-  function adminConfigFileName() {
+  // --------------------------------------------------- user data backup
+  const USER_DATA_MAX_FILE = 128 * 1024 * 1024;
+  function userDataFileName() {
     const d = new Date();
     const pad = (n) => String(n).padStart(2, "0");
-    return `ilock-admin-config-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+    return `ilock-user-data-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
+  }
+  function userDataCountSentence(data) {
+    const count = (value) => (Array.isArray(value) ? value.length : 0);
+    return `文件包含 ${count(data.admins)} 个管理员账号、${count(data.devices)} 台学生机、` +
+      `${count(data.schedules)} 个锁屏计划、${count(data.messages)} 条消息、${count(data.events)} 条通知。`;
+  }
+  function resetUiAfterUserImport() {
+    stopScreenStreaming();
+    for (const id of Array.from(state.desktopNotifications.keys())) closeDesktopNotification(id);
+    state.desktopNotifySeen.clear();
+    state.screens.clear();
+    state.screenSubs.clear();
+    state.liveAll = false;
+    state.checked.clear();
+    state.selectedId = null;
+    state.unlockRequests = [];
+    state.unlockResolving.clear();
+    state.unlockRevision++;
+    state.devices = new Map();
+    state.deviceOrder = [];
+    state.schedules = [];
+    state.events = [];
+    state.messages = [];
+  }
+  async function refreshAfterUserImport() {
+    resetUiAfterUserImport();
+    const data = await api("/api/state");
+    applyState(data);
+    renderAll();
+    syncLiveCheckbox();
   }
   async function exportAdminConfigFile() {
     const data = await api("/api/config/export");
@@ -2476,48 +2507,68 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = adminConfigFileName();
+    a.download = userDataFileName();
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    toast("配置文件已导出", "已保存到浏览器下载目录。", "success", 2400);
+    toast("用户数据已导出", "已保存到浏览器下载目录。文件包含管理员凭据和学生机密钥，请妥善保管。", "success", 4200);
   }
-  function importAdminConfigFile(file) {
+  function importAdminConfigFile(file, { onImported } = {}) {
     if (!file) return;
-    if (file.size > 20 * 1024 * 1024) {
-      toast("配置文件过大", "管理员配置文件不能超过 20 MB。", "warning");
+    if (file.size > USER_DATA_MAX_FILE) {
+      toast("文件过大", "用户数据文件不能超过 128 MB。", "warning");
       return;
     }
     file.text().then((text) => {
       let parsed;
       try { parsed = JSON.parse(text); } catch (e) {
-        toast("配置文件格式无效", "请选择从 iLock 导出的 JSON 配置文件。", "warning");
+        toast("用户数据文件格式无效", "请选择从 iLock 导出的 JSON 文件。", "warning");
         return;
       }
-      if (!parsed || parsed.format !== "ilock-admin-config" || parsed.version !== 1) {
-        toast("无法识别的配置文件", "请选择从 iLock「系统设置 → 配置文件」导出的文件。", "warning");
+      if (!parsed || parsed.format !== "ilock-admin-config" ||
+          (parsed.version !== 1 && parsed.version !== 2)) {
+        toast("无法识别的用户数据文件", "请选择从 iLock「系统设置 → 用户数据」导出的文件。", "warning");
         return;
       }
+      const full = parsed.version >= 2;
       confirmDialog({
-        title: "导入管理员配置文件",
-        message: "导入会覆盖当前系统设置、锁屏计划和网站警报规则，并替换全局壁纸。学生解锁密码和管理员账号不受影响。确定继续吗？",
+        title: full ? "导入用户数据" : "导入管理员配置",
+        message: full
+          ? `将用该文件覆盖当前全部数据：管理员账号、学生机及 IP、锁屏计划、消息、通知、系统设置和全局壁纸。` +
+            `${userDataCountSentence(parsed)}导入后请使用文件中的管理员账号和密码登录。` +
+            "文件包含敏感凭据，请妥善保管。确定继续吗？"
+          : "导入会覆盖当前系统设置、锁屏计划和网站警报规则，并替换全局壁纸。学生解锁密码和管理员账号不受影响。确定继续吗？",
         confirmText: "导入并覆盖",
         danger: true,
         onConfirm: async () => {
           const res = await api("/api/config/import", { method: "POST", body: parsed });
-          const data = await api("/api/state");
-          applyState(data);
-          renderAll();
+          let refreshError = null;
+          try { await refreshAfterUserImport(); }
+          catch (e) { refreshError = e; }
           const summary = (res && res.summary) || {};
-          const parts = [`${summary.settings ?? 0} 项系统设置`];
-          if (summary.schedules !== null && summary.schedules !== undefined) parts.push(`${summary.schedules} 个锁屏计划`);
-          if (summary.patterns !== null && summary.patterns !== undefined) parts.push(`${summary.patterns} 条网站警报规则`);
-          toast("配置文件已导入", parts.join("、"), "success", 3200);
+          const parts = [];
+          if (full) {
+            if (summary.admins != null) parts.push(`${summary.admins} 个管理员账号`);
+            if (summary.devices != null) parts.push(`${summary.devices} 台学生机`);
+            if (summary.schedules != null) parts.push(`${summary.schedules} 个锁屏计划`);
+            if (summary.messages != null) parts.push(`${summary.messages} 条消息`);
+            if (summary.events != null) parts.push(`${summary.events} 条通知`);
+          } else {
+            parts.push(`${summary.settings ?? 0} 项系统设置`);
+            if (summary.schedules !== null && summary.schedules !== undefined) parts.push(`${summary.schedules} 个锁屏计划`);
+            if (summary.patterns !== null && summary.patterns !== undefined) parts.push(`${summary.patterns} 条网站警报规则`);
+          }
+          if (!parts.length) parts.push(`${summary.settings ?? 0} 项系统设置`);
+          toast(full ? "用户数据已导入" : "管理员配置已导入", parts.join("、"), "success", 3600);
+          if (onImported) onImported(res);
+          if (refreshError) {
+            toast("面板刷新失败", "数据已导入，请手动刷新页面。", "warning", 4200);
+          }
         },
       });
     }).catch(() => {
-      toast("读取配置文件失败", "请确认文件没有被其他程序占用。", "warning");
+      toast("读取用户数据文件失败", "请确认文件没有被其他程序占用。", "warning");
     });
   }
 
@@ -2651,7 +2702,7 @@
       if (file) importAdminConfigFile(file);
     });
     const exportConfigBtn = el("button", { class: "btn tonal sm", type: "button" },
-      icon("copy", 14), "导出配置文件");
+      icon("copy", 14), "导出用户数据");
     exportConfigBtn.addEventListener("click", async () => {
       exportConfigBtn.disabled = true;
       try { await exportAdminConfigFile(); }
@@ -2659,13 +2710,13 @@
       finally { exportConfigBtn.disabled = false; }
     });
     const importConfigBtn = el("button", { class: "btn tonal sm", type: "button", onclick: () => configInput.click() },
-      icon("settings", 14), "导入配置文件");
+      icon("settings", 14), "导入用户数据");
 
     const tabDefs = [
       { id: "general", label: "基础", icon: "settings" },
       { id: "lock", label: "锁屏与个性化", icon: "lock" },
       { id: "screen", label: "实时画面", icon: "monitor" },
-      { id: "config", label: "配置文件", icon: "copy" },
+      { id: "config", label: "用户数据", icon: "copy" },
     ];
     const panels = {
       general: el("div", { class: "settings-panel" },
@@ -3081,6 +3132,40 @@
     return welcomeNode("div", { class: "welcome-page welcome-page--welcome" }, head, welcomeArtNode(),
       welcomeNode("p", { class: "welcome-intro" }, "跟着做完这几步，就能开始管理学生机了。"));
   }
+  // Mirrors PixelMusic's "Do you have a backup?" setup page for teachers who
+  // are moving from another computer. Importing jumps straight to the finish
+  // page, since the backup already contains their accounts, devices and plans.
+  function welcomeImportPage() {
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = ".json,application/json";
+    fileInput.hidden = true;
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = "";
+      if (file) {
+        importAdminConfigFile(file, {
+          onImported: () => { if (welcome.open) setWelcomePage(welcome.pages.length - 1); },
+        });
+      }
+    });
+    const cta = welcomeCta("选择文件并导入", "content_copy", () => fileInput.click());
+    const skip = welcomeNode("button", {
+      class: "welcome-skip", type: "button",
+      onclick: () => setWelcomePage(welcome.page + 1),
+    }, "没有旧数据，从零开始");
+    return welcomeNode("div", { class: "welcome-page welcome-page--guide welcome-page--restore" },
+      welcomeNode("div", { class: "welcome-guide welcome-guide--restore" },
+        welcomeNode("div", { class: "welcome-guide-head" },
+          welcomeNode("h2", { class: "welcome-guide-title" }, "导入用户数据"),
+          welcomeNode("p", { class: "welcome-guide-desc" },
+            "换电脑了？导入旧电脑导出的文件，", welcomeNode("br"),
+            "账号、学生机及 IP、计划、消息、通知和设置都会恢复。")),
+        welcomeNode("div", { class: "welcome-guide-body welcome-restore-body" },
+          welcomeCollage(["content_copy", "desktop_windows", "calendar_month", "chat_bubble", "notifications"])),
+        welcomeNode("div", { class: "welcome-guide-foot welcome-restore-foot" },
+          cta, skip, fileInput)));
+  }
   function welcomeGuidePage({ title, desc, steps, icons = false, cta = null }) {
     return welcomeNode("div", { class: "welcome-page welcome-page--guide" },
       welcomeNode("div", { class: "welcome-guide" },
@@ -3099,6 +3184,7 @@
   function welcomePages() {
     return [
       welcomeIntroPage(),
+      welcomeImportPage(),
       welcomeGuidePage({
         title: "安装学生端",
         desc: "在每台要管理的学生电脑上安装一次。装好后，学生机会自动开机启动。",

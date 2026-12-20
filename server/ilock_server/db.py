@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -139,6 +140,22 @@ class Database:
         with self._lock:
             self.conn.executemany(sql, [tuple(p) for p in seq])
             self.conn.commit()
+
+    @contextmanager
+    def transaction(self):
+        """Run a group of SQL statements on the shared connection atomically.
+
+        Callers must execute through the yielded connection; the regular
+        ``execute``/``executemany`` helpers commit each statement immediately,
+        so mixing them inside this block would break the transaction.
+        """
+        with self._lock:
+            try:
+                yield self.conn
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
 
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
         with self._lock:

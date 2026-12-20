@@ -266,7 +266,7 @@ async function admin(browser) {
   await page.waitForTimeout(500);
   await page.screenshot({ path: resolve(shots, 'admin-settings-modal.png') });
   console.log('wrote admin-settings-modal');
-  await page.locator('.settings-tab', { hasText: '配置文件' }).click();
+  await page.locator('.settings-tab', { hasText: '用户数据' }).click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: resolve(shots, 'admin-settings-config.png') });
   console.log('wrote admin-settings-config');
@@ -279,8 +279,9 @@ async function admin(browser) {
   await page.waitForTimeout(850);
   await page.screenshot({ path: resolve(shots, 'admin-welcome.png') });
   console.log('wrote admin-welcome');
-  for (const [index, name] of [[1, 'admin-welcome-install'], [2, 'admin-welcome-password'],
-    [3, 'admin-welcome-schedule'], [4, 'admin-welcome-daily'], [5, 'admin-welcome-finish']]) {
+  for (const [index, name] of [[1, 'admin-welcome-import'], [2, 'admin-welcome-install'],
+    [3, 'admin-welcome-password'], [4, 'admin-welcome-schedule'], [5, 'admin-welcome-daily'],
+    [6, 'admin-welcome-finish']]) {
     await page.locator('#welcome-root .welcome-fab').click();
     await page.waitForTimeout(1000);
     await page.screenshot({ path: resolve(shots, `${name}.png`) });

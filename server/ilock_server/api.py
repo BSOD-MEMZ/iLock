@@ -129,6 +129,12 @@ class ClientActionBody(BaseModel):
     action: str = Field(min_length=1, max_length=32)
 
 
+class ClientUninstallBody(BaseModel):
+    deviceId: str = Field(min_length=1, max_length=80)
+    deviceSecret: str = Field(min_length=1, max_length=512)
+    token: str = Field(min_length=16, max_length=256)
+
+
 ADMIN_CONFIG_FORMAT = "ilock-admin-config"
 ADMIN_CONFIG_VERSION = 2
 ADMIN_CONFIG_SUPPORTED_VERSIONS = (1, 2)
@@ -1375,7 +1381,7 @@ def create_app(
 
     @app.post("/api/devices/command")
     async def command(body: CommandBody, session: dict = Depends(require_admin)):
-        if body.action not in ("lock", "unlock", "shutdown", "restart"):
+        if body.action not in ("lock", "unlock", "shutdown", "restart", "uninstall"):
             raise HTTPException(status_code=400, detail="不支持的指令")
         device_ids = None
         if body.deviceIds is not None:
@@ -1781,6 +1787,23 @@ def create_app(
         if error:
             raise HTTPException(status_code=429 if "频繁" in error else 400, detail=error)
         return {"ok": True, "eventId": event["id"] if event else None}
+
+    @app.post("/api/client/uninstall/authorize")
+    async def authorize_client_uninstall(body: ClientUninstallBody):
+        """Authorize the privileged local uninstall service.
+
+        The admin command sends a random, device-bound token to the student
+        agent over its authenticated WebSocket. The service presents that token
+        together with the device credentials; this endpoint never trusts the
+        local process on its own.
+        """
+        device_id = body.deviceId.strip()
+        if not rt.device_credentials_ok(device_id, body.deviceSecret):
+            raise HTTPException(status_code=401, detail="设备凭据无效")
+        ok, error = await rt.authorize_remote_uninstall(device_id, body.token)
+        if not ok:
+            raise HTTPException(status_code=400, detail=error or "卸载指令无效")
+        return {"ok": True}
 
     # ------------------------------------------------------ admin config file
     @app.get("/api/config/export")

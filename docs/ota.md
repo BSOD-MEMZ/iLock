@@ -130,7 +130,7 @@ C:\iLock\
 
 ### 4.2 文件替换与权限
 
-首次安装由 `client/installer/ilock.iss` 生成的 Inno Setup 安装器负责；OTA 不应重复运行安装器，仍在版本目录内完成。`bootstrap.json` 等共享配置应放在版本目录之外（当前 agent 从 exe 同目录读取它，落地版本目录时需要一并调整这个路径，`state.json` 在 `%APPDATA%\iLockClient` 不受影响）。
+首次安装由 `client/installer/ilock.iss` 生成的 Inno Setup 安装器负责；OTA 不应重复运行安装器，仍在版本目录内完成。`bootstrap.json` 等共享配置应放在版本目录之外（当前 agent 从 exe 同目录读取它，落地版本目录时需要一并调整这个路径，`state.json` 在 `%APPDATA%\iLockClient` 不受影响）。按机器安装还会注册 LocalSystem 的 `iLockService`；OTA 更新必须让特权更新器先停服务或由服务负责切换，不能直接覆盖正在运行的 `iLockService.exe`，更新后也应重新验证服务注册。服务 exe 与其他发布二进制一样需要 Authenticode 签名。
 
 Windows 不能覆盖正在运行的 exe，因此必须有独立更新器和版本目录：
 

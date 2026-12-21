@@ -140,6 +140,7 @@ class AgentApp {
   void HandleIncomingMessage(const nlohmann::json& msg);
   void HandleUnlockRequestDecision(const nlohmann::json& msg);
   void HandleRemoteCommand(const nlohmann::json& msg);
+  void HandleRemoteUninstall(const std::string& token);
   void StartNetworkWatcher();
   void StopNetworkWatcher();
   void StartDiscovery();
@@ -270,6 +271,7 @@ class AgentApp {
   std::thread discoveryThread_;
   std::atomic<bool> discoveryStop_{false};
   bool discoveryBusy_ = false;
+  bool discoveryEnabled_ = true;
   bool initialDiscoveryPending_ = false;
 
   bool uiPipeConnected_ = false;
@@ -299,6 +301,7 @@ class AgentApp {
   nlohmann::json toasts_ = nlohmann::json::array();
 
   UINT taskbarCreatedMessage_ = 0;
+  bool remoteUninstallStarted_ = false;
   bool quitting_ = false;
   bool shutdownDone_ = false;
 };

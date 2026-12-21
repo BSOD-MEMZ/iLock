@@ -346,6 +346,84 @@ def test_commands_lock_unlock_and_events(server):
     assert not any(e["severity"] == "warning" for e in offline_events[:1])
 
 
+def test_remote_uninstall_command_token_and_expected_offline(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    legacy = _enroll(server, machine_id="OLD-REMOTE-UNINSTALL", name="旧客户端")
+    legacy.ws.recv_until(lambda m: m["type"] == "lock")
+    old = httpx.post(f"{server.base}/api/devices/command", headers=headers,
+                     json={"action": "uninstall", "deviceIds": [legacy.id]})
+    assert old.status_code == 200 and old.json()["results"][0]["ok"] is False
+    assert "更新" in old.json()["results"][0]["error"]
+    legacy.close()
+    dev = Device(server, name="卸载机", machine_id="REMOTE-UNINSTALL",
+                 extra={"info": {"screens": 1, "remoteUninstall": True}})
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    command_url = f"{server.base}/api/devices/command"
+    auth_url = f"{server.base}/api/client/uninstall/authorize"
+
+    def current_device():
+        st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+        return st, next(d for d in st["devices"] if d["id"] == dev.id)
+
+    r = httpx.post(command_url, headers=headers, json={"action": "uninstall", "deviceIds": [dev.id]})
+    assert r.status_code == 200 and r.json()["results"][0]["ok"] is True
+    cmd = dev.ws.recv_until(lambda m: m["type"] == "command" and m["action"] == "uninstall")
+    token = cmd["token"]
+    assert len(token) >= 16
+    st, device = current_device()
+    assert device["expectOfflineReason"] == "uninstall"
+    assert any(e["type"] == "remote_uninstall" and e["deviceId"] == dev.id for e in st["events"])
+
+    body = {"deviceId": dev.id, "deviceSecret": dev.secret, "token": token}
+    assert httpx.post(auth_url, json={**body, "deviceSecret": "wrong"}).status_code == 401
+    assert httpx.post(auth_url, json={**body, "token": "x" * 32}).status_code == 400
+    assert httpx.post(auth_url, json=body).status_code == 200
+    # A retried request whose first response was lost stays authorized for a
+    # short grace period.
+    assert httpx.post(auth_url, json=body).status_code == 200
+
+    # A failed attempt reported by the client clears the expected-offline
+    # state and shows up as a command failure.
+    dev.ws.send({"type": "ack", "action": "uninstall", "ok": False, "error": "模拟失败"})
+    deadline = time.time() + 4
+    while time.time() < deadline:
+        st, device = current_device()
+        if any(e["type"] == "command_failed" and e["data"].get("action") == "uninstall" for e in st["events"]):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("command_failed event not recorded")
+    assert device["expectOfflineReason"] is None
+
+    # Sending a new command sets the expected state again; closing the
+    # connection is then reported as an expected uninstall, not a network alarm.
+    r = httpx.post(command_url, headers=headers, json={"action": "uninstall", "deviceIds": [dev.id]})
+    assert r.status_code == 200 and r.json()["results"][0]["ok"] is True
+    dev.ws.recv_until(lambda m: m["type"] == "command" and m["action"] == "uninstall")
+    dev.close()
+    deadline = time.time() + 4
+    while time.time() < deadline:
+        st, device = current_device()
+        offline = [e for e in st["events"] if e["type"] == "device_offline"
+                   and e["deviceId"] == dev.id and e["data"].get("reason") == "uninstall"]
+        if offline:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("expected-uninstall offline event not recorded")
+    assert offline[0]["title"] == "学生机已卸载"
+    assert offline[0]["data"]["expected"] is True
+    assert offline[0]["severity"] == "info"
+    assert device["online"] is False
+
+    # Offline devices cannot receive the command.
+    r = httpx.post(command_url, headers=headers, json={"action": "uninstall", "deviceIds": [dev.id]})
+    assert r.status_code == 200
+    assert r.json()["results"][0]["ok"] is False
+    assert r.json()["results"][0]["error"] == "设备离线"
+
+
 def test_password_unlock_flow(server):
     set_admin_password(server, "admin-pass")
     headers, _ = api_login(server)

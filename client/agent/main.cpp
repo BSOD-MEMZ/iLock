@@ -1,5 +1,6 @@
 #include "agent_app.h"
 #include "agent_messages.h"
+#include "self_uninstall.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -45,6 +46,21 @@ bool HasArg(const wchar_t* wanted) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE /*previous*/, PWSTR /*cmdLine*/, int /*show*/) {
+  // The copied temporary cleanup helper runs before any agent initialization:
+  // it must not touch the single-instance mutex or claim the tray window.
+  {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv != nullptr) {
+      if (argc >= 3 && _wcsicmp(argv[1], L"--uninstall-cleanup") == 0) {
+        const int result = SelfUninstall::RunCleanupMode(argv[2]);
+        LocalFree(argv);
+        return result;
+      }
+      LocalFree(argv);
+    }
+  }
+
   using SetDpiFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
   if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
     auto setDpi = reinterpret_cast<SetDpiFn>(GetProcAddress(user32, "SetProcessDpiAwarenessContext"));

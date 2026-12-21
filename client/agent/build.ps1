@@ -72,6 +72,8 @@ $sources = @(
   'agent_app_ui.cpp',
   'connection.cpp',
   'discovery.cpp',
+  'self_uninstall.cpp',
+  'uninstall_cleanup.cpp',
   'schedule.cpp',
   'config.cpp',
   'util.cpp',

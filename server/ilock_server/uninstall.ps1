@@ -4,6 +4,10 @@
 param([string]$StateDir = '', [switch]$GateOnly)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# The privileged iLockService runs the Inno uninstaller as SYSTEM after
+# validating a server-issued authorization token; only that elevated path
+# bypasses the interactive password prompt.
+if ($GateOnly -and ([Security.Principal.WindowsIdentity]::GetCurrent()).IsSystem) { exit 0 }
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.ServicePointManager]::SecurityProtocol
 } catch { }
@@ -287,6 +291,11 @@ foreach ($uninstallKey in @(
         if (Test-Path $uninstallKey) { Remove-Item -Path $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
     } catch { }
 }
+
+try {
+    $appDataDir = Join-Path $originalStateDir 'iLockClient'
+    if (Test-Path -LiteralPath $appDataDir) { Remove-Item -LiteralPath $appDataDir -Recurse -Force -ErrorAction SilentlyContinue }
+} catch { }
 
 $directoryRemoved = $false
 try {

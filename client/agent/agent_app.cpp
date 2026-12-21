@@ -8,6 +8,7 @@
 #include "log.h"
 #include "resource.h"
 #include "schedule.h"
+#include "self_uninstall.h"
 #include "util.h"
 
 #include <iphlpapi.h>
@@ -276,7 +277,7 @@ void AgentApp::StopNetworkWatcher() {
 }
 
 void AgentApp::StartDiscovery() {
-  if (quitting_ || hwnd_ == nullptr || discoveryBusy_) return;
+  if (!discoveryEnabled_ || quitting_ || hwnd_ == nullptr || discoveryBusy_) return;
   if (discoveryThread_.joinable()) discoveryThread_.join();
   discoveryBusy_ = true;
   discoveryStop_.store(false);
@@ -408,6 +409,15 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   instance_ = instance;
   paths_ = Config::ResolvePaths();
   Log::Init(paths_.logFile.wstring());
+  // Tests and portable setups can opt out of automatic LAN discovery. The
+  // normal installed client always keeps discovery enabled.
+  const std::wstring discoveryEnv = GetEnvWide(L"ILOCK_DISCOVERY");
+  if (!discoveryEnv.empty()) {
+    const std::string value = ToLowerAscii(WideToUtf8(discoveryEnv));
+    if (value == "0" || value == "off" || value == "false" || value == "no") {
+      discoveryEnabled_ = false;
+    }
+  }
   Log::Info(std::string("iLockAgent ") + kAgentVersion + " starting; exeDir=" +
             WideToUtf8(paths_.exeDir.wstring()));
   host_ = GetHostInfo();
@@ -484,10 +494,10 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
 
   if (serverUrls_.empty()) {
     connState_ = Connection::State::Disconnected;
-    connError_ = "正在查找服务器…";
+    connError_ = discoveryEnabled_ ? "正在查找服务器…" : "尚未配置服务器地址";
     // A fresh install has no stored address. Discover the teacher's server
     // before showing the settings window, so the normal first run is silent.
-    StartDiscovery();
+    if (discoveryEnabled_) StartDiscovery();
   } else {
     connState_ = Connection::State::Connecting;
     connError_.clear();
@@ -498,7 +508,10 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   // Repairs a taskbar left hidden by a previous crash; when the agent starts
   // locked, UpdateLockState's OnBecameLocked already hid it.
   if (!lockState_.locked) SetTaskbarHidden(false, true);
-  if (requestSettings) OpenSettings();
+  if (requestSettings ||
+      (!discoveryEnabled_ && serverUrls_.empty() && !lockState_.locked)) {
+    OpenSettings();
+  }
   UpdateTrayStatus();
   Log::Info("agent initialized; uiExe=" + WideToUtf8(paths_.uiExe.wstring()));
   return true;
@@ -561,6 +574,7 @@ nlohmann::json AgentApp::BuildHelloJson() {
   // records these for display/diagnostics; device identity is unaffected.
   hello["ips"] = LocalIPv4Addresses();
   hello["info"] = BuildInfoObject(hwnd_, host_);
+  if (hello["info"].is_object()) hello["info"]["remoteUninstall"] = true;
   return hello;
 }
 
@@ -1097,6 +1111,77 @@ void AgentApp::HandleRemoteCommand(const nlohmann::json& msg) {
   if (action == "shutdown" || action == "restart") {
     if (uiReady_) SendUi(nlohmann::json{{"type", "power"}, {"action", action}});
     StartPowerTask(action == "restart", false, true, nlohmann::json(nullptr), 0, action);
+    return;
+  }
+  if (action == "uninstall") {
+    HandleRemoteUninstall(ju::String(msg, "token", ""));
+  }
+}
+
+void AgentApp::HandleRemoteUninstall(const std::string& token) {
+  if (quitting_ || remoteUninstallStarted_) return;
+  remoteUninstallStarted_ = true;
+  Log::Info("remote uninstall requested");
+
+  std::string error;
+  bool serviceUnavailable = false;
+  const std::string deviceId = StateString("deviceId");
+  const std::string deviceSecret = StateString("deviceSecret");
+  if (!token.empty() && !deviceId.empty() && !deviceSecret.empty()) {
+    if (SelfUninstall::RequestServiceUninstall(deviceId, deviceSecret, serverUrls_, token, error,
+                                                serviceUnavailable)) {
+      Log::Info("remote uninstall: service accepted");
+      RequestQuit(true);
+      return;
+    }
+  } else if (token.empty()) {
+    error = "missing_token";
+  } else {
+    error = "missing_device_credentials";
+  }
+
+  if (serviceUnavailable && !SelfUninstall::ServiceIsInstalled() &&
+      SelfUninstall::CanWriteDirectory(paths_.exeDir.wstring())) {
+    if (SelfUninstall::SpawnUserCleanup(paths_.exeDir.wstring(), error)) {
+      Log::Info("remote uninstall: user cleanup helper started");
+      RequestQuit(true);
+      return;
+    }
+  } else if (serviceUnavailable && SelfUninstall::ServiceIsInstalled()) {
+    error = "service_unavailable";
+  } else if (serviceUnavailable) {
+    error = "install_dir_not_writable";
+  }
+
+  remoteUninstallStarted_ = false;
+  Log::Info("remote uninstall failed: " + error);
+  if (connection_) {
+    const std::string message =
+        error == "missing_token" ? "卸载授权缺失"
+        : error == "missing_device_credentials" ? "设备尚未注册，无法卸载"
+        : error == "service_unavailable" ? "卸载服务未运行，请稍后重试"
+        : error == "service_busy" ? "卸载服务繁忙，请稍后重试"
+        : error == "service_open_failed" ? "无法连接卸载服务"
+        : error == "service_write_failed" || error == "service_read_failed" ||
+                  error == "service_bad_response"
+          ? "卸载服务响应超时"
+        : error == "install_dir_not_writable" ? "当前安装目录不可写，无法卸载"
+        : error == "helper_copy_failed" ? "无法准备卸载程序"
+        : error == "helper_start_failed" ? "无法启动卸载程序"
+        : error == "invalid_token" || error == "service_rejected" ? "服务器拒绝了卸载授权"
+        : error == "server_unreachable" ? "无法连接服务器校验卸载授权"
+        : error == "bad_client" ? "卸载服务拒绝了调用方"
+        : error == "bad_request" ? "卸载请求无效"
+        : error == "uninstaller_missing" ? "客户端缺少卸载程序，请重新安装"
+        : error == "uninstaller_start_failed" ? "无法启动卸载程序"
+        : error == "cleanup_failed" ? "无法清理客户端文件"
+        : "卸载失败：" + error;
+    nlohmann::json ack = nlohmann::json::object();
+    ack["type"] = "ack";
+    ack["action"] = "uninstall";
+    ack["ok"] = false;
+    ack["error"] = message;
+    connection_->send(ack);
   }
 }
 

@@ -43,6 +43,20 @@ function buildAgent() {
   return exe;
 }
 
+function buildService() {
+  // The privileged uninstall service is only registered by the per-machine
+  // installer; it is still shipped in the shared payload so the package stays
+  // a self-contained snapshot.
+  const script = path.join(ROOT, "service", "build.ps1");
+  if (!fs.existsSync(script)) throw new Error("service build script missing: " + script);
+  execFileSync("powershell.exe", [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+  ], { cwd: path.join(ROOT, "service"), stdio: "inherit" });
+  const exe = path.join(ROOT, "service", "bin", "iLockService.exe");
+  if (!fs.existsSync(exe)) throw new Error("iLockService.exe was not produced: " + exe);
+  return exe;
+}
+
 function findInnoCompiler() {
   const fromEnv = process.env.ILOCK_ISCC;
   if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
@@ -124,6 +138,7 @@ async function main() {
     throw new Error("electron runtime missing; run `node node_modules/electron/install.js` in client/ first");
   }
   const agentExe = buildAgent();
+  const serviceExe = buildService();
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
   copyDir(ELECTRON_DIST, APP_DIR);
@@ -140,6 +155,8 @@ async function main() {
   // install root, matching the installer and bootstrap.json layout.
   fs.copyFileSync(agentExe, path.join(APP_DIR, "iLockAgent.exe"));
   console.log("agent:", path.join(APP_DIR, "iLockAgent.exe"), fs.statSync(agentExe).size);
+  fs.copyFileSync(serviceExe, path.join(APP_DIR, "iLockService.exe"));
+  console.log("service:", path.join(APP_DIR, "iLockService.exe"), fs.statSync(serviceExe).size);
   // Trim Chromium's locale packs down to the languages the app and its users
   // need. Missing locales fall back to en-US; dropping the other 50+ packs
   // removes ~45 MB of files and ~12 MB from the download zip.
@@ -179,6 +196,7 @@ async function main() {
   if (signConfigured) {
     signFile(path.join(APP_DIR, "iLockAgent.exe"));
     signFile(path.join(APP_DIR, "iLockClient.exe"));
+    signFile(path.join(APP_DIR, "iLockService.exe"));
   }
 
   // Setup zip for /download/client: exe + resources at the zip root. The

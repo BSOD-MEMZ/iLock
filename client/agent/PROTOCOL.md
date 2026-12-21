@@ -203,6 +203,37 @@ JPEG-encoded with the requested quality (clamped 20..50) and sent as
 `screen:stop` stops capture. Capture is done inside the agent so a dormant
 Electron is never started by an administrator opening the monitor view.
 
+## Remote uninstall
+
+This agent advertises `info.remoteUninstall: true` in its `hello`. The server
+uses that capability flag (not the version string) to reject older clients
+instead of silently sending them a command they cannot execute.
+
+An administrator can send a server-authenticated remote-uninstall command:
+
+```json
+{"type":"command","action":"uninstall","actor":"admin","token":"<random>","expiresAt":"…"}
+```
+
+The agent does not prompt the student. If a per-machine `iLockService` is
+registered, the agent forwards the token, device id/secret and ordered server
+URLs over `\\.\pipe\iLockService`. The service verifies the caller image,
+validates the token with `POST /api/client/uninstall/authorize` and then runs the
+complete uninstall as SYSTEM. If no service is installed and the installation
+directory is writable by the current user, the agent copies itself to `%TEMP%`
+under an `iLockCleanup-*.exe` name and starts it with
+`--uninstall-cleanup "<installDir>"`; that helper removes the per-user program,
+data, shortcuts and HKCU entries and schedules its own deletion.
+
+A successful path ends with the agent exiting (the server observes the expected
+disconnect). If neither path can start, the agent sends:
+
+```json
+{"type":"ack","action":"uninstall","ok":false,"error":"…"}
+```
+
+The server clears the expected-offline state and records `command_failed`.
+
 ## Files
 
 `%APPDATA%\iLockClient`:

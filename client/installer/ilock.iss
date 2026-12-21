@@ -74,7 +74,12 @@ Root: HKLM; Subkey: "Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Unins
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "iLockAgent"; ValueData: """{app}\iLockAgent.exe"""; Flags: uninsdeletevalue
 
 [Run]
+Filename: "{app}\iLockService.exe"; Parameters: "--install"; Flags: runhidden waituntilterminated; Check: IsAdminInstallMode
 Filename: "{app}\iLockAgent.exe"; Flags: nowait skipifsilent runasoriginaluser
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{userappdata}\iLockClient"
+Type: filesandordirs; Name: "{localappdata}\iLockClient"
 
 [Code]
 function KillILockProcesses(): Boolean;
@@ -87,10 +92,31 @@ begin
   Result := True;
 end;
 
+procedure StopILockService();
+var
+  ResultCode: Integer;
+  Helper: String;
+begin
+  Helper := ExpandConstant('{app}\iLockService.exe');
+  if FileExists(Helper) then
+    Exec(Helper, '--uninstall', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+  else if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\iLockService') then
+  begin
+    Exec(ExpandConstant('{sys}\sc.exe'), 'stop iLockService', '', SW_HIDE,
+         ewWaitUntilTerminated, ResultCode);
+    Sleep(1500);
+    Exec(ExpandConstant('{sys}\sc.exe'), 'delete iLockService', '', SW_HIDE,
+         ewWaitUntilTerminated, ResultCode);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
+  begin
+    if IsAdminInstallMode then StopILockService();
     KillILockProcesses();
+  end;
 end;
 
 function InitializeUninstall(): Boolean;
@@ -118,6 +144,7 @@ begin
     Result := False;
     Exit;
   end;
+  StopILockService();
   KillILockProcesses();
   Result := True;
 end;

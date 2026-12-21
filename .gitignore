@@ -12,6 +12,8 @@ client/dist/
 client/.pack-stage/
 client/agent/bin/
 client/agent/build/
+client/service/bin/
+client/service/build/
 tools/ui/node_modules/
 tools/ui/shots/
 tools/m3e/node_modules/

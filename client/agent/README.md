@@ -50,8 +50,10 @@ automatically and no installation key is needed. When no address is configured
 and verifies the announced address with `/api/health`'s instance id; the
 freshly installed client therefore needs no server IP at all. See
 [PROTOCOL.md](PROTOCOL.md#lan-discovery). Development overrides:
-`ILOCK_SERVER_URL` and `ILOCK_UI_EXE` (UI executable instead of
-`<agent dir>\iLockClient.exe`). `ILOCK_ENROLLMENT_KEY` is no longer read.
+`ILOCK_SERVER_URL`, `ILOCK_UI_EXE` (UI executable instead of
+`<agent dir>\iLockClient.exe`) and `ILOCK_DISCOVERY=0` (disable LAN discovery;
+with no server URL the settings window opens immediately). `ILOCK_ENROLLMENT_KEY`
+is no longer read.
 
 ## Design
 
@@ -63,6 +65,10 @@ freshly installed client therefore needs no server IP at all. See
   worker threads post messages to it.
 - `discovery.*` — UDP LAN discovery, reply validation and `/api/health`
   instance-id verification.
+- `self_uninstall.*` / `uninstall_cleanup.*` — remote uninstall forwarding to
+  `iLockService`, the `--uninstall-cleanup` temporary helper for per-user
+  installs, and the shared recursive cleanup used by both the agent and the
+  privileged service.
 - `connection.*` — WinHTTP WebSocket client. One receiver thread uses blocking
   `WinHttpWebSocketReceive`; a sender thread serializes `WinHttpWebSocketSend`;
   a monitor thread sends the 15 s heartbeat, aborts a silent link after 45 s

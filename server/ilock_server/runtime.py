@@ -152,6 +152,10 @@ class Runtime:
         # longer resets the brute-force throttle.
         self._unlock_rate: dict[str, list[float]] = {}
         self._accident_seen: dict[str, float] = {}
+        # Short-lived, per-device authorizations for a privileged local
+        # uninstall service. Keyed by token hash; no token is ever stored in
+        # plain text or sent to the browser.
+        self._uninstall_tokens: dict[str, dict[str, Any]] = {}
         self._screen_subs: dict[str, set[AdminConn]] = defaultdict(set)
         self._stopping = False
         self.started_at = utcnow()
@@ -760,7 +764,7 @@ class Runtime:
             (conn.device_id,),
         )
         if expected:
-            label = {"shutdown": "关机", "restart": "重启"}.get(str(reason), "离线")
+            label = {"shutdown": "关机", "restart": "重启", "uninstall": "卸载"}.get(str(reason), "离线")
             await self.add_event(
                 "device_offline",
                 f"学生机已{label}",
@@ -1201,6 +1205,12 @@ class Runtime:
         row = self.get_device_row(conn.device_id)
         name = row["name"] if row else conn.device_id
         if not ok:
+            if action == "uninstall":
+                self.db.execute(
+                    "UPDATE devices SET expect_offline_until = NULL, expect_offline_reason = NULL WHERE id = ?",
+                    (conn.device_id,),
+                )
+                await self.push_device(conn.device_id)
             await self.add_event(
                 "command_failed",
                 "学生机指令执行失败",
@@ -1291,10 +1301,98 @@ class Runtime:
             await self._send(conn, {"type": "lock", "state": payload})
         return {"payload": payload, "changed": changed}
 
+    def _prune_uninstall_tokens(self, now_mono: float) -> None:
+        for key, record in list(self._uninstall_tokens.items()):
+            if record["expires_at"] <= now_mono:
+                self._uninstall_tokens.pop(key, None)
+
+    def _supports_remote_uninstall(self, row) -> bool:
+        try:
+            info = json.loads(row["info"]) if row["info"] else {}
+        except Exception:
+            return False
+        return isinstance(info, dict) and bool(info.get("remoteUninstall"))
+
+    async def request_remote_uninstall(self, row, actor: str) -> dict:
+        """Ask an online student client to uninstall itself completely.
+
+        The agent forwards the token to a privileged local service, which
+        verifies it here before touching Program Files. The device is expected
+        to go offline within the token lifetime; an uninstall handled entirely
+        at user level simply goes offline the same way. A failed attempt is
+        reported by the existing ``ack`` error path, which clears the expected
+        offline state again.
+        """
+        device_id = row["id"]
+        conn = self.connections.get(device_id)
+        if conn is None:
+            return {"id": device_id, "ok": False, "error": "设备离线"}
+        if not self._supports_remote_uninstall(row):
+            return {"id": device_id, "ok": False, "error": "客户端不支持远程卸载，请先更新学生端"}
+        now_mono = time.monotonic()
+        self._prune_uninstall_tokens(now_mono)
+        for key, record in list(self._uninstall_tokens.items()):
+            if record["device_id"] == device_id:
+                self._uninstall_tokens.pop(key, None)
+        token = new_token(32)
+        ttl_seconds = 600
+        token_hash = hash_token(token)
+        self._uninstall_tokens[token_hash] = {
+            "device_id": device_id,
+            "actor": actor,
+            "expires_at": now_mono + ttl_seconds,
+            "used_at": None,
+        }
+        sent = await self._send(conn, {
+            "type": "command",
+            "action": "uninstall",
+            "actor": actor,
+            "token": token,
+            "expiresAt": iso(self.now() + timedelta(seconds=ttl_seconds)),
+        })
+        if not sent:
+            self._uninstall_tokens.pop(token_hash, None)
+            return {"id": device_id, "ok": False, "error": "发送失败"}
+        now = self.now()
+        self.db.execute(
+            "UPDATE devices SET expect_offline_until = ?, expect_offline_reason = ? WHERE id = ?",
+            (iso(now + timedelta(seconds=ttl_seconds)), "uninstall", device_id),
+        )
+        await self.add_event(
+            "remote_uninstall",
+            "已发送远程卸载指令",
+            f"管理员要求 {row['name']} 卸载 iLock 学生端（操作人：{actor}）。",
+            "info",
+            device_id,
+            {"actor": actor, "action": "uninstall"},
+            notify=False,
+        )
+        await self.push_device(device_id)
+        return {"id": device_id, "ok": True}
+
+    async def authorize_remote_uninstall(self, device_id: str, token: str) -> tuple[bool, str | None]:
+        """Validate a remote-uninstall token presented by the local service.
+
+        Repeating a successful validation within a short grace period is
+        allowed so a retried request whose first response was lost cannot
+        abort an already-authorized uninstall.
+        """
+        now_mono = time.monotonic()
+        self._prune_uninstall_tokens(now_mono)
+        record = self._uninstall_tokens.get(hash_token(token))
+        if record is None or record["device_id"] != device_id:
+            return False, "卸载指令无效或已过期"
+        used_at = record.get("used_at")
+        if used_at is not None and now_mono - used_at > 60:
+            return False, "卸载指令已使用"
+        if used_at is None:
+            record["used_at"] = now_mono
+        return True, None
+
     async def command(self, action: str, device_ids: list[str] | None, duration_minutes: float | None = None,
                       actor: str = "admin") -> list[dict]:
-        """Apply a lock/unlock/shutdown/restart action to devices."""
-        if action not in ("lock", "unlock", "shutdown", "restart"):
+        """Apply a lock/unlock/shutdown/restart/uninstall action to devices."""
+        if action not in ("lock", "unlock", "shutdown", "restart", "uninstall"):
             raise ValueError("unsupported action")
         if device_ids is None:
             rows = self.db.query("SELECT * FROM devices WHERE disabled = 0")
@@ -1303,6 +1401,9 @@ class Runtime:
         results = []
         for row in rows:
             device_id = row["id"]
+            if action == "uninstall":
+                results.append(await self.request_remote_uninstall(row, actor))
+                continue
             if action in ("lock", "unlock"):
                 now = self.now()
                 until = None

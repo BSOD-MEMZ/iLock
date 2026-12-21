@@ -21,6 +21,7 @@
     manual_unlock: { icon: "unlock", label: "手动解锁" },
     remote_shutdown: { icon: "power-off", label: "远程关机" },
     remote_restart: { icon: "refresh", label: "远程重启" },
+    remote_uninstall: { icon: "trash", label: "远程卸载" },
     message_sent: { icon: "send", label: "发送消息" },
     schedule_created: { icon: "calendar", label: "锁屏计划" },
     schedule_updated: { icon: "calendar", label: "锁屏计划" },
@@ -1475,6 +1476,7 @@
       el("button", { class: "btn xs ghost", onclick: () => sendMessageModal(Array.from(state.checked)) }, icon("send", 13), "发消息"),
       el("button", { class: "btn xs ghost", onclick: () => commandChecked("restart") }, icon("refresh", 13), "重启"),
       el("button", { class: "btn xs danger", onclick: () => commandChecked("shutdown") }, icon("power", 13), "关机"),
+      el("button", { class: "btn xs danger", onclick: () => uninstallCommand(Array.from(state.checked)) }, icon("trash", 13), "卸载"),
       el("button", { class: "btn xs ghost", onclick: () => { state.checked.clear(); updateMonitor(); } }, "取消选择")
     );
     gridSelecting();
@@ -1565,10 +1567,10 @@
     try {
       const res = await api("/api/devices/command", { method: "POST", body: { action, deviceIds, durationMinutes } });
       const failed = (res.results || []).filter((r) => !r.ok);
-      const verb = { lock: "锁定", unlock: "解锁", shutdown: "关机", restart: "重启" }[action] || action;
+      const verb = { lock: "锁定", unlock: "解锁", shutdown: "关机", restart: "重启", uninstall: "卸载" }[action] || action;
       if (failed.length) toast(`部分${verb}指令未发出`, failed.map((f) => f.error || "设备离线").join("；"), "warning");
       else toast(`已发送${verb}指令`, `共 ${(res.results || []).length} 台学生机。`, "success", 2400);
-      if (action === "shutdown" || action === "restart") state.checked.clear();
+      if (action === "shutdown" || action === "restart" || action === "uninstall") state.checked.clear();
     } catch (e) { toast("指令发送失败", e.message, "danger"); }
   }
   function powerCommand(action, ids) {
@@ -1581,6 +1583,18 @@
       confirmText: `确定${verb}`,
       danger: true,
       onConfirm: () => sendCommand(action, ids),
+    });
+  }
+  function uninstallCommand(ids) {
+    const names = ids.map((id) => state.devices.get(id)?.name || id);
+    const preview = names.slice(0, 3).join("、") + (names.length > 3 ? ` 等 ${names.length} 台` : "");
+    const offline = ids.filter((id) => !state.devices.get(id)?.online).length;
+    confirmDialog({
+      title: "远程卸载学生端",
+      message: `确定要卸载 ${preview} 上的 iLock 学生端吗？客户端、开机启动、快捷方式和本机数据都会被删除，设备需要重新安装后才能恢复管理。${offline ? "离线设备不会执行。" : ""}`,
+      confirmText: "卸载学生端",
+      danger: true,
+      onConfirm: () => sendCommand("uninstall", ids),
     });
   }
   function syncSidebarVisibility() {
@@ -1632,7 +1646,9 @@
       el("span", { class: `chip ${lock.locked ? (lock.source === "manual" ? "manual" : "locked") : "unlocked"}` },
         lock.locked ? (lock.source === "manual" ? "手动锁定" : "计划锁定") : "未锁定"),
       d.disabled ? el("span", { class: "chip offline" }, "已禁用") : null,
-      d.expectOfflineUntil && !d.online ? el("span", { class: "chip offline" }, `等待${d.expectOfflineReason === "restart" ? "重启" : "关机"}`) : null
+      d.expectOfflineUntil && d.expectOfflineReason === "uninstall"
+        ? el("span", { class: "chip offline" }, "卸载中")
+        : (d.expectOfflineUntil && !d.online ? el("span", { class: "chip offline" }, `等待${d.expectOfflineReason === "restart" ? "重启" : "关机"}`) : null)
     ));
     const preview = el("div", { class: "sb-preview", id: "sb-preview" });
     body.append(preview);
@@ -1686,6 +1702,7 @@
         el("button", { class: "btn sm ghost", onclick: () => renameDevice(d.id) }, "重命名设备"),
         el("button", { class: "btn sm ghost", onclick: () => powerCommand("shutdown", [d.id]) }, icon("power-off", 14), "远程关机"),
         el("button", { class: "btn sm ghost", onclick: () => powerCommand("restart", [d.id]) }, icon("refresh", 14), "远程重启"),
+        el("button", { class: "btn sm danger", onclick: () => uninstallCommand([d.id]) }, icon("trash", 14), "卸载学生端"),
         el("button", { class: "btn sm danger", onclick: () => toggleDisabled(d.id) }, d.disabled ? "恢复启用设备" : "禁用设备"),
         el("button", { class: "btn sm ghost", onclick: () => deleteDevice(d.id) }, icon("trash", 14), "删除设备记录")
       )
@@ -1730,7 +1747,8 @@
         el("button", { class: "btn sm ok", onclick: () => unlockWithMenu(id) }, icon("unlock", 14), "解锁"),
         el("button", { class: "btn sm ghost", onclick: () => sendMessageModal([id]) }, icon("send", 14), "发消息"),
         el("button", { class: "btn sm ghost", onclick: () => powerCommand("restart", [id]) }, icon("refresh", 14), "重启"),
-        el("button", { class: "btn sm danger", onclick: () => powerCommand("shutdown", [id]) }, icon("power", 14), "关机")
+        el("button", { class: "btn sm danger", onclick: () => powerCommand("shutdown", [id]) }, icon("power", 14), "关机"),
+        el("button", { class: "btn sm danger", onclick: () => uninstallCommand([id]) }, icon("trash", 14), "卸载学生端")
       )
     );
     openModal({ title: d.name, body, width: "wide" });

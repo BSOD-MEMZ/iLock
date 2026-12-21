@@ -33,7 +33,8 @@ launch signals the first to open settings via `WM_COPYDATA` and exits.
 Data lives in `%APPDATA%\iLockClient`:
 
 - `state.json` — device credentials, device name, the ordered server address
-  list (`serverUrl`/`serverUrls`), schedule cache, the last 50 teacher messages
+  list (`serverUrl`/`serverUrls`), the server instance id (`serverId`),
+  schedule cache, the last 50 teacher messages
   (`messageCache`), `localUnlock`, legacy `unlockedUntil` and any unknown
   fields. A legacy `enrollmentKey` is ignored and removed.
 - `prefs.json` — opaque preference object; the agent only reads `alwaysOnTop`
@@ -44,7 +45,11 @@ Data lives in `%APPDATA%\iLockClient`:
 `bootstrap.json` is read (UTF-8 BOM tolerated) from the executable directory and
 supplies `serverUrl` and/or an ordered `serverUrls` list (plus optional
 `deviceName`). A legacy `enrollmentKey` is ignored; devices register
-automatically and no installation key is needed. Development overrides:
+automatically and no installation key is needed. When no address is configured
+(or the known addresses keep failing), the agent probes the LAN over UDP 47800
+and verifies the announced address with `/api/health`'s instance id; the
+freshly installed client therefore needs no server IP at all. See
+[PROTOCOL.md](PROTOCOL.md#lan-discovery). Development overrides:
 `ILOCK_SERVER_URL` and `ILOCK_UI_EXE` (UI executable instead of
 `<agent dir>\iLockClient.exe`). `ILOCK_ENROLLMENT_KEY` is no longer read.
 
@@ -56,6 +61,8 @@ automatically and no installation key is needed. Development overrides:
 - `agent_app_ui.cpp` — UI snapshots, UI process/pipe lifecycle, RPC dispatch and
   unlock request tracking. All mutable state is confined to the window thread;
   worker threads post messages to it.
+- `discovery.*` — UDP LAN discovery, reply validation and `/api/health`
+  instance-id verification.
 - `connection.*` — WinHTTP WebSocket client. One receiver thread uses blocking
   `WinHttpWebSocketReceive`; a sender thread serializes `WinHttpWebSocketSend`;
   a monitor thread sends the 15 s heartbeat, aborts a silent link after 45 s

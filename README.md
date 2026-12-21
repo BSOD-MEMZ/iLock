@@ -41,7 +41,7 @@
 | 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常、退出程序、卸载程序等事件记录；`notify` 事件实时 toast 提醒，退出/卸载与解锁申请在页面隐藏时还可通过浏览器桌面通知在 Windows 弹出（需页面保持打开，详见「已知限制」） |
 | 老师消息 | 管理员可向单台/全部学生机发送消息：锁定时进入锁屏通知堆栈，未锁定时弹出独立通知窗；该弹窗**始终置顶**（screen-saver 层），不会被学生当前窗口盖住；离线学生机的消息由服务端排队，上线后立即补发，学生端也会持久化最近 50 条 |
 | 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 / 用户数据 分页 |
-| 学生端安装 | 服务端提供 `install.ps1` / `install.cmd`，学生机执行一行 `irm ... \| iex` 即可安装、连接并自动加入集控；无需安装密钥或人工审核。安装脚本同时写入开机自启动、开始菜单与桌面快捷方式，并在「设置 → 应用」注册卸载项 |
+| 学生端安装 | 管理面板提供单文件安装程序 `iLockSetup.exe`（Inno Setup），在学生机运行后自动通过局域网 UDP 发现服务端并加入集控，无需填写 IP 或安装密钥；安装器写入开机自启动、开始菜单、桌面快捷方式与卸载项。旧的 `install.ps1` / `install.cmd` 仍作为兜底保留 |
 | 退出与卸载保护 | 学生右键托盘「退出 iLock」或从控制面板卸载时，必须输入当前锁屏密码；即使密码正确并执行了操作，管理员仍会收到不可忽略的 `client_exit` / `client_uninstall` 通知（实时 toast、未读徽标、通知中心，页面隐藏时还尝试系统桌面通知） |
 | 首次使用向导 | 管理端首次登录自动打开全屏使用向导（之后可从右上角用户菜单「使用向导」重看）；欢迎页沿用 PixelMusic 的 Compose SetupScreen 布局语言（标题/测试版胶囊、双层动态正弦波和随步骤形变旋转的扩展 FAB 底栏），插画为 iLock 原创的「教师控制台锁定学生机」矢量场景；向导含「导入用户数据」页（对照 PixelMusic 的备份恢复页），之后用逐步卡片教老师安装学生端、设置解锁密码、新建计划和日常使用 |
 | 用户数据备份 | 「系统设置 → 用户数据」可导出/导入全量 JSON（v2）：管理员账号与密码哈希、学生解锁密码哈希、学生机（含 IP/本机 IP、machineId、密钥哈希、禁用与覆盖状态）、锁屏计划、消息与投递状态、通知历史、网站警报规则、系统设置和全局壁纸；迁移到新电脑后导入即可继续使用，登录会话不会导出 |
@@ -60,11 +60,13 @@ ilock/
 │  │  ├─ schedule_engine.py    锁屏计划计算（纯函数）
 │  │  ├─ lock_state.py         手动覆盖 + 计划 → 最终锁定状态
 │  │  ├─ blocklist.py          域名规则规范化与匹配
+│  │  ├─ discovery.py          局域网 UDP 发现应答（47800）与服务端实例 ID
+│  │  ├─ uninstall.ps1         密码校验 + 通知服务端的卸载脚本（含 -GateOnly 模式）
 │  │  ├─ config.py / db.py     设置与 SQLite 封装
 │  │  ├─ security.py           密码哈希（PBKDF2）、令牌
 │  │  └─ __main__.py           启动入口（python -m ilock_server）
 │  ├─ web/                     管理面板（原生 HTML/CSS/JS，无构建步骤）
-│  ├─ static/downloads/        放置学生端安装包 zip（由 client/scripts/pack.js 生成）
+│  ├─ static/downloads/        放置学生端 zip 与 iLockSetup.exe（由 client/scripts/pack.js 生成）
 │  ├─ tests/                   pytest 测试（计划、锁状态、API 与 WebSocket 集成）
 │  ├─ requirements.txt
 │  ├─ start.bat                一键启动（创建 venv 并启动）
@@ -76,8 +78,9 @@ ilock/
 │  ├─ src/preload/             contextBridge 暴露的受限 API
 │  ├─ src/renderer/            锁屏、设置、老师消息弹窗
 │  ├─ src/shared/              壁纸预设、计划回退逻辑、黑名单匹配、Toast 解析
+│  ├─ installer/ilock.iss      Inno Setup 单文件安装器（卸载密码校验、启动项、快捷方式）
 │  ├─ tests/                   node --test 单元测试
-│  ├─ scripts/pack.js          构建原生代理 + 离线打包（生成 dist/ 并发布 zip 到服务端）
+│  ├─ scripts/pack.js          构建原生代理 + 离线打包（生成 zip 与安装器并发布到服务端）
 │  └─ package.json
 └─ tools/                      应用图标母版与生成脚本（tools/icons）、壁纸母版（tools/wallpaper）、Material Web / Compose M3E 离线构建（tools/m3e）、UI 截图验证脚本（tools/ui，开发用）
 ```
@@ -109,7 +112,7 @@ py -3 -m venv .venv
 > **便携启动**：账号、设置、设备、计划、通知和事件全部在 `server/data/` 内。把整个 `server`
 > 目录拷到普通老师电脑或 U 盘后，在装有 Python 3.10+ 的机器上双击 `start.bat` 即可继续使用，
 > 不需要重新配置账号、计划或设备；若拷贝过来的 `.venv` 在当前机器不可用，脚本会自动重建它。
-> 安装脚本会把服务器当前的局域网 IPv4 地址一并写入学生端的 `serverUrls` 列表（访问管理面板所用的地址排第一），学生端按顺序逐个尝试连接。如果换了机器/网卡导致这些地址全部失效，已安装学生端仍需要在新的可用地址上重新安装或手动更新服务器地址；离线期间学生端仍会按缓存计划按时锁屏。多个地址应指向同一台服务端（同一份数据）。
+> 新安装的学生端会通过局域网 UDP 广播自动发现服务端（47800 端口，用 `/api/health` 的实例 ID 校验）并记住地址；服务端换 IP 后，同一份数据的学生机会在重连时重新发现。广播跨不过 VLAN / 客户端隔离时，可在学生端设置里手动填写地址，或用旧安装脚本把当前局域网地址写入 `serverUrls` 列表。教师机防火墙需允许 UDP 47800。离线期间学生端仍会按缓存计划按时锁屏。
 
 > 服务器 API 本身是明文 HTTP。如果学生机与服务器不在同一可信局域网，请在前面加一层
 > HTTPS 反向代理（例如 Caddy / nginx），并在管理面板「系统设置」里把「服务器对外地址」填成 https 地址，
@@ -121,7 +124,7 @@ py -3 -m venv .venv
 cd client
 npm install                    # 需要 Node 20+，依赖 electron 与 @electron/asar
 node node_modules/electron/install.js   # 若 electron.exe 尚未下载
-npm run pack                   # 先生成 agent/bin/iLockAgent.exe，再生成 dist/ 与 zip 并复制到 server/static/downloads/
+npm run pack                   # 重新编译代理，生成 dist/、zip 与 iLockSetup.exe，并复制到 server/static/downloads/
 ```
 
 > 打包需要 PATH 中有 MinGW 兼容的 `g++`/`clang++` 与 `windres`（LLVM-MinGW 可用）；
@@ -130,27 +133,28 @@ npm run pack                   # 先生成 agent/bin/iLockAgent.exe，再生成 
 > 压缩包根目录同时包含常驻的 `iLockAgent.exe` 与按需启动的 `iLockClient.exe`。
 > 打包时会将 `src/renderer/icon.ico` 写入两个 exe 的资源，因此资源管理器、
 > 任务栏与开始菜单快捷方式显示的都是 iLock 应用图标。
+> `pack.js` 还需要 Inno Setup 6（默认注册在 `C:\Program Files (x86)\Inno Setup 6`，或设置 `ILOCK_ISCC`），
+> 并从同一份 payload 生成 `client/dist/iLockSetup.exe`；只需 zip 时设置 `ILOCK_SKIP_INSTALLER=1`。
+> 发布前可通过 `ILOCK_SIGN_THUMBPRINT` 指定 Windows 证书存储中的代码签名证书，`pack.js` 会为
+> `iLockAgent.exe`、`iLockClient.exe` 和安装器做 Authenticode 签名；设置 `ILOCK_REQUIRE_SIGN=1`
+> 可让未签名构建直接失败。
 
-把 `server/static/downloads/iLockClient-win32-x64.zip` 留在服务端即可（也可以直接在
-`client/dist/` 里用 `npm run pack` 生成的 zip）。
+把 `server/static/downloads/iLockSetup.exe` 与 `iLockClient-win32-x64.zip` 留在服务端即可
+（`npm run pack` 会自动发布两者；也可以直接使用 `client/dist/` 中的产物）。
 
 ### 3. 安装到学生机
 
-在**管理面板 → 安装学生端**中复制 PowerShell 命令，例如：
+在**管理面板 → 安装学生端**中下载 `iLockSetup.exe`，拷到学生电脑上运行。
 
-```powershell
-irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
-```
+安装器会：
 
-安装脚本会：
+1. 请求一次管理员权限，按机器安装到 `C:\Program Files\iLockClient`（HKLM 开机启动，公共开始菜单/桌面快捷方式）；加 `/CURRENTUSER` 参数时仅安装到当前用户（`%LOCALAPPDATA%\Programs\iLockClient`，HKCU）。
+2. 停止正在运行的 `iLockAgent`/`iLockClient` 并覆盖程序文件，保留 `state.json`、`bootstrap.json` 与设备身份；清理旧脚本安装写入的启动项和卸载项。
+3. 安装完成后启动 `iLockAgent.exe`；`/VERYSILENT` 静默安装不立即启动，下次登录由开机启动项拉起。
+4. 代理通过局域网 UDP 47800 发现服务端，用 `/api/health` 的实例 ID 校验后保存地址并自动登记。无需填写服务器地址或安装密钥；教师机防火墙需允许 UDP 47800。服务端换 IP 后（同一份数据、同一实例 ID）学生机会重新发现。
+5. 从「设置 → 应用」卸载时，卸载器调用 `uninstall.ps1 -GateOnly` 验证当前锁屏密码并经 `POST /api/client/action` 记录 `client_uninstall` 通知，通过后才删除文件、快捷方式、开机启动项和卸载项；取消或验证失败会中止卸载。
 
-1. 下载 `/download/client` 的 zip 到临时目录并解压；
-2. 以**管理员身份**运行时复制到 `C:\Program Files\iLockClient`（写入 HKLM 开机启动，所有用户可用）；
-   没有管理员权限时安装到 `%LOCALAPPDATA%\Programs\iLockClient`（写入 HKCU 开机启动，仅当前用户）；
-3. 写入 `bootstrap.json`（服务器地址列表，包含服务端当前所有局域网 IPv4 地址，学生端按顺序逐个尝试）——无需学生输入任何信息；
-4. 写入开机自启动（HKCU/HKLM 的 Run 项，指向 `iLockAgent.exe`），创建开始菜单和桌面快捷方式（指向 `iLockAgent.exe --settings`，再次点击会通知常驻代理打开设置）；管理安装写入公共（All Users / Public）目录，非管理员安装写入当前用户目录；
-5. 写入 `uninstall.ps1` 并注册控制面板卸载项（`…\CurrentVersion\Uninstall\iLockClient`，包含名称、版本、发布者、安装位置、图标、卸载命令、大小等）。从「设置 → 应用」卸载时会先弹出锁屏密码验证窗口，验证成功后服务器先记录管理员通知，再停止 iLock 并移除程序、快捷方式、开机启动项和卸载项；
-6. 静默启动 `iLockAgent.exe` 常驻托盘；代理连接服务器后自动登记并出现在管理面板。Electron 不再随登录启动。
+没有管理员权限的机器可用旧的 `install.ps1` / `install.cmd`（管理面板「脚本安装」中仍提供），脚本会把当前局域网地址写入 `bootstrap.json`。`/CURRENTUSER` 与旧脚本的当前用户模式都只对当前 Windows 账户生效。
 
 不需要安装密钥或人工审核：学生机安装并连接服务器后会自动登记加入集控；之后使用设备密钥重连。管理员可在设备列表中禁用或删除设备；禁用设备无法重新加入。托盘「退出 iLock」同样会打开密码确认窗口；密码正确时服务端会写入 `client_exit` 通知，学生机随即退出（锁定状态下也可以，只要密码正确）。卸载时的密码校验通过 `POST /api/client/action` 使用本机 `state.json` 中的设备凭据完成，不依赖代理正在运行。
 
@@ -190,8 +194,8 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 - **唯一常驻进程**：`iLockAgent.exe`（`client/agent/`，C++17、无可见窗口、静态链接运行库）负责托盘、WebSocket 连接与重连、离线计划计算、锁屏状态、预置配置/偏好同步、屏幕采集、解锁请求、远程关机/重启和界面进程生命周期。它只依赖 Windows 系统 DLL，不再依赖 Electron 或 Node。
 - **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。
 - **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；「退出 iLock」不再直接退出，而是让 Electron 弹出锁屏密码确认窗口，代理把密码经 `action:authorize` 发给服务端校验并记录 `client_exit` 通知后才退出（锁屏状态下也可用正确密码退出）。第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
-- **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录。安装脚本同时校验并停止/替换两个进程，同时清理旧版 `iLockClient` 的登录启动项。
-- **身份与网络地址**：服务端首次登记时为每台学生机生成唯一 `deviceId` 和 `deviceSecret`（保存在 `state.json`），另在 `device.json` 中保存稳定的 `machineId`。**IP 不是身份的一部分**：学生机 IP 变化后重连仍按 `deviceId`/`deviceSecret` 识别为同一台设备，只更新 IP 字段；凭据失效时服务端按 `machineId` 复用原记录并轮换密钥。代理在 `hello` 中上报所有活动适配器的本机 IPv4（`ips`），网络接口变化时再发送 `ips` 更新；服务端存库并在设备属性中显示“本机 IP”。`bootstrap.json`/`state.json` 支持有序的 `serverUrls` 列表，连接器按顺序逐个尝试，一个地址失败立即尝试下一个，所有地址都失败后才进入重连退避；多个地址应指向同一台服务端，新增/移除同一服务端的地址不会清除设备凭据，切换到完全不同的地址集合才会重新登记。
+- **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录，再从同一份 payload 生成 Inno Setup 单文件安装器 `iLockSetup.exe`，同时发布 zip 与安装器。安装器会停止/替换两个进程并清理旧版启动项和卸载项；支持 Authenticode 签名（见「构建学生端安装包」）。
+- **身份与网络地址**：服务端首次登记时为每台学生机生成唯一 `deviceId` 和 `deviceSecret`（保存在 `state.json`），另在 `device.json` 中保存稳定的 `machineId`。**IP 不是身份的一部分**：学生机 IP 变化后重连仍按 `deviceId`/`deviceSecret` 识别为同一台设备，只更新 IP 字段；凭据失效时服务端按 `machineId` 复用原记录并轮换密钥。代理在 `hello` 中上报所有活动适配器的本机 IPv4（`ips`），网络接口变化时再发送 `ips` 更新；服务端存库并在设备属性中显示“本机 IP”。`bootstrap.json`/`state.json` 支持有序的 `serverUrls` 列表；没有可用地址或断线时，代理还会向局域网广播发现请求（UDP 47800），用 `/api/health` 返回的服务器实例 ID 校验后自动更新地址，因此同一服务端换 IP 后无需重装。多个地址应指向同一台服务端，新增/移除同一服务端的地址不会清除设备凭据，切换到完全不同的地址集合才会重新登记。
 - **包与 UI 通信**：`iLockClient.exe` 始终通过固定管道连接；初次连接发送 `ui-hello`，代理按 `info → conn → lock → config → prefs → messages → toasts` 顺序发送快照，再发送排队的 `open lock / settings / message / exit-confirm` 命令。UI 的 `prefs.set` 会写回代理，托盘开关与设置窗口共享同一份状态；设置窗口的「连接」页通过 `connection.set-server` 更新代理的服务器地址列表并立即重连。退出确认窗口会把 `confirm` 状态并入 `windows` 报告，确保确认期间 UI 不会被误判为“无窗口”而退出。
 - **离线与重连**：学生端离线时使用 `lastScheduleCache` 继续按时锁屏，并使用 `messageCache` 展示最近的老师消息；服务端为每台设备记录消息投递队列，离线（或发送后未确认）的消息在重连 `welcome` 之后立即补发。代理注册网络接口变化通知，网络恢复时跳过重连退避立即连接，并同步上报最新的本机 IP 列表；`welcome/config` 中的最新计划与策略随即生效。
 - **系统 Toast 捕获**：旧版常驻 Electron 里的「读取 Windows 通知数据库展示系统 Toast」没有搬进 C++ 代理，而是留在按需启动的 Electron UI 进程：每次锁屏/设置窗口启动时只读打开 `wpndatabase.db`（必要时读取 db/WAL/SHM 的私有快照），把当前通知中心里仍有效的 Toast 展示在锁屏上，并每 5 秒轮询；代理无需运行该后台能力。旧版 Electron 的「浏览器历史 / DNS 缓存 / 前台窗口网站警报」仍**未迁移**，网页警报服务端规则与接口保留。详见「已知限制」。
@@ -238,15 +242,15 @@ irm http://192.168.1.10:8000/install.ps1 -UseBasicParsing | iex
 ### 退出与卸载保护
 
 - 托盘「退出 iLock」始终可点（包括锁定状态）。代理通过 `open target=exit-confirm` 让 Electron 打开独立的密码确认窗口；窗口通过 `security.confirm` RPC 把 `action:authorize {action:"exit", password}` 转发给服务端。服务端用与学生解锁相同、按设备计数的密码校验和限速规则；**密码正确时也会**写入 `client_exit`（warning，`notify=true`）事件，然后代理才在约 350ms 后退出。
-- 控制面板卸载项运行安装时写入的 `uninstall.ps1`。它先显示一个置顶的 WPF 密码窗口（Windows PowerShell 5.1 兼容），用 `state.json` 中的 `deviceId`/`deviceSecret` 调用 `POST /api/client/action`（`action:"uninstall"`）。密码正确时服务端写入 `client_uninstall`（danger，`notify=true`）事件，随后脚本才停止两个 iLock 进程、删除快捷方式/开机启动项/卸载项/安装目录。程序目录安装会先请求 UAC 提权（并把当前用户的 `APPDATA` 路径传给提权后的进程，以便读取原用户的学生端数据）。
+- 「设置 → 应用」的卸载项由 Inno 卸载器提供。卸载器在删除文件前运行安装时写入的 `uninstall.ps1 -GateOnly`：它先显示一个置顶的 WPF 密码窗口（Windows PowerShell 5.1 兼容），用 `state.json` 中的 `deviceId`/`deviceSecret` 调用 `POST /api/client/action`（`action:"uninstall"`）。密码正确时服务端写入 `client_uninstall`（danger，`notify=true`）事件，脚本返回 0；取消或校验失败会中止卸载。通过后卸载器停止两个 iLock 进程，删除快捷方式、开机启动项、卸载项和安装目录。旧脚本安装的客户端仍运行同一脚本的完整卸载模式。
 - 两个通道共用服务端 `Runtime.authorize_device_action()`，密码错误/禁用设备/未知操作都不会产生“已退出/已卸载”的通知；离线、尚未注册、设备被禁用或设备凭据缺失时无法完成密码校验，因此会阻止退出/卸载。管理面板为两种事件提供实时 toast、未读角标、通知中心记录，并在页面失焦/隐藏时尝试浏览器系统通知。
 
 ### 用户数据备份与迁移
 
-- `GET /api/config/export` 返回 `format="ilock-admin-config"`、`version=2` 的全量 JSON：`admins`（用户名/密码哈希/头像）、`settings`（含 `unlockPasswordHash`、登录有效期与上传限制）、`devices`（IP、本机 IP、machineId、设备密钥哈希、禁用与覆盖状态等）、`schedules`（保留 ID、设备绑定与时间）、`messages`、`messageDeliveries`、`events`、`blocklist` 和 `globalWallpaper`（名称/MIME/base64）；`counts` 汇总各类数量。学生机在线状态、上报状态和登录会话不入库/不导出，导入后在线状态从离线重新开始；通知历史与消息历史完整保留。
+- `GET /api/config/export` 返回 `format="ilock-admin-config"`、`version=2` 的全量 JSON：`admins`（用户名/密码哈希/头像）、`settings`（含服务器实例 ID、`unlockPasswordHash`、登录有效期与上传限制）、`devices`（IP、本机 IP、machineId、设备密钥哈希、禁用与覆盖状态等）、`schedules`（保留 ID、设备绑定与时间）、`messages`、`messageDeliveries`、`events`、`blocklist` 和 `globalWallpaper`（名称/MIME/base64）；`counts` 汇总各类数量。学生机在线状态、上报状态和登录会话不入库/不导出，导入后在线状态从离线重新开始；通知历史与消息历史完整保留。
 - `POST /api/config/import` 先完整校验每个字段和引用（时区、时间、范围、域名规则、壁纸魔数/大小、密码哈希格式、设备密钥哈希格式、投递记录引用等），任何字段无效都不会写入；SQLite 事务内一次性替换设置、计划、设备、消息/投递、通知和管理员账号。导入后保留当前管理员的行 ID 与会话，但账号资料/密码切换为文件中的主账号（优先按当前用户名匹配，否则取文件中的第一个账号）；其他管理员会话被清理并断开。所有学生机连接会断开，导入后的设备记录等待学生机重连；用导入的 `secret_hash`/`machineId` 可继续识别原学生机，无需重新登记。旧版 `version=1` 文件仍按原逻辑只更新设置/计划/网站警报/壁纸并在在线学生机上重推配置。
 - 管理面板的「系统设置 → 用户数据」和首次使用向导的「导入用户数据」页都使用同一套导出/导入逻辑：导出为浏览器下载（含敏感凭据提示），导入前弹出确认并展示文件包含的管理员账号、学生机、计划、消息和通知数量。向导页导入成功后直接跳到完成页（对应 PixelMusic 备份恢复页的行为）。
-- **换电脑的地址问题**：备份会保留学生机的 IP/身份记录，但学生端连接的是旧服务器的地址。如果新电脑的服务器地址发生变化，学生机仍需要重新执行安装脚本或在设置里改为新地址后才会重新上线；地址不变（或使用相同的 DNS/公网地址）时会直接用原设备记录重连。
+- **换电脑的地址问题**：全量备份也保存服务器实例 ID，新电脑导入后实例 ID 保持不变；装有带自动发现版本的学生端即使旧地址失效，也能通过局域网发现找到新地址并沿用原设备凭据重连。导入不含 `serverId` 的旧备份、或网络禁止 UDP 广播时，仍需要在学生端设置里改为新地址。地址不变时直接重连。
 
 ### 实时画面（不是 VNC）
 
@@ -314,7 +318,7 @@ WebSocket 上报 `web:report`。它不会修改 hosts/防火墙/DNS，不拦截�
 - **状态栏与音量**：天气、音量、Wi-Fi、设置的状态栏图标整组停靠右上或右下；点击音量图标或媒体卡片「这台电脑」胶囊打开 LineageOS 音量卡片，拖动设备音量条调整 Windows 主输出。
 - **锁屏行为**：置顶显示、尽量保持焦点、解锁状态、快捷关机/重启。
 - **运行状态**：连接与设备信息、最近老师消息与系统通知。
-- **连接**：可手动填写一个或多个服务器地址（每行一个，按顺序逐个尝试；例如直接启动打包目录、临时切换服务端）。每次进入「连接」页都必须先输入锁屏密码，由服务端只读校验（不会解锁设备或产生事件）；离开该页后验证失效，未配置服务器地址时可直接设置。代理通过 `connection.set-server` 立即按新地址列表重连，并把 `serverUrl`/`serverUrls` 写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）；正常安装仍由安装脚本下发服务器地址列表。设置窗口不再提供「应用」页。
+- **连接**：可手动填写一个或多个服务器地址（每行一个，按顺序逐个尝试；例如直接启动打包目录、临时切换服务端）。每次进入「连接」页都必须先输入锁屏密码，由服务端只读校验（不会解锁设备或产生事件）；离开该页后验证失效，未配置服务器地址时可直接设置。代理通过 `connection.set-server` 立即按新地址列表重连，并把 `serverUrl`/`serverUrls` 写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）；正常安装由安装器通过自动发现获得地址，旧脚本则写入 `bootstrap.json`。设置窗口不再提供「应用」页。
 
 ## 测试
 
@@ -337,7 +341,7 @@ node tests/exit_confirm_test.js
 node tests/server_config_test.js
 node tests/multi_server_test.js
 
-# 打包学生端（会重新编译 agent，并把两个 exe 一起放进 dist 与 server/static/downloads）
+# 打包学生端（重新编译 agent，生成 zip 与 Inno Setup 安装器，并发布到 server/static/downloads）
 cd ..
 npm run pack
 # 如果 client/dist 正在运行导致目录被占用，可临时换输出目录：
@@ -387,7 +391,9 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 - 学生端只支持 Windows 10/11 x64。
 - 当前 C++ 最小客户端首版**尚未迁移**网页警报（浏览器历史 / DNS 缓存 / 前台窗口标题），因此网站警报不会产生新的学生端上报。服务端相应接口与旧版功能说明仍保留。系统 Toast 捕获已由按需 Electron UI 接入（见「系统通知捕获」）。
 - 首版屏幕采集只覆盖主显示器；面向锁定/安全桌面或多显示器的采集尚未验证。
-- 打包后的 `iLockAgent.exe` 与 `iLockClient.exe` 必须放在同一目录；代理按相对路径启动 UI，安装脚本负责这个布局。
+- 打包后的 `iLockAgent.exe` 与 `iLockClient.exe` 必须放在同一目录；代理按相对路径启动 UI，安装器/旧脚本负责这个布局。
+- 自动发现依赖 UDP 47800 的局域网广播，跨 VLAN、客户端隔离或教师机防火墙未放行时会失败；此时可用旧安装脚本预置地址，或在学生端设置里手动填写。同一网络存在多个 iLock 服务端且本机没有已记录的实例 ID 时，代理不会自动挑选。
+- 安装流程不再调用 PowerShell；卸载密码校验仍由 `uninstall.ps1 -GateOnly`（WPF + Windows PowerShell 5.1）完成。未配置代码签名证书的构建生成的 `iLockSetup.exe` 未做 Authenticode 签名，Windows SmartScreen 可能提示“未知发布者”。
 - 托盘退出和卸载的锁屏密码校验依赖学生机与服务端的连接以及本机 `state.json` 中的有效设备凭据。服务器不可达、设备尚未连接过服务器、设备被禁用或凭据缺失时，界面不会允许完成退出/卸载（以避免绕过验证）；离线设备仍按缓存计划继续锁屏。
 - 管理端首次使用向导记录在浏览器 `localStorage`，换浏览器/清空站点数据后会再次自动显示。
 - 服务端默认使用 HTTP（没有内置 TLS）；跨不可信网络请加反向代理。

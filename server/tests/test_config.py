@@ -12,6 +12,17 @@ def test_enrollment_key_is_not_a_default_setting():
     assert "enrollment_key" not in DEFAULTS
 
 
+def test_server_id_is_generated_once(tmp_path):
+    db = Database(tmp_path / "ilock.db")
+    try:
+        first = Config(db).get("server_id")
+        assert first
+        assert Config(db).get("server_id") == first
+        assert DEFAULTS["server_id"] == ""
+    finally:
+        db.close()
+
+
 def test_legacy_enrollment_key_setting_is_removed(tmp_path):
     db = Database(tmp_path / "ilock.db")
     try:

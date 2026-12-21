@@ -2833,23 +2833,30 @@
   function openEnrollmentModal() {
     const e = state.enrollment || {};
     const cmd = e.psCommand || "";
+    const sizeLabel = e.installerSize ? `（${(e.installerSize / 1048576).toFixed(1)} MB）` : "";
+    const primary = e.installerAvailable
+      ? el("a", { class: "btn primary", href: "/download/setup?download=1", download: e.installerName || "iLockSetup.exe" }, "下载学生端安装程序" + sizeLabel)
+      : el("button", { class: "btn primary", type: "button", disabled: true }, "服务器尚未提供安装程序");
     const cmdBlock = el("div", { class: "copy-wrap" });
     cmdBlock.append(el("div", { class: "code-box" }, cmd));
     cmdBlock.append(el("button", { class: "btn sm primary", type: "button", title: "复制 PowerShell 安装命令", onclick: () => copyText(cmd) }, icon("copy", 14), "复制"));
-    const modal = el("div", {},
+    const legacy = el("details", { class: "install-legacy" },
+      el("summary", {}, "脚本安装"),
       el("p", {}, "在管理员 PowerShell 中执行："),
-      el("div", { class: "code-label" }, el("span", {}, "PowerShell"), el("span", { class: "tag-inline" }, e.clientZipAvailable ? "服务器已就绪" : "⚠ 尚未上传客户端安装包")),
+      el("div", { class: "code-label" }, el("span", {}, "PowerShell")),
       cmdBlock,
       el("div", { class: "code-label" }, el("span", {}, "CMD"),
         el("button", { class: "btn xs ghost", type: "button", onclick: () => copyText(e.cmdCommand || "") }, icon("copy", 12), "复制")),
       el("div", { class: "code-box" }, e.cmdCommand || ""),
-      el("div", { class: "code-label" }, el("span", {}, "当前服务器地址")),
-      el("div", { class: "code-box" },
-        (Array.isArray(e.serverUrls) && e.serverUrls.length ? e.serverUrls : [e.serverUrl || ""]).join("\n")),
       el("div", { class: "divider" }),
       el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" },
         el("a", { class: "btn sm ghost", href: "/download/client?download=1", download: e.clientZipName || "iLockClient-win32-x64.zip" }, "下载学生端压缩包" + (e.clientZipSize ? `（${(e.clientZipSize / 1048576).toFixed(1)} MB）` : "")),
         el("button", { class: "btn sm ghost", type: "button", onclick: () => copyText(e.installPs1Url || "") }, "复制 install.ps1 地址"))
+    );
+    const modal = el("div", {},
+      el("div", { style: "display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:4px 0 16px" },
+        el("span", {}, "在学生电脑上运行："), primary),
+      legacy
     );
     openModal({ title: "安装学生端", width: "wide", body: modal, onClose: () => {} });
   }
@@ -3104,22 +3111,27 @@
     button.addEventListener("click", onclick);
     return button;
   }
-  async function welcomeCopyInstallCommand() {
+  async function welcomeDownloadInstaller() {
     let enrollment = state.enrollment;
-    if (!enrollment || !enrollment.psCommand) {
+    if (!enrollment || !enrollment.installerAvailable) {
       try {
         enrollment = await api("/api/enrollment");
         state.enrollment = enrollment;
       } catch (e) {
-        toast("获取安装命令失败", e.message || "请稍后重试", "danger");
+        toast("获取安装信息失败", e.message || "请稍后重试", "danger");
         return;
       }
     }
-    if (!enrollment || !enrollment.psCommand) {
-      toast("尚未生成安装命令", "请稍后重试。", "warning");
+    if (!enrollment || !enrollment.installerAvailable) {
+      toast("服务器尚未提供安装程序", "", "warning");
       return;
     }
-    copyText(enrollment.psCommand, "安装命令已复制，去学生电脑上粘贴吧");
+    const link = document.createElement("a");
+    link.href = "/download/setup?download=1";
+    link.download = enrollment.installerName || "iLockSetup.exe";
+    document.body.append(link);
+    link.click();
+    link.remove();
   }
   function welcomeIntroPage() {
     const head = welcomeNode("div", { class: "welcome-intro-head" },
@@ -3187,14 +3199,13 @@
       welcomeImportPage(),
       welcomeGuidePage({
         title: "安装学生端",
-        desc: "在每台要管理的学生电脑上安装一次。装好后，学生机会自动开机启动。",
+        desc: "在每台学生电脑上运行一次，装好后会自动连接这台服务器。",
         steps: [
-          { title: "点下方「复制安装命令」", detail: "复制好以后，再去学生电脑上操作。" },
-          { title: "打开管理员终端", detail: "在学生电脑上右键开始菜单，选「终端(管理员)」或「Windows PowerShell(管理员)」。" },
-          { title: "粘贴并回车", detail: "在黑色窗口里按 Ctrl+V 粘贴，然后按回车。" },
-          { title: "等 1~2 分钟", detail: "学生机出现在「监控」里，就说明装好了。" },
+          { title: "点下方「下载安装程序」", detail: "把下载好的 iLockSetup.exe 拷到学生电脑。" },
+          { title: "在学生电脑上运行", detail: "出现权限提示时点「是」。" },
+          { title: "等它出现在「监控」里", detail: "首次运行会自动发现服务器并加入。" },
         ],
-        cta: welcomeCta("复制安装命令", "content_copy", welcomeCopyInstallCommand),
+        cta: welcomeCta("下载安装程序", "arrow_forward", welcomeDownloadInstaller),
       }),
       welcomeGuidePage({
         title: "设置解锁密码",

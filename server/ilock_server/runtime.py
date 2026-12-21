@@ -707,6 +707,7 @@ class Runtime:
                 "deviceId": device_id,
                 "secret": secret,
                 "serverTime": now_iso,
+                "serverId": str(self.cfg.get("server_id") or ""),
                 "state": payload_for_client(state),
                 "config": self.client_config(),
             }

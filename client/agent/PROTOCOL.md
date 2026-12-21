@@ -208,11 +208,12 @@ Electron is never started by an administrator opening the monitor view.
 `%APPDATA%\iLockClient`:
 
 - `state.json`: preserve and update `serverUrl` (primary), `serverUrls` (ordered
-  fallback list), `deviceId`, `deviceSecret`, `deviceName`,
+  fallback list), `serverId` (instance id of the server that issued the device
+  credentials), `deviceId`, `deviceSecret`, `deviceName`,
   `lastScheduleCache`, `messageCache`, `localUnlock` — keep unknown keys when
   rewriting. A legacy `enrollmentKey` is ignored and removed on startup; a
   changed `serverUrls` set with no address in common with the old set clears
-  `deviceId`/`deviceSecret`.
+  `deviceId`/`deviceSecret` and `serverId`.
 - `prefs.json`: the complete preferences object (opaque to the agent except
   `alwaysOnTop` and `keepFocus`).
 - `device.json`: stable `machineId`.
@@ -228,6 +229,34 @@ existing bootstrap file (dropping the obsolete key) while preserving other
 fields. Registrations need no key: the server matches devices by credentials or
 `machineId` and issues a new secret when needed. `ILOCK_ENROLLMENT_KEY` is no
 longer read.
+
+## LAN discovery
+
+When no server address is configured, or the known addresses keep failing, the
+agent probes the LAN every 20 s (and immediately when adapters come up):
+
+```json
+{"type":"ilock.discover","version":1,"nonce":"<uuid>"}
+```
+
+It sends this to UDP 47800 on every active adapter's directed broadcast address
+and to 255.255.255.255, then collects replies for about 1.2 s. A server answers
+unicast with:
+
+```json
+{"type":"ilock.discover","version":1,"nonce":"<same>","serverId":"<instance id>",
+ "name":"iLock 课堂","urls":["http://192.168.1.10:8000"]}
+```
+
+For every URL the agent performs `GET /api/health` and requires `ok=true` plus
+`instanceId == serverId`; the reachable URL is moved to the front. Replies are
+grouped by `serverId`. If `state.json` already stores a `serverId`, only that
+server may be selected. Without one, an overlapping URL set wins; if exactly
+one server answers it is accepted, otherwise the agent keeps its configuration
+and the settings window can be used. The selected URL list and `serverId` are
+persisted, then the agent reconnects using the normal address list.
+
+The server's `welcome` includes its `serverId`, which is also stored.
 
 ## Server connection
 

@@ -27,9 +27,18 @@ def free_port() -> int:
     return port
 
 
+def free_udp_port() -> int:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
 class LiveServer:
     def __init__(self, tmp_path: Path):
         self.port = free_port()
+        self.discovery_port = free_udp_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.ws_base = f"ws://127.0.0.1:{self.port}"
         self.tmp_path = tmp_path
@@ -42,6 +51,8 @@ class LiveServer:
             downloads_dir=tmp_path / "downloads",
             web_dir=tmp_path / "web",
             db_path=tmp_path / "data" / "test.db",
+            http_port=self.port,
+            discovery_port=self.discovery_port,
         )
         self.config = uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", ws_ping_interval=None)
         self.server = uvicorn.Server(self.config)
@@ -162,6 +173,40 @@ class Device:
 
 
 # --------------------------------------------------------------- tests
+def test_udp_discovery_announces_server_instance(server):
+    health = httpx.get(f"{server.base}/api/health").json()
+    assert health["instanceId"]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.settimeout(3)
+        probe = json.dumps({
+            "type": "ilock.discover",
+            "version": 1,
+            "nonce": "test-nonce",
+        }).encode()
+        sock.sendto(probe, ("127.0.0.1", server.discovery_port))
+        data, _ = sock.recvfrom(4096)
+    reply = json.loads(data)
+    assert reply["type"] == "ilock.discover"
+    assert reply["version"] == 1
+    assert reply["nonce"] == "test-nonce"
+    assert reply["serverId"] == health["instanceId"]
+    assert reply["name"]
+    assert reply["urls"]
+    assert all(url.startswith(("http://", "https://")) for url in reply["urls"])
+    assert any(url.endswith(f":{server.port}") for url in reply["urls"])
+
+    # Unrelated packets get no answer, so the responder cannot be used as a
+    # general-purpose UDP echo service.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.settimeout(0.4)
+        sock.sendto(b'{"type":"something-else","version":1,"nonce":"x"}',
+                    ("127.0.0.1", server.discovery_port))
+        with pytest.raises(socket.timeout):
+            sock.recvfrom(4096)
+
+
 def test_login_required_and_success(server):
     r = httpx.get(f"{server.base}/api/state")
     assert r.status_code == 401
@@ -805,6 +850,10 @@ def test_install_scripts(server):
     assert env["serverUrl"] == server.base
     assert env["serverUrls"][0] == server.base
     assert all(u.startswith("http://") or u.startswith("https://") for u in env["serverUrls"])
+    assert env["installerUrl"] == f"{server.base}/download/setup"
+    assert env["installerAvailable"] is False
+    assert env["installerName"] == "iLockSetup.exe"
+    assert httpx.get(f"{server.base}/download/setup").status_code == 404
     cmd = httpx.get(f"{server.base}/install.cmd")
     assert cmd.status_code == 200 and "@echo off" in cmd.text
     r = httpx.get(f"{server.base}/download/client")
@@ -812,6 +861,11 @@ def test_install_scripts(server):
     (server.tmp_path / "downloads" / "iLockClient-win32-x64.zip").write_bytes(b"PK\x03\x04fakezip")
     r = httpx.get(f"{server.base}/download/client")
     assert r.status_code == 200 and r.content.startswith(b"PK")
+    (server.tmp_path / "downloads" / "iLockSetup.exe").write_bytes(b"MZfake-setup")
+    r = httpx.get(f"{server.base}/download/setup")
+    assert r.status_code == 200 and r.content.startswith(b"MZ")
+    env = httpx.get(f"{server.base}/api/enrollment", headers=headers).json()
+    assert env["installerAvailable"] is True and env["installerSize"] > 0
     # Key rotation was removed with the key itself.
     r = httpx.post(f"{server.base}/api/enrollment/rotate", headers=headers)
     assert r.status_code in (404, 405)
@@ -1300,7 +1354,7 @@ def test_install_script_registers_shortcuts_uninstall_entry_and_password_uninsta
     # password and only then removes files, shortcuts and registry values.
     assert "Confirm-WithServer" in ps and "PasswordBox" in ps
     assert "Stop-Process" in ps and "Remove-Item -LiteralPath $installDir" in ps
-    assert "param([string]$StateDir = '')" in ps
+    assert "param([string]$StateDir = '', [switch]$GateOnly)" in ps
 
 
 def _backup_png_data_url():
@@ -1476,6 +1530,8 @@ def test_user_data_import_on_fresh_server_continues_the_same_installation(server
     backup = httpx.get(f"{server.base}/api/config/export", headers=old_headers).json()
     old_id, old_secret = old_dev.id, old_dev.secret
     old_events = len(backup["events"])
+    old_instance_id = httpx.get(f"{server.base}/api/health").json()["instanceId"]
+    assert old_instance_id and backup["settings"]["serverId"] == old_instance_id
 
     # ---- fresh teacher PC
     b_root = tmp_path / "server_b"
@@ -1531,6 +1587,10 @@ def test_user_data_import_on_fresh_server_continues_the_same_installation(server
                        extra={"ips": ["192.168.77.10", "10.77.0.10"]})
         assert moved.welcome["deviceId"] == old_id
         assert moved.welcome.get("secret") == ""
+        # The restored server keeps the old instance id so already-updated
+        # students can discover it after a LAN address change.
+        assert moved.welcome["serverId"] == old_instance_id
+        assert httpx.get(f"{fresh.base}/api/health").json()["instanceId"] == old_instance_id
         moved.ws.send({"type": "unlock:verify", "requestId": "migrated-pw", "password": "2468"})
         verified = moved.ws.recv_until(
             lambda m: m["type"] == "unlock:verify:result" and m["requestId"] == "migrated-pw")

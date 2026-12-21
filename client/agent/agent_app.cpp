@@ -190,6 +190,7 @@ void AgentApp::ResolveLaunchConfig(const BootstrapConfig& boot) {
     if (hadCredentials && !UrlListsOverlap(selected, stateUrls)) {
       state_["deviceId"] = "";
       state_["deviceSecret"] = "";
+      state_["serverId"] = "";
       Log::Info("server URL set changed; cleared device credentials");
     }
     state_["serverUrl"] = serverUrl_;
@@ -274,6 +275,108 @@ void AgentApp::StopNetworkWatcher() {
   networkWatcher_ = nullptr;
 }
 
+void AgentApp::StartDiscovery() {
+  if (quitting_ || hwnd_ == nullptr || discoveryBusy_) return;
+  if (discoveryThread_.joinable()) discoveryThread_.join();
+  discoveryBusy_ = true;
+  discoveryStop_.store(false);
+  Log::Info("discovery: probing LAN");
+  discoveryThread_ = std::thread([this]() {
+    std::vector<Discovery::Server> servers = Discovery::Discover(1200, &discoveryStop_);
+    auto* message = new std::vector<Discovery::Server>(std::move(servers));
+    if (!PostMessageW(hwnd_, WM_APP_DISCOVERY_RESULT, 0, reinterpret_cast<LPARAM>(message))) {
+      delete message;
+    }
+  });
+}
+
+void AgentApp::StopDiscovery() {
+  discoveryStop_.store(true);
+  if (discoveryThread_.joinable()) discoveryThread_.join();
+  discoveryBusy_ = false;
+}
+
+void AgentApp::ApplyDiscoveredServer(const Discovery::Server& server) {
+  if (server.urls.empty()) return;
+  initialDiscoveryPending_ = false;
+  nlohmann::json result;
+  std::string error;
+  const bool urlsChanged = server.urls != serverUrls_;
+  if (urlsChanged) {
+    if (!ConfigureServer(server.urls, result, error)) {
+      Log::Info("discovery: applying server failed: " + error);
+      return;
+    }
+  } else if (connState_ != Connection::State::Connected && connection_) {
+    ReconnectConnection();
+  }
+  if (StateString("serverId") != server.serverId) {
+    state_["serverId"] = server.serverId;
+    SaveState();
+    UpdateHelloStore();
+  }
+  Log::Info("discovery: selected server " + server.serverId +
+            (server.name.empty() ? std::string() : " (" + server.name + ")"));
+}
+
+void AgentApp::OnDiscoveryResult(std::vector<Discovery::Server>* servers) {
+  if (discoveryThread_.joinable()) discoveryThread_.join();
+  discoveryBusy_ = false;
+  std::unique_ptr<std::vector<Discovery::Server>> owned(servers);
+  if (quitting_ || !owned) return;
+  const std::vector<Discovery::Server>& found = *owned;
+  if (found.empty()) {
+    Log::Info("discovery: no server found");
+    if (initialDiscoveryPending_ && serverUrls_.empty()) {
+      initialDiscoveryPending_ = false;
+      if (!lockState_.locked) {
+        ApplyConnectionState(Connection::State::Disconnected, "未发现可连接的服务器", true);
+        OpenSettings();
+      }
+    }
+    return;
+  }
+
+  const std::string currentServerId = StateString("serverId");
+  const Discovery::Server* chosen = nullptr;
+  if (!currentServerId.empty()) {
+    for (const auto& server : found) {
+      if (server.serverId == currentServerId) {
+        chosen = &server;
+        break;
+      }
+    }
+  } else {
+    for (const auto& server : found) {
+      if (UrlListsOverlap(server.urls, serverUrls_)) {
+        chosen = &server;
+        break;
+      }
+    }
+    // A legacy install has no stored server id. If its address changed and
+    // exactly one server answers on this LAN, treat that as the same server.
+    if (chosen == nullptr && found.size() == 1 && serverUrls_.empty()) {
+      chosen = &found.front();
+    } else if (chosen == nullptr && found.size() == 1 &&
+               connState_ != Connection::State::Connected) {
+      chosen = &found.front();
+    }
+  }
+  if (chosen == nullptr) {
+    Log::Info("discovery: " + std::to_string(found.size()) +
+              " candidate server(s) but none matches; keeping current configuration");
+    if (initialDiscoveryPending_ && serverUrls_.empty()) {
+      initialDiscoveryPending_ = false;
+      if (!lockState_.locked) {
+        ApplyConnectionState(Connection::State::Disconnected, "发现多个服务器，请在设置里选择", true);
+        OpenSettings();
+      }
+    }
+    return;
+  }
+  ApplyDiscoveredServer(*chosen);
+}
+
 void AgentApp::CreateConnection() {
   connection_ = std::make_unique<Connection>(
       serverUrls_, hello_,
@@ -339,6 +442,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   };
   ensureKey("serverUrl", "");
   ensureKey("serverUrls", nlohmann::json::array());
+  ensureKey("serverId", "");
   ensureKey("deviceId", "");
   ensureKey("deviceSecret", "");
   ensureKey("deviceName", "");
@@ -352,6 +456,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   machineId_ = Config::GetOrCreateMachineId(paths_.dataDir);
   BootstrapConfig boot = Config::ReadBootstrap(paths_.exeDir);
   ResolveLaunchConfig(boot);
+  initialDiscoveryPending_ = serverUrls_.empty();
   LoadScheduleCache();
   LoadLocalUnlock();
   LoadMessageCache();
@@ -375,10 +480,14 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
 
   SetTimer(hwnd_, TIMER_LOCK_PERIODIC, 5000, nullptr);
   SetTimer(hwnd_, TIMER_UI_WATCH, 500, nullptr);
+  SetTimer(hwnd_, TIMER_DISCOVERY_RETRY, 20000, nullptr);
 
   if (serverUrls_.empty()) {
     connState_ = Connection::State::Disconnected;
-    connError_ = "尚未配置服务器地址";
+    connError_ = "正在查找服务器…";
+    // A fresh install has no stored address. Discover the teacher's server
+    // before showing the settings window, so the normal first run is silent.
+    StartDiscovery();
   } else {
     connState_ = Connection::State::Connecting;
     connError_.clear();
@@ -389,7 +498,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   // Repairs a taskbar left hidden by a previous crash; when the agent starts
   // locked, UpdateLockState's OnBecameLocked already hid it.
   if (!lockState_.locked) SetTaskbarHidden(false, true);
-  if (requestSettings || (serverUrls_.empty() && !lockState_.locked)) OpenSettings();
+  if (requestSettings) OpenSettings();
   UpdateTrayStatus();
   Log::Info("agent initialized; uiExe=" + WideToUtf8(paths_.uiExe.wstring()));
   return true;
@@ -686,6 +795,7 @@ bool AgentApp::ConfigureServer(const std::vector<std::string>& rawServerUrls, nl
   if (clearCredentials) {
     state_["deviceId"] = "";
     state_["deviceSecret"] = "";
+    state_["serverId"] = "";
   }
   SaveState();
   UpdateHelloStore();
@@ -755,6 +865,13 @@ void AgentApp::HandleWelcome(const nlohmann::json& msg) {
     const std::string secret = msg["secret"].get<std::string>();
     if (!secret.empty() && secret != StateString("deviceSecret")) {
       state_["deviceSecret"] = secret;
+      changed = true;
+    }
+  }
+  if (msg.contains("serverId") && msg["serverId"].is_string()) {
+    const std::string serverId = msg["serverId"].get<std::string>();
+    if (!serverId.empty() && serverId != StateString("serverId")) {
+      state_["serverId"] = serverId;
       changed = true;
     }
   }
@@ -1388,7 +1505,13 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       break;
     case TIMER_NETWORK_RECONNECT:
       KillTimer(hwnd_, TIMER_NETWORK_RECONNECT);
-      if (connState_ != Connection::State::Connected && !serverUrls_.empty()) ReconnectConnection();
+      if (connState_ != Connection::State::Connected) {
+        if (!serverUrls_.empty()) ReconnectConnection();
+        StartDiscovery();
+      }
+      break;
+    case TIMER_DISCOVERY_RETRY:
+      if (connState_ != Connection::State::Connected) StartDiscovery();
       break;
     default:
       break;
@@ -1420,6 +1543,13 @@ void AgentApp::Shutdown(bool sendUiQuit) {
   }
   SetTaskbarHidden(false, true);
   StopNetworkWatcher();
+  StopDiscovery();
+  if (hwnd_ != nullptr) {
+    MSG pending;
+    while (PeekMessageW(&pending, hwnd_, WM_APP_DISCOVERY_RESULT, WM_APP_DISCOVERY_RESULT, PM_REMOVE)) {
+      delete reinterpret_cast<std::vector<Discovery::Server>*>(pending.lParam);
+    }
+  }
   if (pipe_) pipe_->Stop();
   if (streamer_) streamer_->Shutdown();
   if (connection_) connection_->shutdown();
@@ -1500,6 +1630,12 @@ LRESULT AgentApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
       if (!quitting_) OnPowerResultMessage(message);
       delete message;
     }
+    return 0;
+  }
+  if (msg == WM_APP_DISCOVERY_RESULT) {
+    auto* servers = reinterpret_cast<std::vector<Discovery::Server>*>(lParam);
+    if (!quitting_) OnDiscoveryResult(servers);
+    else delete servers;
     return 0;
   }
   if (msg == WM_APP_NETWORK_CHANGED) {

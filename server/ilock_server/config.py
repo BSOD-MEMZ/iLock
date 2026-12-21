@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 from .security import hash_password
@@ -10,6 +11,9 @@ from .security import hash_password
 DEFAULT_UNLOCK_PASSWORD = "123456"
 
 DEFAULTS: dict[str, Any] = {
+    # Stable identity of this server installation. Student agents use it to
+    # recognise their own server (e.g. after its LAN address changes).
+    "server_id": "",
     "timezone": "Asia/Shanghai",
     "unlock_password_hash": "",
     "unlock_duration_minutes": 15,
@@ -47,6 +51,8 @@ class Config:
         # stale key left behind by an older version so it is never reused.
         self.db.execute("DELETE FROM settings WHERE key = 'enrollment_key'")
         self._ensure_defaults()
+        if not str(self.get("server_id") or "").strip():
+            self.set("server_id", uuid.uuid4().hex)
 
     def _ensure_defaults(self) -> None:
         for key, value in DEFAULTS.items():

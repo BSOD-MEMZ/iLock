@@ -71,6 +71,7 @@ $sources = @(
   'agent_app.cpp',
   'agent_app_ui.cpp',
   'connection.cpp',
+  'discovery.cpp',
   'schedule.cpp',
   'config.cpp',
   'util.cpp',
@@ -127,7 +128,7 @@ Write-Host "Built $($exeInfo.FullName) ($($exeInfo.Length) bytes)"
 if ($Tests) {
   Write-Host 'Building schedule tests'
   $testExe = Join-Path $binDir 'schedule_tests.exe'
-  & $cxx @common 'tests\schedule_test.cpp' 'schedule.cpp' 'util.cpp' -o $testExe -ladvapi32 -lole32
+  & $cxx @common 'tests\schedule_test.cpp' 'schedule.cpp' 'util.cpp' -static -static-libgcc -static-libstdc++ -o $testExe -ladvapi32 -lole32
   if ($LASTEXITCODE -ne 0) { throw 'Schedule test compilation failed' }
   Write-Host 'Running schedule tests'
   & $testExe

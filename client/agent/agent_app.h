@@ -6,16 +6,19 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <atomic>
 #include <deque>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 #include <nlohmann/json.hpp>
 
 #include "capture.h"
 #include "config.h"
 #include "connection.h"
+#include "discovery.h"
 #include "system_helpers.h"
 #include "tray.h"
 #include "ui_ipc.h"
@@ -139,6 +142,10 @@ class AgentApp {
   void HandleRemoteCommand(const nlohmann::json& msg);
   void StartNetworkWatcher();
   void StopNetworkWatcher();
+  void StartDiscovery();
+  void StopDiscovery();
+  void OnDiscoveryResult(std::vector<Discovery::Server>* servers);
+  void ApplyDiscoveredServer(const Discovery::Server& server);
   void ApplyServerConfig(const nlohmann::json& cfg, bool updateLock);
   void ApplyServerLockState(const nlohmann::json& state, bool updateLock);
 
@@ -260,6 +267,10 @@ class AgentApp {
   std::unique_ptr<UiProcess> uiProcess_;
   std::unique_ptr<TrayIcon> tray_;
   HANDLE networkWatcher_ = nullptr;
+  std::thread discoveryThread_;
+  std::atomic<bool> discoveryStop_{false};
+  bool discoveryBusy_ = false;
+  bool initialDiscoveryPending_ = false;
 
   bool uiPipeConnected_ = false;
   bool uiReady_ = false;

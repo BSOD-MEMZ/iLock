@@ -20,6 +20,10 @@ def main() -> None:
     parser.add_argument("--open-browser", action="store_true", help="启动后自动打开管理面板")
     parser.add_argument("--reload", action="store_true", help="开发模式：代码变化自动重载")
     args = parser.parse_args()
+    # The reload worker re-creates the app through uvicorn's factory; passing
+    # the real HTTP port through the environment keeps advertised discovery
+    # URLs correct in both modes.
+    os.environ["ILOCK_PORT"] = str(args.port)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.data_dir:
@@ -36,7 +40,7 @@ def main() -> None:
 
     from .api import create_app, local_ipv4_addresses
 
-    app = create_app()
+    app = create_app(http_port=args.port)
     print("\n" + "=" * 64)
     print("  iLock 教室一体机管理系统 已启动")
     print(f"  管理面板（本机）： http://127.0.0.1:{args.port}/")

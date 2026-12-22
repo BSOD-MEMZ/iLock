@@ -1,8 +1,8 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  Builds iLockServerService.exe, the LocalSystem Windows service wrapper that
-  runs the Python server for the admin installer.
+  Builds iLockServerLauncher.exe, the stable LocalSystem Windows service that
+  launches versioned server releases and handles automatic/rollback switching.
 #>
 param([switch]$Clean)
 
@@ -39,14 +39,15 @@ if (-not $cxx) { throw 'No C++ compiler found. Install LLVM-MinGW or put g++/cla
 $binDir = Join-Path $root 'bin'
 if ($Clean -and (Test-Path $binDir)) { Remove-Item -Recurse -Force $binDir }
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-$exe = Join-Path $binDir 'iLockServerService.exe'
+$exe = Join-Path $binDir 'iLockServerLauncher.exe'
 
 Write-Host "Using compiler: $cxx"
 & $cxx -std=c++17 -O2 -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 `
   -DNOMINMAX -DWIN32_LEAN_AND_MEAN -finput-charset=UTF-8 -fexec-charset=UTF-8 `
+  -I (Join-Path $root '..\..\client\agent\third_party') `
   -municode -mwindows -static -static-libgcc -static-libstdc++ `
-  iLockServerService.cpp -o $exe -ladvapi32 -lshell32
-if ($LASTEXITCODE -ne 0) { throw 'iLockServerService build failed' }
-if (-not (Test-Path $exe)) { throw 'iLockServerService.exe was not produced' }
+  iLockServerService.cpp -o $exe -ladvapi32 -lshell32 -lwinhttp
+if ($LASTEXITCODE -ne 0) { throw 'iLockServerLauncher build failed' }
+if (-not (Test-Path $exe)) { throw 'iLockServerLauncher.exe was not produced' }
 $info = Get-Item $exe
 Write-Host "Built $($info.FullName) ($($info.Length) bytes)"

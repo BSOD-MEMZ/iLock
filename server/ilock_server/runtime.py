@@ -74,6 +74,8 @@ class DeviceConn:
     # New agents acknowledge teacher messages so the server can replay a
     # message whose socket send succeeded but never reached the client.
     message_ack: bool = False
+    # The agent advertises silent-update support in hello.
+    client_update: bool = False
 
 
 @dataclass(eq=False)
@@ -156,6 +158,9 @@ class Runtime:
         # uninstall service. Keyed by token hash; no token is ever stored in
         # plain text or sent to the browser.
         self._uninstall_tokens: dict[str, dict[str, Any]] = {}
+        # Short-lived client-update authorizations for the privileged local
+        # update helper. Tokens are bound to a device and a release version.
+        self._client_update_tokens: dict[str, dict[str, Any]] = {}
         self._screen_subs: dict[str, set[AdminConn]] = defaultdict(set)
         self._stopping = False
         self.started_at = utcnow()
@@ -687,7 +692,8 @@ class Runtime:
             except Exception:
                 pass
         conn = DeviceConn(device_id=device_id, ws=ws, ip=ip, version=version,
-                          message_ack=bool(hello.get("messageAck")))
+                          message_ack=bool(hello.get("messageAck")),
+                          client_update=bool(hello.get("clientUpdate")))
         self.connections[device_id] = conn
         now_iso = iso(now)
         update_sql = (
@@ -833,6 +839,9 @@ class Runtime:
             return
         if t == "ack":
             await self._handle_ack(conn, msg)
+            return
+        if t == "update:status":
+            await self._handle_update_status(conn, msg)
             return
         if t == "log":
             log.info("device %s: %s", conn.device_id, str(msg.get("message"))[:500])
@@ -1198,6 +1207,24 @@ class Runtime:
                 notify=True,
             )
 
+    async def _handle_update_status(self, conn: DeviceConn, msg: dict) -> None:
+        state = str(msg.get("state") or "")[:24]
+        version = str(msg.get("version") or "")[:24]
+        error = str(msg.get("error") or "")[:240]
+        if state not in ("failed", "rolled-back"):
+            return
+        row = self.get_device_row(conn.device_id)
+        name = row["name"] if row else conn.device_id
+        await self.add_event(
+            "client_update_failed",
+            "学生端更新失败",
+            f"{name} 更新到 {version or '新版本'} 失败" + (f"：{error}" if error else "。"),
+            "warning",
+            conn.device_id,
+            {"version": version, "state": state, "error": error},
+            notify=False,
+        )
+
     async def _handle_ack(self, conn: DeviceConn, msg: dict) -> None:
         action = str(msg.get("action") or msg.get("ref") or "")
         ok = bool(msg.get("ok", True))
@@ -1305,6 +1332,45 @@ class Runtime:
         for key, record in list(self._uninstall_tokens.items()):
             if record["expires_at"] <= now_mono:
                 self._uninstall_tokens.pop(key, None)
+
+    def _prune_client_update_tokens(self, now_mono: float) -> None:
+        for key, record in list(self._client_update_tokens.items()):
+            if record["expires_at"] <= now_mono:
+                self._client_update_tokens.pop(key, None)
+
+    def issue_client_update_token(self, device_id: str, version: str, sha256: str,
+                                  size: int, ttl_seconds: int = 7 * 24 * 3600) -> str:
+        """Issue a device/version-bound token for the local privileged updater."""
+        now_mono = time.monotonic()
+        self._prune_client_update_tokens(now_mono)
+        # One active offer per device keeps the token store bounded.
+        for key, record in list(self._client_update_tokens.items()):
+            if record["device_id"] == device_id:
+                self._client_update_tokens.pop(key, None)
+        token = new_token(32)
+        self._client_update_tokens[hash_token(token)] = {
+            "device_id": device_id,
+            "version": version,
+            "sha256": sha256.lower(),
+            "size": int(size),
+            "expires_at": now_mono + ttl_seconds,
+        }
+        return token
+
+    async def authorize_client_update(self, device_id: str, token: str,
+                                      version: str) -> tuple[dict[str, Any] | None, str | None]:
+        now_mono = time.monotonic()
+        self._prune_client_update_tokens(now_mono)
+        record = self._client_update_tokens.get(hash_token(token))
+        if record is None or record["device_id"] != device_id:
+            return None, "更新授权无效或已过期"
+        if record["version"] != version:
+            return None, "更新版本不匹配"
+        return {
+            "version": record["version"],
+            "sha256": record["sha256"],
+            "size": record["size"],
+        }, None
 
     def _supports_remote_uninstall(self, row) -> bool:
         try:

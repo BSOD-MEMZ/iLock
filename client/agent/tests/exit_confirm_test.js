@@ -230,7 +230,7 @@ async function main() {
       }
     }
     ui = new UiClient(socket);
-    ui.send({ type: 'ui-hello', version: '0.1.0' });
+    ui.send({ type: 'ui-hello', version: '0.2.0' });
     for (const type of ['info', 'conn', 'lock', 'config', 'prefs', 'messages', 'toasts']) {
       const msg = await ui.readNext(4000);
       assert(msg.type === type, `snapshot order: expected ${type}, got ${JSON.stringify(msg)}`);
@@ -325,3 +325,4 @@ main().catch((err) => {
   console.error('FAIL exit_confirm:', err && err.stack ? err.stack : err);
   process.exitCode = 1;
 });
+

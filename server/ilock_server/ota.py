@@ -22,9 +22,13 @@ import json
 import logging
 import os
 import re
+import shutil
 import ssl
+import stat
+import uuid
 import urllib.error
 import urllib.request
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -40,6 +44,9 @@ SCHEMA_VERSION = 1
 SIGNATURE_CONTEXT = b"ilock-release-v1\n"
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_ARTIFACT_BYTES = 512 * 1024 * 1024
+MAX_ARCHIVE_ENTRIES = 5000
+MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024
+MAX_ARTIFACT_PARTS = 32
 DEFAULT_CHANNEL = "stable"
 DEFAULT_INTERVAL_MINUTES = 10
 VERSION_RE = re.compile(r"^\d+(?:\.\d+){0,3}$")
@@ -361,7 +368,32 @@ def validate_manifest(
         size = entry.get("size")
         if isinstance(size, bool) or not isinstance(size, int) or not 0 < size <= MAX_ARTIFACT_BYTES:
             raise OtaError("invalid_manifest", f"{target} 文件大小无效")
-        _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
+        parts = entry.get("parts")
+        if parts is not None:
+            # Large releases can be split into same-origin chunks so a static
+            # host with a per-file size limit (GitHub rejects files >100 MiB)
+            # can still serve the assembled artifact. The signed manifest
+            # pins every chunk and the final SHA-256.
+            if not isinstance(parts, list) or not 1 <= len(parts) <= MAX_ARTIFACT_PARTS:
+                raise OtaError("invalid_manifest", f"{target} 分卷信息无效")
+            part_total = 0
+            for part in parts:
+                if not isinstance(part, dict):
+                    raise OtaError("invalid_manifest", f"{target} 分卷信息无效")
+                part_size = part.get("size")
+                if isinstance(part_size, bool) or not isinstance(part_size, int) or part_size <= 0:
+                    raise OtaError("invalid_manifest", f"{target} 分卷大小无效")
+                part_digest = part.get("sha256")
+                if not isinstance(part_digest, str) or not SHA256_RE.match(part_digest.lower()):
+                    raise OtaError("invalid_manifest", f"{target} 分卷 SHA-256 无效")
+                _validate_artifact_url(str(part.get("url") or ""), manifest_origin)
+                part_total += part_size
+            if part_total != size:
+                raise OtaError("invalid_manifest", f"{target} 分卷大小之和不匹配")
+            if entry.get("url"):
+                _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
+        else:
+            _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
     verify_manifest_signature(manifest, public_key)
     return manifest
 
@@ -471,6 +503,60 @@ def _download_artifact(url: str, destination: Path, sha256: str, size: int, time
         raise OtaError("artifact_download_failed", "下载更新文件失败", 502) from exc
 
 
+def _download_parts_artifact(
+    parts: list[dict[str, Any]],
+    manifest_origin: tuple[str, str, int],
+    destination: Path,
+    sha256: str,
+    size: int,
+    timeout: float = 60.0,
+) -> None:
+    """Download same-origin chunks, verify each, and assemble the final ZIP."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    assembled = destination.with_name(destination.name + ".assemble")
+    part_paths: list[Path] = []
+    try:
+        digest = hashlib.sha256()
+        received = 0
+        with open(assembled, "wb") as output:
+            for index, part in enumerate(parts):
+                part_url = _validate_artifact_url(str(part.get("url") or ""), manifest_origin)
+                part_sha = str(part.get("sha256") or "").lower()
+                part_size = int(part.get("size") or 0)
+                part_path = destination.with_name(f"{destination.name}.part{index + 1}")
+                _download_artifact(part_url, part_path, part_sha, part_size, timeout=timeout)
+                part_paths.append(part_path)
+                with open(part_path, "rb") as source:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        received += len(chunk)
+                        if received > size:
+                            raise OtaError("artifact_size_mismatch", "更新分卷大小与清单不一致", 502)
+                        digest.update(chunk)
+                        output.write(chunk)
+        if received != size:
+            raise OtaError("artifact_size_mismatch", "更新分卷大小与清单不一致", 502)
+        if not safe_compare(digest.hexdigest(), sha256.lower()):
+            raise OtaError("artifact_checksum_mismatch", "更新文件 SHA-256 校验失败", 502)
+        os.replace(assembled, destination)
+    except OtaError:
+        raise
+    except Exception as exc:
+        raise OtaError("artifact_download_failed", "下载更新文件失败", 502) from exc
+    finally:
+        try:
+            assembled.unlink(missing_ok=True)
+        except OSError:
+            pass
+        for path in part_paths:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 class OtaManager:
     def __init__(
         self,
@@ -480,14 +566,20 @@ class OtaManager:
         server_version: str,
         client_version: Callable[[], str] | str,
         event_callback: EventCallback | None = None,
+        install_dir: str | Path | None = None,
+        client_update_callback: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> None:
         self.cfg = cfg
         self.updates_dir = Path(data_dir) / "updates"
+        self.data_dir = Path(data_dir)
+        self.install_dir = Path(install_dir) if install_dir else self.data_dir.parent
         self.server_version = server_version
         self._client_version = client_version if callable(client_version) else (lambda: str(client_version))
         self._event_callback = event_callback
+        self._client_update_callback = client_update_callback
         self._check_lock = asyncio.Lock()
         self._download_lock = asyncio.Lock()
+        self._stage_lock = asyncio.Lock()
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._stopping = False
@@ -533,6 +625,7 @@ class OtaManager:
             "size": 0,
             "sha256": "",
             "downloaded": False,
+            "ready": False,
             "downloadUrl": "",
         }
         if not isinstance(manifest, dict):
@@ -562,6 +655,9 @@ class OtaManager:
             )
             if valid:
                 out["downloaded"] = True
+                # A package already cached for the current server release can
+                # still be distributed to older student machines.
+                out["ready"] = True
                 if target == "client":
                     out["downloadUrl"] = f"/api/updates/client/{version}.zip"
         return out
@@ -589,6 +685,58 @@ class OtaManager:
             return path
         return None
 
+    def client_update_info(self, device_version: str) -> dict[str, Any] | None:
+        """Signed client package ready to serve to an older student machine."""
+        state = self._load_state()
+        manifest = state.get("manifest")
+        if not isinstance(manifest, dict):
+            return None
+        entry = manifest.get("client")
+        if not isinstance(entry, dict):
+            return None
+        version = str(entry.get("version") or "")
+        if not version or not is_newer(version, str(device_version or "")):
+            return None
+        package = self.current_client_package(version)
+        if package is None:
+            return None
+        return {
+            "version": version,
+            "sha256": str(entry.get("sha256") or "").lower(),
+            "size": int(entry.get("size") or 0),
+            "url": f"/api/updates/client/{version}.zip",
+        }
+
+    # ------------------------------------------------------- launcher state
+    def _launcher_state(self) -> dict[str, Any]:
+        root = self.install_dir
+        active_path = root / "active.json"
+        result_path = self.data_dir / "update" / "result.json"
+        launcher_path = self.data_dir / "update" / "launcher-state.json"
+        active = self._read_json(active_path)
+        result = self._read_json(result_path)
+        launcher = self._read_json(launcher_path)
+        available = bool(
+            str(os.environ.get("ILOCK_LAUNCHER") or "").strip()
+            or (root / "active.json").is_file()
+            or (root / "releases").is_dir()
+        )
+        return {
+            "available": available,
+            "activeVersion": str(active.get("version") or "") if isinstance(active, dict) else "",
+            "previousVersion": str(active.get("previous") or "") if isinstance(active, dict) else "",
+            "verified": bool(active.get("verified", True)) if isinstance(active, dict) else False,
+            "result": result if isinstance(result, dict) else None,
+            "state": launcher if isinstance(launcher, dict) else None,
+        }
+
+    @staticmethod
+    def _read_json(path: Path) -> Any:
+        try:
+            return json.loads(path.read_text(encoding="utf-8-sig"))
+        except Exception:
+            return None
+
     def status(self) -> dict[str, Any]:
         state = self._load_state()
         manifest = state.get("manifest")
@@ -602,11 +750,18 @@ class OtaManager:
                 "client": {k: v for k, v in (manifest.get("client") or {}).items() if k != "url"},
                 "signatureVerified": True,
             }
+        launcher = self._launcher_state()
+        server_update = self._update_state("server", state)
+        server_update["applyAvailable"] = bool(
+            server_update.get("available") and server_update.get("downloaded")
+            and launcher["available"] and not bool(launcher.get("verified") is False)
+        )
         return {
             "enabled": bool(self.cfg.get("ota_enabled")),
             "manifestUrl": str(self.cfg.get("ota_manifest_url") or ""),
             "channel": str(self.cfg.get("ota_channel") or DEFAULT_CHANNEL),
             "intervalMinutes": int(self.cfg.get("ota_interval_minutes") or DEFAULT_INTERVAL_MINUTES),
+            "autoApply": bool(self.cfg.get("ota_auto_apply", True)),
             "publicKeyConfigured": bool(str(self.cfg.get("ota_public_key") or "").strip()),
             "checking": self._checking,
             "downloading": self._downloading,
@@ -614,6 +769,7 @@ class OtaManager:
                 "serverVersion": self.server_version,
                 "clientVersion": self._client_current(),
             },
+            "launcher": launcher,
             "last": {
                 "checkedAt": state.get("checkedAt") or None,
                 "result": state.get("result") or None,
@@ -621,7 +777,7 @@ class OtaManager:
             },
             "manifest": manifest_public,
             "updates": {
-                "server": self._update_state("server", state),
+                "server": server_update,
                 "client": self._update_state("client", state),
             },
         }
@@ -740,7 +896,10 @@ class OtaManager:
                 if not version or not sha256 or not size:
                     raise OtaError("no_update", "更新清单中没有该文件")
                 current = self.server_version if target == "server" else self._client_current()
-                if not is_newer(version, current):
+                # The server must always be strictly newer. A client package
+                # that already matches the server's bundled installer is still
+                # useful: older student machines need it for distribution.
+                if target == "server" and not is_newer(version, current):
                     raise OtaError("no_update", "没有可下载的新版本", 409)
                 filename = f"{target}-{re.sub(r'[^0-9A-Za-z._-]', '_', version)}.zip"
                 destination = self.updates_dir / filename
@@ -753,11 +912,16 @@ class OtaManager:
                     and destination.stat().st_size == size
                 )
                 if not cached:
-                    url = _validate_artifact_url(
-                        str(entry.get("url") or ""),
-                        _origin(str(state.get("manifestUrl") or "")),
-                    )
-                    await asyncio.to_thread(_download_artifact, url, destination, sha256, size)
+                    manifest_origin = _origin(str(state.get("manifestUrl") or ""))
+                    parts = entry.get("parts")
+                    if isinstance(parts, list) and parts:
+                        await asyncio.to_thread(
+                            _download_parts_artifact, parts, manifest_origin,
+                            destination, sha256, size,
+                        )
+                    else:
+                        url = _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
+                        await asyncio.to_thread(_download_artifact, url, destination, sha256, size)
                     state.setdefault("downloads", {})[target] = {
                         "version": version,
                         "filename": filename,
@@ -766,9 +930,232 @@ class OtaManager:
                         "downloadedAt": iso(utcnow()),
                     }
                     self._save_state(state)
+                if target == "client" and self._client_update_callback is not None:
+                    try:
+                        await self._client_update_callback({
+                            "version": version,
+                            "sha256": sha256,
+                            "size": size,
+                            "url": f"/api/updates/client/{version}.zip",
+                        })
+                    except Exception:
+                        log.exception("failed to notify students about the new client package")
                 return self.status()
             finally:
                 self._downloading = None
+
+    # -------------------------------------------------- server package apply
+    @staticmethod
+    def _validated_zip_entries(archive: Path, expected_version: str) -> list[zipfile.ZipInfo]:
+        """Return ZIP entries after rejecting traversal, links and bombs."""
+        try:
+            zf = zipfile.ZipFile(archive)
+        except (OSError, zipfile.BadZipFile) as exc:
+            raise OtaError("invalid_server_package", "服务端更新包不是有效的 ZIP 文件") from exc
+        with zf:
+            infos = zf.infolist()
+            if not infos or len(infos) > MAX_ARCHIVE_ENTRIES:
+                raise OtaError("invalid_server_package", "服务端更新包条目数量无效")
+            seen: set[str] = set()
+            total = 0
+            release_meta: dict[str, Any] | None = None
+            for info in infos:
+                name = info.filename.replace("\\", "/")
+                if not name or name.startswith("/") or name.startswith("//"):
+                    raise OtaError("invalid_server_package", "服务端更新包包含非法路径")
+                parts = [part for part in name.split("/") if part not in ("", ".")]
+                if not parts or any(part == ".." for part in parts):
+                    raise OtaError("invalid_server_package", "服务端更新包包含非法路径")
+                if any(":" in part for part in parts):
+                    raise OtaError("invalid_server_package", "服务端更新包包含非法路径")
+                normalized = "/".join(parts)
+                if normalized in seen:
+                    raise OtaError("invalid_server_package", "服务端更新包包含重复条目")
+                seen.add(normalized)
+                if info.flag_bits & 0x1:
+                    raise OtaError("invalid_server_package", "服务端更新包不能包含加密条目")
+                mode = info.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise OtaError("invalid_server_package", "服务端更新包不能包含符号链接")
+                total += max(0, info.file_size)
+                if total > MAX_EXTRACTED_BYTES:
+                    raise OtaError("invalid_server_package", "服务端更新包解压后过大")
+                if normalized == "release.json":
+                    try:
+                        release_meta = json.loads(zf.read(info).decode("utf-8-sig"))
+                    except Exception as exc:
+                        raise OtaError("invalid_server_package", "服务端更新包缺少有效的发布信息") from exc
+            if release_meta is None or not isinstance(release_meta, dict):
+                raise OtaError("invalid_server_package", "服务端更新包缺少 release.json")
+            if str(release_meta.get("version") or "") != expected_version:
+                raise OtaError("invalid_server_package", "服务端更新包版本与清单不一致")
+            if str(release_meta.get("kind") or "server") != "server":
+                raise OtaError("invalid_server_package", "更新包不是服务端包")
+            if "ilock_server/__main__.py" not in seen:
+                raise OtaError("invalid_server_package", "服务端更新包缺少服务入口")
+            return infos
+
+    @staticmethod
+    def _extract_zip(archive: Path, destination: Path, infos: list[zipfile.ZipInfo]) -> None:
+        destination.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(archive) as zf:
+            for info in infos:
+                parts = [part for part in info.filename.replace("\\", "/").split("/") if part not in ("", ".")]
+                if not parts:
+                    continue
+                target = destination.joinpath(*parts)
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as source, open(target, "wb") as output:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
+
+    async def stage_server(self) -> dict[str, Any]:
+        """Extract the verified server ZIP into ``releases/<version>/app``."""
+        async with self._stage_lock:
+            state = self._load_state()
+            manifest = state.get("manifest")
+            if not isinstance(manifest, dict) or not isinstance(manifest.get("server"), dict):
+                raise OtaError("no_manifest", "请先检查更新")
+            if not is_newer(str(manifest["server"].get("version") or ""), self.server_version):
+                raise OtaError("no_update", "没有可应用的服务端新版本", 409)
+            launcher = self._launcher_state()
+            if not launcher["available"]:
+                raise OtaError(
+                    "launcher_unavailable",
+                    "当前服务端不是由版本启动器运行，无法自动切换",
+                    409,
+                )
+            update = self._update_state("server", state)
+            if not update.get("downloaded"):
+                raise OtaError("not_downloaded", "请先下载服务端更新包", 409)
+            version = str(update["version"])
+            sha256 = str(update["sha256"]).lower()
+            record = state.get("downloads", {}).get("server")
+            if not isinstance(record, dict):
+                raise OtaError("not_downloaded", "请先下载服务端更新包", 409)
+            archive = self.updates_dir / str(record.get("filename") or "")
+            if not archive.is_file():
+                raise OtaError("not_downloaded", "服务端更新包缓存不存在", 409)
+            if launcher.get("activeVersion") == version:
+                raise OtaError("no_update", "该服务端版本已经激活", 409)
+
+            releases = self.install_dir / "releases"
+            version_dir = releases / version
+            installed_marker = version_dir / "installed.json"
+            existing = self._read_json(installed_marker)
+            if isinstance(existing, dict) and str(existing.get("sha256") or "").lower() == sha256:
+                if (version_dir / "app" / "release.json").is_file():
+                    state["staged"] = {
+                        "version": version, "sha256": sha256, "stagedAt": iso(utcnow()),
+                    }
+                    self._save_state(state)
+                    return self.status()
+
+            infos = await asyncio.to_thread(self._validated_zip_entries, archive, version)
+            releases.mkdir(parents=True, exist_ok=True)
+            staging = releases / f".stage-{version}-{uuid.uuid4().hex[:10]}"
+            try:
+                await asyncio.to_thread(self._extract_zip, archive, staging, infos)
+                if version_dir.exists():
+                    shutil.rmtree(version_dir, ignore_errors=False)
+                version_dir.mkdir(parents=True, exist_ok=True)
+                os.replace(staging, version_dir / "app")
+            except OtaError:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            except Exception as exc:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise OtaError("stage_failed", f"解压服务端更新包失败：{exc}", 500) from exc
+            try:
+                installed_marker.write_text(
+                    json.dumps({"version": version, "sha256": sha256, "stagedAt": iso(utcnow())},
+                               ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+            state["staged"] = {"version": version, "sha256": sha256, "stagedAt": iso(utcnow())}
+            self._save_state(state)
+            log.info("staged server release %s (%s)", version, sha256[:12])
+            return self.status()
+
+    async def apply_server(self, actor: str = "admin") -> dict[str, Any]:
+        """Ask the stable launcher to switch to the staged server release."""
+        launcher = self._launcher_state()
+        if not launcher["available"]:
+            raise OtaError(
+                "launcher_unavailable",
+                "当前服务端不是由版本启动器运行，无法自动切换",
+                409,
+            )
+        state = self._load_state()
+        manifest = state.get("manifest")
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("server"), dict):
+            raise OtaError("no_manifest", "请先检查更新")
+        entry = manifest["server"]
+        version = str(entry.get("version") or "")
+        sha256 = str(entry.get("sha256") or "").lower()
+        if not is_newer(version, self.server_version):
+            raise OtaError("no_update", "没有可应用的服务端新版本", 409)
+        update = self._update_state("server", state)
+        if not update.get("downloaded"):
+            raise OtaError("not_downloaded", "请先下载服务端更新包", 409)
+        staged = state.get("staged")
+        if not (
+            isinstance(staged, dict)
+            and staged.get("version") == version
+            and str(staged.get("sha256") or "").lower() == sha256
+        ) or not (self.install_dir / "releases" / version / "app" / "release.json").is_file():
+            await self.stage_server()
+            state = self._load_state()
+        update_dir = self.data_dir / "update"
+        update_dir.mkdir(parents=True, exist_ok=True)
+        request = {
+            "version": version,
+            "previous": self.server_version,
+            "sha256": sha256,
+            "requestedAt": iso(utcnow()),
+            "requestedBy": actor,
+        }
+        request_path = update_dir / "apply.json"
+        temp_path = update_dir / f".apply-{uuid.uuid4().hex[:8]}.tmp"
+        temp_path.write_text(json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temp_path, request_path)
+        try:
+            (update_dir / "result.json").unlink(missing_ok=True)
+        except OSError:
+            pass
+        state["lastApply"] = {
+            "status": "requested",
+            "version": version,
+            "previous": self.server_version,
+            "requestedAt": request["requestedAt"],
+        }
+        self._save_state(state)
+        log.info("requested server switch to %s", version)
+        return self.status()
+
+    async def _ensure_client_package(self) -> None:
+        state = self._load_state()
+        manifest = state.get("manifest")
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("client"), dict):
+            return
+        version = str(manifest["client"].get("version") or "")
+        sha256 = str(manifest["client"].get("sha256") or "").lower()
+        record = state.get("downloads", {}).get("client")
+        filename = f"client-{re.sub(r'[^0-9A-Za-z._-]', '_', version)}.zip"
+        destination = self.updates_dir / filename
+        cached = (
+            isinstance(record, dict)
+            and record.get("version") == version
+            and str(record.get("sha256") or "").lower() == sha256
+            and destination.is_file()
+            and destination.stat().st_size == int(manifest["client"].get("size") or 0)
+        )
+        if not cached:
+            await self.download("client")
 
     # --------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -793,7 +1180,43 @@ class OtaManager:
         """Re-read configuration and check soon (used by the config API)."""
         self._wake.set()
 
+    async def _auto_cycle(self) -> None:
+        """Check, then download/apply when automatic updates are enabled."""
+        await self.check()
+        if not bool(self.cfg.get("ota_auto_apply", True)):
+            return
+        state = self._load_state()
+        manifest = state.get("manifest")
+        if not isinstance(manifest, dict):
+            return
+        if isinstance(manifest.get("client"), dict):
+            try:
+                await self._ensure_client_package()
+            except OtaError as exc:
+                log.warning("automatic client package download failed: %s", exc.message)
+        server_entry = manifest.get("server")
+        if not isinstance(server_entry, dict):
+            return
+        version = str(server_entry.get("version") or "")
+        if not is_newer(version, self.server_version):
+            return
+        # A release that just failed health and was rolled back must not be
+        # retried automatically every interval. A newer release or a manual
+        # admin apply clears the block.
+        previous_result = self._launcher_state().get("result")
+        if (
+            isinstance(previous_result, dict)
+            and previous_result.get("version") == version
+            and previous_result.get("status") in ("failed", "rolled-back")
+        ):
+            log.warning("automatic apply skipped: release %s previously failed", version)
+            return
+        await self.download("server")
+        await self.stage_server()
+        await self.apply_server("auto")
+
     async def _loop(self) -> None:
+        self._wake.set()
         while not self._stopping:
             interval = max(1, int(self.cfg.get("ota_interval_minutes") or DEFAULT_INTERVAL_MINUTES))
             try:
@@ -808,10 +1231,10 @@ class OtaManager:
             if not str(self.cfg.get("ota_manifest_url") or "").strip():
                 continue
             try:
-                await self.check()
+                await self._auto_cycle()
             except OtaError as exc:
-                log.warning("OTA check failed: %s", exc.message)
+                log.warning("OTA update failed: %s", exc.message)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                log.exception("OTA check failed unexpectedly")
+                log.exception("OTA update failed unexpectedly")

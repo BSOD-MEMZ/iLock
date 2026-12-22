@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cwchar>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -285,10 +286,12 @@ bool UninstallerExists() {
          INVALID_FILE_ATTRIBUTES;
 }
 
-// Only the installed agent may ask the service for an uninstall. The pipe
-// itself is reachable by any authenticated user, so checking the caller image
-// keeps arbitrary local processes from driving the privileged cleanup.
-bool IsAgentClient(HANDLE pipe) {
+// Only installed iLock binaries may request privileged work. The pipe itself
+// is reachable by any authenticated user, so checking the caller image keeps
+// arbitrary local processes from driving the service. Versioned installs run
+// the real agent from `versions\<version>\iLockAgent.exe`; the stable updater
+// lives next to the service.
+bool IsTrustedClient(HANDLE pipe) {
   ULONG pid = 0;
   if (!GetNamedPipeClientProcessId(pipe, &pid) || pid == 0) return false;
   HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -298,8 +301,24 @@ bool IsAgentClient(HANDLE pipe) {
   const bool named = QueryFullProcessImageNameW(process, 0, image, &size) != FALSE;
   CloseHandle(process);
   if (!named) return false;
-  const std::wstring expected = CurrentExeDirectory() + L"\\iLockAgent.exe";
-  return _wcsicmp(image, expected.c_str()) == 0;
+  const std::wstring root = CurrentExeDirectory();
+  if (_wcsicmp(image, (root + L"\\iLockAgent.exe").c_str()) == 0) return true;
+  if (_wcsicmp(image, (root + L"\\iLockUpdater.exe").c_str()) == 0) return true;
+  const std::wstring prefix = root + L"\\versions\\";
+  const std::wstring imagePath(image);
+  if (imagePath.size() <= prefix.size() + 16 ||
+      _wcsnicmp(imagePath.c_str(), prefix.c_str(), prefix.size()) != 0) {
+    return false;
+  }
+  const std::wstring rest = imagePath.substr(prefix.size());
+  const size_t slash = rest.find(L'\\');
+  if (slash == std::wstring::npos || slash == 0 || slash > 32) return false;
+  const std::wstring version = rest.substr(0, slash);
+  const std::wstring leaf = rest.substr(slash + 1);
+  if (version.find(L"..") != std::wstring::npos || leaf.find(L'\\') != std::wstring::npos) {
+    return false;
+  }
+  return _wcsicmp(leaf.c_str(), L"iLockAgent.exe") == 0;
 }
 
 bool StartUninstallerSuspended(PROCESS_INFORMATION& process, std::string& error) {
@@ -332,8 +351,280 @@ void CleanupBeforeUninstall() {
   UninstallCleanup::CleanPublicShortcuts();
 }
 
+// ------------------------------------------------------------------ updates
+std::wstring Utf8ToWideLocal(const std::string& value) {
+  if (value.empty()) return std::wstring();
+  int size = MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+                                 nullptr, 0);
+  if (size <= 0) return std::wstring();
+  std::wstring out(static_cast<size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), out.data(), size);
+  return out;
+}
+
+std::wstring QuoteArg(const std::wstring& value) {
+  if (value.empty()) return L"\"\"";
+  std::wstring out = L"\"";
+  size_t backslashes = 0;
+  for (wchar_t c : value) {
+    if (c == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (c == L'"') {
+      out.append(backslashes * 2 + 1, L'\\');
+      out.push_back(L'"');
+      backslashes = 0;
+      continue;
+    }
+    out.append(backslashes, L'\\');
+    backslashes = 0;
+    out.push_back(c);
+  }
+  out.append(backslashes * 2, L'\\');
+  out.push_back(L'"');
+  return out;
+}
+
+bool ValidUpdateVersion(const std::string& value) {
+  if (value.empty() || value.size() > 24) return false;
+  int parts = 0;
+  size_t start = 0;
+  while (start <= value.size()) {
+    const size_t dot = value.find('.', start);
+    const size_t end = dot == std::string::npos ? value.size() : dot;
+    if (end == start || end - start > 6) return false;
+    for (size_t i = start; i < end; ++i) {
+      if (value[i] < '0' || value[i] > '9') return false;
+    }
+    if (++parts > 4) return false;
+    if (dot == std::string::npos) break;
+    start = dot + 1;
+  }
+  return parts >= 1;
+}
+
+bool ValidSha256(const std::string& value) {
+  if (value.size() != 64) return false;
+  for (char c : value) {
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+  }
+  return true;
+}
+
+bool ReadJsonFile(const std::wstring& path, nlohmann::json& out) {
+  std::ifstream file(std::filesystem::path(path), std::ios::binary);
+  if (!file) return false;
+  std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  if (text.size() > 64 * 1024) return false;
+  try {
+    out = nlohmann::json::parse(text);
+  } catch (...) {
+    return false;
+  }
+  return out.is_object();
+}
+
+bool RunProcessHidden(const std::wstring& exe, const std::wstring& args, DWORD timeoutMs,
+                      DWORD& exitCode, std::string& error) {
+  error.clear();
+  exitCode = 1;
+  std::wstring command = QuoteArg(exe) + L" " + args;
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  PROCESS_INFORMATION process{};
+  const std::wstring cwd = CurrentExeDirectory();
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                      nullptr, cwd.c_str(), &si, &process)) {
+    error = "process_start_failed";
+    return false;
+  }
+  const DWORD wait = WaitForSingleObject(process.hProcess, timeoutMs);
+  if (wait != WAIT_OBJECT_0) {
+    TerminateProcess(process.hProcess, 1);
+    WaitForSingleObject(process.hProcess, 5000);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    error = "process_timeout";
+    return false;
+  }
+  GetExitCodeProcess(process.hProcess, &exitCode);
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  return exitCode == 0;
+}
+
+bool RunUpdaterScript(const std::wstring& mode, const std::string& version,
+                      const std::wstring& package, const std::string& sha256,
+                      std::string& error) {
+  error.clear();
+  const std::wstring script = CurrentExeDirectory() + L"\\iLockUpdater.ps1";
+  if (GetFileAttributesW(script.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    error = "updater_missing";
+    return false;
+  }
+  wchar_t windowsDir[MAX_PATH] = {0};
+  if (GetWindowsDirectoryW(windowsDir, _countof(windowsDir)) == 0) {
+    error = "powershell_missing";
+    return false;
+  }
+  const std::wstring powershell =
+      std::wstring(windowsDir) + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+  std::wstring args = L"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " +
+                      QuoteArg(script) + L" -Mode " + mode + L" -InstallDir " +
+                      QuoteArg(CurrentExeDirectory()) + L" -Version " + QuoteArg(Utf8ToWideLocal(version));
+  if (mode == L"Install") {
+    args += L" -Package " + QuoteArg(package) + L" -Sha256 " + QuoteArg(Utf8ToWideLocal(sha256));
+  }
+  DWORD exitCode = 1;
+  if (!RunProcessHidden(powershell, args, 300000, exitCode, error)) {
+    if (error == "process_start_failed" || error == "process_timeout") return false;
+    error = "updater_failed_" + std::to_string(exitCode);
+    return false;
+  }
+  return true;
+}
+
+bool AuthorizeUpdateOnServer(const nlohmann::json& request, std::string& expectedSha,
+                            long long& expectedSize, std::string& error) {
+  expectedSha.clear();
+  expectedSize = 0;
+  error.clear();
+  const std::string deviceId = request.value("deviceId", "");
+  const std::string deviceSecret = request.value("deviceSecret", "");
+  const std::string token = request.value("token", "");
+  const std::string version = request.value("version", "");
+  nlohmann::json body;
+  body["deviceId"] = deviceId;
+  body["deviceSecret"] = deviceSecret;
+  body["token"] = token;
+  body["version"] = version;
+  const std::string payload = body.dump(-1, ' ', false);
+  bool rejected = false;
+  size_t tried = 0;
+  for (const auto& item : request["serverUrls"]) {
+    if (tried >= 4) break;
+    if (!item.is_string()) continue;
+    const std::string url = item.get<std::string>();
+    if (url.empty() || url.size() > 2048) continue;
+    tried++;
+    std::string response;
+    const int status = PostJson(url, "/api/client/update/authorize", payload, response);
+    if (status == 200) {
+      try {
+        const nlohmann::json parsed = nlohmann::json::parse(response);
+        if (parsed.is_object() && parsed.value("ok", false) &&
+            parsed.value("version", std::string()) == version &&
+            parsed.contains("sha256") && parsed["sha256"].is_string() &&
+            parsed.contains("size") && parsed["size"].is_number_integer()) {
+          expectedSha = parsed["sha256"].get<std::string>();
+          expectedSize = parsed["size"].get<long long>();
+          if (ValidSha256(expectedSha) && expectedSize > 0 &&
+              expectedSize <= 512LL * 1024 * 1024 && expectedSize == request.value("size", -1LL)) {
+            return true;
+          }
+          error = "update_metadata_mismatch";
+          return false;
+        }
+      } catch (...) {
+      }
+      rejected = true;
+    } else if (status == 400 || status == 401 || status == 403) {
+      rejected = true;
+    }
+  }
+  error = rejected ? "update_rejected" : "server_unreachable";
+  return false;
+}
+
+void HandleUpdate(HANDLE pipe, HANDLE ioEvent, const nlohmann::json& request) {
+  std::string action;
+  std::string version;
+  std::string error;
+  try {
+    action = request.value("action", "");
+    version = request.value("version", "");
+  } catch (...) {
+    SendResponse(pipe, ioEvent, false, "bad_request");
+    return;
+  }
+  if (!ValidUpdateVersion(version) || (action != "install" && action != "rollback")) {
+    SendResponse(pipe, ioEvent, false, "bad_request");
+    return;
+  }
+
+  if (action == "rollback") {
+    // Restoring the immediately previous release must work even when the new
+    // release cannot reach the server. The request is only accepted from the
+    // installed updater and must match active.json exactly.
+    nlohmann::json active;
+    if (!ReadJsonFile(CurrentExeDirectory() + L"\\active.json", active)) {
+      SendResponse(pipe, ioEvent, false, "active_state_missing");
+      return;
+    }
+    const std::string activeVersion = active.value("version", "");
+    const std::string previous = active.value("previous", "");
+    const std::string requestedPrevious = request.value("previous", "");
+    if (activeVersion != version || previous.empty() || previous != requestedPrevious ||
+        !ValidUpdateVersion(previous)) {
+      SendResponse(pipe, ioEvent, false, "rollback_state_mismatch");
+      return;
+    }
+    const bool ok = RunUpdaterScript(L"Rollback", version, L"", "", error);
+    SendResponse(pipe, ioEvent, ok, ok ? std::string() : error);
+    return;
+  }
+
+  const std::string sha256 = request.value("sha256", "");
+  const std::string token = request.value("token", "");
+  const std::string deviceId = request.value("deviceId", "");
+  const std::string deviceSecret = request.value("deviceSecret", "");
+  const std::string package = request.value("packagePath", "");
+  if (!ValidSha256(sha256) || token.empty() || token.size() > 256 || deviceId.empty() ||
+      deviceId.size() > 80 || deviceSecret.empty() || deviceSecret.size() > 512 ||
+      package.empty() || package.size() > 2048 ||
+      !request.contains("serverUrls") || !request["serverUrls"].is_array() ||
+      !request.contains("size") || !request["size"].is_number_integer()) {
+    SendResponse(pipe, ioEvent, false, "bad_request");
+    return;
+  }
+  std::string expectedSha;
+  long long expectedSize = 0;
+  if (!AuthorizeUpdateOnServer(request, expectedSha, expectedSize, error)) {
+    SendResponse(pipe, ioEvent, false, error.empty() ? "update_rejected" : error);
+    return;
+  }
+  if (_stricmp(expectedSha.c_str(), sha256.c_str()) != 0) {
+    SendResponse(pipe, ioEvent, false, "update_hash_mismatch");
+    return;
+  }
+  std::wstring packagePath = Utf8ToWideLocal(package);
+  wchar_t fullPath[4096] = {0};
+  if (GetFullPathNameW(packagePath.c_str(), _countof(fullPath), fullPath, nullptr) == 0) {
+    SendResponse(pipe, ioEvent, false, "package_path_invalid");
+    return;
+  }
+  packagePath = fullPath;
+  WIN32_FILE_ATTRIBUTE_DATA data{};
+  if (!GetFileAttributesExW(packagePath.c_str(), GetFileExInfoStandard, &data) ||
+      (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+    SendResponse(pipe, ioEvent, false, "package_missing");
+    return;
+  }
+  const long long fileSize =
+      (static_cast<long long>(data.nFileSizeHigh) << 32) | static_cast<long long>(data.nFileSizeLow);
+  if (fileSize != expectedSize) {
+    SendResponse(pipe, ioEvent, false, "package_size_mismatch");
+    return;
+  }
+  const bool ok = RunUpdaterScript(L"Install", version, packagePath, expectedSha, error);
+  SendResponse(pipe, ioEvent, ok, ok ? std::string() : error);
+}
+
 void HandleClient(HANDLE pipe, HANDLE ioEvent) {
-  if (!IsAgentClient(pipe)) {
+  if (!IsTrustedClient(pipe)) {
     SendResponse(pipe, ioEvent, false, "bad_client");
     return;
   }
@@ -349,7 +640,16 @@ void HandleClient(HANDLE pipe, HANDLE ioEvent) {
     SendResponse(pipe, ioEvent, false, "bad_request");
     return;
   }
-  if (!request.is_object() || request.value("command", "") != "uninstall") {
+  if (!request.is_object()) {
+    SendResponse(pipe, ioEvent, false, "bad_request");
+    return;
+  }
+  const std::string command = request.value("command", "");
+  if (command == "update") {
+    HandleUpdate(pipe, ioEvent, request);
+    return;
+  }
+  if (command != "uninstall") {
     SendResponse(pipe, ioEvent, false, "bad_request");
     return;
   }

@@ -6,7 +6,7 @@ constexpr wchar_t kAgentWindowClass[] = L"iLockAgentTrayWindow";
 constexpr wchar_t kAgentWindowTitle[] = L"iLockAgent";
 constexpr wchar_t kSingleInstanceMutexName[] = L"Local\\iLockAgent.SingleInstance.v1";
 constexpr ULONG_PTR kCopyDataMagic = 0x494C4F4B;  // "ILOK"
-constexpr char kAgentVersion[] = "0.1.0";
+constexpr char kAgentVersion[] = "0.2.0";
 
 enum AgentAppMessage : UINT {
   WM_APP_TRAY = WM_APP + 1,
@@ -19,6 +19,7 @@ enum AgentAppMessage : UINT {
   WM_APP_NETWORK_CHANGED = WM_APP + 8,
   WM_APP_DISCOVERY_RESULT = WM_APP + 9,
   WM_APP_WEB_SCAN_RESULT = WM_APP + 10,
+  WM_APP_UPDATE_DOWNLOAD_RESULT = WM_APP + 11,
 };
 
 enum AgentTimer : UINT_PTR {
@@ -40,4 +41,5 @@ enum AgentTimer : UINT_PTR {
   TIMER_NETWORK_RECONNECT,
   TIMER_DISCOVERY_RETRY,
   TIMER_WEB_SCAN,
+  TIMER_UPDATE_APPLY,
 };

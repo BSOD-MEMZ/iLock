@@ -6,16 +6,17 @@ tool has no extra dependencies (the server venv works as-is):
     server\\.venv\\Scripts\\python.exe tools\\release\\make_manifest.py keygen
 
     server\\.venv\\Scripts\\python.exe tools\\release\\make_manifest.py manifest \\
-      --server client\\dist\\iLockServerSetup.exe --server-version 0.2.0 \\
-      --client client\\dist\\iLockClient-win32-x64.zip --client-version 0.2.0 \\
-      --base-url https://your-site.netlify.app \\
-      --private-key release-private-key.pem --out release\\manifest.json \\
-      --publish-dir release
+      --server server\\dist\\iLockServer-0.2.0.zip \\
+      --client client\\dist\\iLockClient-win32-x64.zip \\
+      --base-url https://xxtsoft.top/support/iLock \\
+      --private-key %USERPROFILE%\\.ilock\\release-private-key.pem \\
+      --publish-dir D:\\Dev\\xxt85web\\support\\iLock
 
-``--publish-dir`` writes the manifest plus ``releases/server-<ver>.zip`` and
-``releases/client-<ver>.zip`` so the directory can be deployed to Netlify as
-is. The server's OTA settings then only need ``https://your-site/manifest.json``
-and the printed public key.
+``--publish-dir`` writes the manifest plus ``server-<ver>.zip`` and
+``client-<ver>.zip`` directly into the publish directory (for example
+``D:\\Dev\\xxt85web\\support\\iLock``) so the directory can be committed and
+deployed to Netlify as is. The server's OTA settings then only need
+``https://your-site/support/iLock/manifest.json`` and the printed public key.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import json
 import secrets
 import shutil
 import sys
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -35,6 +37,8 @@ sys.path.insert(0, str(ROOT / "server"))
 
 from ilock_server.ota import (  # noqa: E402
     SCHEMA_VERSION,
+    OtaError,
+    OtaManager,
     canonical_manifest_payload,
     ed25519_public_key,
     ed25519_sign,
@@ -93,6 +97,38 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     return 0
 
 
+def package_metadata(path: Path, *, expected_kind: str, expected_version: str | None) -> str:
+    """Validate a release archive before it is signed and uploaded."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = {name[2:] if name.startswith("./") else name: name for name in archive.namelist()}
+            if "release.json" not in names:
+                raise SystemExit(f"package is missing release.json: {path}")
+            meta = json.loads(archive.read(names["release.json"]).decode("utf-8-sig"))
+    except zipfile.BadZipFile:
+        raise SystemExit(f"release package must be a ZIP archive, not an installer: {path}")
+    if not isinstance(meta, dict):
+        raise SystemExit(f"invalid release metadata: {path}")
+    version = str(meta.get("version") or "").strip()
+    kind = str(meta.get("kind") or "").strip()
+    if not version:
+        raise SystemExit(f"release.json has no version: {path}")
+    if kind != expected_kind:
+        raise SystemExit(f"{path} is not a {expected_kind} package (kind={kind!r})")
+    if expected_version and version != expected_version:
+        raise SystemExit(f"{path} version {version} does not match expected {expected_version}")
+    if expected_kind == "server":
+        try:
+            OtaManager._validated_zip_entries(path, version)
+        except OtaError as exc:
+            raise SystemExit(f"invalid server package {path}: {exc.message}") from exc
+    else:
+        for required in ("iLockAgent.exe", "iLockClient.exe"):
+            if required not in names:
+                raise SystemExit(f"client package is missing {required}: {path}")
+    return version
+
+
 def cmd_manifest(args: argparse.Namespace) -> int:
     server_path = Path(args.server)
     client_path = Path(args.client)
@@ -105,17 +141,52 @@ def cmd_manifest(args: argparse.Namespace) -> int:
     manifest_url = base_url + "/manifest.json"
     validate_manifest_url(manifest_url)
 
+    publish_files: dict[str, bytes] = {}
+    max_part = max(1, int(args.max_part_bytes))
+
     def entry(path: Path, version: str, name: str) -> dict:
         data = path.read_bytes()
+        full_sha = hashlib.sha256(data).hexdigest()
+        if len(data) <= max_part:
+            publish_files[name] = data
+            return {
+                "version": version,
+                "url": f"{base_url}/{name}",
+                "sha256": full_sha,
+                "size": len(data),
+            }
+        # GitHub rejects files over 100 MiB. Split oversized artifacts into
+        # same-origin chunks; the server verifies every chunk and the
+        # assembled SHA-256 before caching the final ZIP.
+        if not args.publish_dir:
+            raise SystemExit(
+                f"{name} is {len(data)} bytes; pass --publish-dir so its parts can be written"
+            )
+        parts = []
+        for index, offset in enumerate(range(0, len(data), max_part), start=1):
+            chunk = data[offset:offset + max_part]
+            part_name = f"{name}.part{index}"
+            publish_files[part_name] = chunk
+            parts.append({
+                "url": f"{base_url}/{part_name}",
+                "sha256": hashlib.sha256(chunk).hexdigest(),
+                "size": len(chunk),
+            })
         return {
             "version": version,
-            "url": f"{base_url}/releases/{name}",
-            "sha256": hashlib.sha256(data).hexdigest(),
+            "sha256": full_sha,
             "size": len(data),
+            "parts": parts,
         }
 
-    server_version = args.server_version or args.version
-    client_version = args.client_version or args.version
+    server_meta_version = package_metadata(
+        server_path, expected_kind="server", expected_version=args.server_version or args.version,
+    )
+    client_meta_version = package_metadata(
+        client_path, expected_kind="client", expected_version=args.client_version or args.version,
+    )
+    server_version = args.server_version or args.version or server_meta_version
+    client_version = args.client_version or args.version or client_meta_version
     if not server_version or not client_version:
         raise SystemExit("provide --version, or both --server-version and --client-version")
     manifest = {
@@ -137,12 +208,16 @@ def cmd_manifest(args: argparse.Namespace) -> int:
     out.write_bytes(raw + b"\n")
     if args.publish_dir:
         publish = Path(args.publish_dir)
-        (publish / "releases").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(server_path, publish / "releases" / f"server-{server_version}.zip")
-        shutil.copyfile(client_path, publish / "releases" / f"client-{client_version}.zip")
-        shutil.copyfile(out, publish / "manifest.json")
+        publish.mkdir(parents=True, exist_ok=True)
+        for name, data in publish_files.items():
+            (publish / name).write_bytes(data)
+        manifest_copy = publish / "manifest.json"
+        if out.resolve() != manifest_copy.resolve():
+            shutil.copyfile(out, manifest_copy)
     print(f"manifest: {out}")
     print(f"public key: {public_key}")
+    for name in sorted(publish_files):
+        print(f"artifact: {name} ({len(publish_files[name])} bytes)")
     return 0
 
 
@@ -157,7 +232,7 @@ def main() -> int:
     keygen.set_defaults(func=cmd_keygen)
 
     manifest = sub.add_parser("manifest", help="create + sign manifest.json and optional Netlify publish folder")
-    manifest.add_argument("--server", required=True, help="server ZIP (or iLockServerSetup.exe)")
+    manifest.add_argument("--server", required=True, help="versioned server ZIP (iLockServer-<version>.zip)")
     manifest.add_argument("--client", required=True, help="client ZIP (iLockClient-win32-x64.zip)")
     manifest.add_argument("--version", help="default version for both packages")
     manifest.add_argument("--server-version")
@@ -166,7 +241,9 @@ def main() -> int:
     manifest.add_argument("--base-url", required=True, help="public Netlify site root, e.g. https://site.netlify.app")
     manifest.add_argument("--private-key", required=True)
     manifest.add_argument("--out", default="manifest.json")
-    manifest.add_argument("--publish-dir", help="copy packages + manifest into a Netlify publish directory")
+    manifest.add_argument("--publish-dir", help="write packages (or their parts) + manifest into a static publish directory")
+    manifest.add_argument("--max-part-bytes", type=int, default=80 * 1024 * 1024,
+                          help="split artifacts larger than this into same-origin parts (default 80 MiB)")
     manifest.add_argument("--published-at")
     manifest.set_defaults(func=cmd_manifest)
 

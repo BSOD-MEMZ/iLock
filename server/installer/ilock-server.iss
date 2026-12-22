@@ -1,6 +1,7 @@
 ; iLock 管理端安装程序（Inno Setup 6）。
 ; 由 server/scripts/pack.ps1 传入 PayloadDir / OutputDir / AppVersion / IconFile。
-; 安装内容：便携 Python 运行时、服务端代码、iLockServerService（开机自启服务）。
+; 安装内容：便携 Python 运行时、版本化服务端代码（releases\<version>\app）和
+; iLockServerLauncher（开机自启服务，负责版本切换与失败回滚）。
 ; 安装后创建管理面板快捷方式（http://127.0.0.1:8000/）。
 #ifndef AppVersion
   #define AppVersion "0.1.0"
@@ -19,7 +20,7 @@
 #endif
 
 #define AppName "iLock 管理端"
-#define ServiceExe "iLockServerService.exe"
+#define ServiceExe "iLockServerLauncher.exe"
 
 [Setup]
 AppId={{6C2F1B70-2C9E-4B5A-9E2A-3F5D7C1A8B44}
@@ -91,13 +92,20 @@ begin
   Helper := ExpandConstant('{app}\{#ServiceExe}');
   if FileExists(Helper) then
     Exec(Helper, '--uninstall', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
-  else if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\iLockServer') then
+  else
   begin
-    Exec(ExpandConstant('{sys}\sc.exe'), 'stop iLockServer', '', SW_HIDE,
-         ewWaitUntilTerminated, ResultCode);
-    Sleep(1500);
-    Exec(ExpandConstant('{sys}\sc.exe'), 'delete iLockServer', '', SW_HIDE,
-         ewWaitUntilTerminated, ResultCode);
+    // Older installations registered iLockServerService.exe.
+    Helper := ExpandConstant('{app}\iLockServerService.exe');
+    if FileExists(Helper) then
+      Exec(Helper, '--uninstall', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    else if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\iLockServer') then
+    begin
+      Exec(ExpandConstant('{sys}\sc.exe'), 'stop iLockServer', '', SW_HIDE,
+           ewWaitUntilTerminated, ResultCode);
+      Sleep(1500);
+      Exec(ExpandConstant('{sys}\sc.exe'), 'delete iLockServer', '', SW_HIDE,
+           ewWaitUntilTerminated, ResultCode);
+    end;
   end;
 end;
 

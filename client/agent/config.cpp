@@ -80,9 +80,25 @@ static std::wstring ResolveUiExe(const std::filesystem::path& exeDir) {
   return (exeDir / L"iLockClient.exe").wstring();
 }
 
+static std::filesystem::path FindInstallRoot(const std::filesystem::path& exeDir) {
+  std::filesystem::path current = exeDir;
+  for (int depth = 0; depth < 4 && !current.empty(); ++depth) {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(current / L"active.json", ec) &&
+        std::filesystem::is_directory(current / L"versions", ec)) {
+      return current;
+    }
+    const std::filesystem::path parent = current.parent_path();
+    if (parent == current) break;
+    current = parent;
+  }
+  return exeDir;
+}
+
 Paths ResolvePaths() {
   Paths paths;
   paths.exeDir = BinDir();
+  paths.installDir = FindInstallRoot(paths.exeDir);
   std::wstring appData = GetRoamingAppDataW();
   std::filesystem::path dataDir;
   if (!appData.empty()) {
@@ -93,7 +109,7 @@ Paths ResolvePaths() {
   paths.dataDir = dataDir;
   std::error_code ec;
   std::filesystem::create_directories(paths.dataDir, ec);
-  paths.bootstrapFile = paths.exeDir / L"bootstrap.json";
+  paths.bootstrapFile = paths.installDir / L"bootstrap.json";
   paths.stateFile = paths.dataDir / L"state.json";
   paths.prefsFile = paths.dataDir / L"prefs.json";
   paths.deviceFile = paths.dataDir / L"device.json";

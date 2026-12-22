@@ -57,6 +57,21 @@ function buildService() {
   return exe;
 }
 
+function buildLauncherTools() {
+  // The stable launcher and updater live at the install root and survive
+  // version switches; compile them with every package so they cannot drift.
+  const script = path.join(ROOT, "launcher", "build.ps1");
+  if (!fs.existsSync(script)) throw new Error("launcher build script missing: " + script);
+  execFileSync("powershell.exe", [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+  ], { cwd: path.join(ROOT, "launcher"), stdio: "inherit" });
+  const launcher = path.join(ROOT, "launcher", "bin", "iLockLauncher.exe");
+  const updater = path.join(ROOT, "launcher", "bin", "iLockUpdater.exe");
+  if (!fs.existsSync(launcher)) throw new Error("launcher was not produced: " + launcher);
+  if (!fs.existsSync(updater)) throw new Error("updater was not produced: " + updater);
+  return { launcher, updater };
+}
+
 function findInnoCompiler() {
   const fromEnv = process.env.ILOCK_ISCC;
   if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
@@ -139,6 +154,7 @@ async function main() {
   }
   const agentExe = buildAgent();
   const serviceExe = buildService();
+  const launcherTools = buildLauncherTools();
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
   copyDir(ELECTRON_DIST, APP_DIR);
@@ -157,6 +173,26 @@ async function main() {
   console.log("agent:", path.join(APP_DIR, "iLockAgent.exe"), fs.statSync(agentExe).size);
   fs.copyFileSync(serviceExe, path.join(APP_DIR, "iLockService.exe"));
   console.log("service:", path.join(APP_DIR, "iLockService.exe"), fs.statSync(serviceExe).size);
+  // Stable root helpers travel inside the version package so both the Inno
+  // installer and the "download/client" install script can place them at the
+  // install root. OTA extracts the whole ZIP into versions\<version>; only the
+  // real agent/UI are launched from there.
+  fs.copyFileSync(launcherTools.launcher, path.join(APP_DIR, "iLockLauncher.exe"));
+  fs.copyFileSync(launcherTools.updater, path.join(APP_DIR, "iLockUpdater.exe"));
+  fs.copyFileSync(path.join(ROOT, "scripts", "iLockUpdater.ps1"),
+    path.join(APP_DIR, "iLockUpdater.ps1"));
+  fs.writeFileSync(path.join(APP_DIR, "release.json"), JSON.stringify({
+    version: PKG.version,
+    kind: "client",
+    platform: "win32-x64",
+    builtAt: new Date().toISOString(),
+  }, null, 2) + "\n", "utf8");
+  fs.writeFileSync(path.join(OUT, "active.json"), JSON.stringify({
+    version: PKG.version,
+    previous: "",
+    verified: true,
+    updatedAt: new Date().toISOString(),
+  }, null, 2) + "\n", "utf8");
   // Trim Chromium's locale packs down to the languages the app and its users
   // need. Missing locales fall back to en-US; dropping the other 50+ packs
   // removes ~45 MB of files and ~12 MB from the download zip.
@@ -197,6 +233,8 @@ async function main() {
     signFile(path.join(APP_DIR, "iLockAgent.exe"));
     signFile(path.join(APP_DIR, "iLockClient.exe"));
     signFile(path.join(APP_DIR, "iLockService.exe"));
+    signFile(path.join(APP_DIR, "iLockLauncher.exe"));
+    signFile(path.join(APP_DIR, "iLockUpdater.exe"));
   }
 
   // Setup zip for /download/client: exe + resources at the zip root. The

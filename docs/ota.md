@@ -1,8 +1,8 @@
 # iLock OTA 方案建议
 
-> **实现状态**：服务端已实现 Netlify 清单拉取、Ed25519 验签、ETag 缓存、包大小/SHA-256 校验、`data/updates/` 缓存和管理面板的检查/下载入口，以及供学生机局域网取包的 `GET /api/updates/client/<version>.zip`；签名清单可使用 `tools/release/make_manifest.py` 生成。尚未实现服务端启动器/版本目录与自动切换回滚，也未实现学生端静默更新器。因此本文件中“自动切换”“学生端静默更新”等仍属于后续阶段。
+> **实现状态（0.2.0）**：本文件描述的流程已落地：服务端清单验签、ETag 缓存、包大小/SHA-256 校验、`data/updates/` 缓存、分卷包校验与拼接、`releases\<version>\app` 版本目录、`iLockServerLauncher.exe` 自动切换/健康检查/回滚、管理面板手动应用，以及学生端 `iLockAgent.exe` 下载、`iLockUpdater.exe` 切换、`iLockService` 特权更新和失败回滚均已实现。实际文件命名、接口和发布命令以仓库根目录 [README.md](../README.md#ota-更新服务端自动切换回滚学生端静默更新) 为准；下文保留原始设计推演，部分早期目录名（如 `launcher\iLockServerLauncher.exe`）与开发顺序已随实现调整。
 >
-> 目标：服务器定时检查 Netlify 上的发布清单，发现新版本后校验、暂存并静默切换到新服务端；服务端再把同一批学生端安装包通过局域网分发给所有学生机，学生端同样静默更新。整个过程不应依赖学生操作，也不应让一次网络故障或错误发布把教室机器变砖。
+> 目标：服务器定时检查签名清单，发现新版本后校验、暂存并静默切换到新服务端；服务端再把同一批学生端安装包通过局域网分发给所有学生机，学生端同样静默更新。整个过程不应依赖学生操作，也不应让一次网络故障或错误发布把教室机器变砖。
 
 ## 1. 总体结构
 
@@ -45,19 +45,27 @@ Netlify：manifest.json + server-<version>.zip + client-<version>.zip
   "publishedAt": "2026-12-18T12:00:00Z",
   "server": {
     "version": "0.2.0",
-    "url": "https://your-site.netlify.app/releases/server-0.2.0.zip",
+    "url": "https://xxtsoft.top/support/iLock/server-0.2.0.zip",
     "sha256": "<hex>",
     "size": 12345678
   },
   "client": {
     "version": "0.2.0",
-    "url": "https://your-site.netlify.app/releases/client-0.2.0.zip",
-    "sha256": "<hex>",
-    "size": 159000000
+    "sha256": "<full zip sha256>",
+    "size": 159000000,
+    "parts": [
+      {"url": "https://xxtsoft.top/support/iLock/client-0.2.0.zip.part1", "sha256": "<hex>", "size": 83886080},
+      {"url": "https://xxtsoft.top/support/iLock/client-0.2.0.zip.part2", "sha256": "<hex>", "size": 75113920}
+    ]
   },
   "signature": "<Ed25519 base64>"
 }
 ```
+
+`parts` 是可选的：包超过 `--max-part-bytes`（默认 80 MiB）时，
+`tools/release/make_manifest.py` 会自动拆分。签名覆盖清单内每个分卷的地址、大小和
+SHA-256；服务端逐段校验后拼接，再校验完整 ZIP 的 SHA-256。这样既支持 GitHub 等
+单文件有上限的静态托管，也保持发布内容端到端受签名保护。
 
 签名对象是去掉 `signature` 后的规范化 JSON（或直接签原始字节），并带固定域分隔前缀，例如 `ilock-release-v1\n`。服务端和客户端**只内置公钥**，私钥只存在于 CI 的受保护 secret 或离线签名机器。
 

@@ -136,11 +136,19 @@ class ClientUninstallBody(BaseModel):
     token: str = Field(min_length=16, max_length=256)
 
 
+class ClientUpdateAuthorizeBody(BaseModel):
+    deviceId: str = Field(min_length=1, max_length=80)
+    deviceSecret: str = Field(min_length=1, max_length=512)
+    token: str = Field(min_length=16, max_length=256)
+    version: str = Field(min_length=1, max_length=24)
+
+
 class OtaConfigBody(BaseModel):
     enabled: bool | None = None
     manifestUrl: str | None = Field(default=None, max_length=500)
     channel: str | None = Field(default=None, max_length=40)
     intervalMinutes: int | None = None
+    autoApply: bool | None = None
     publicKey: str | None = Field(default=None, max_length=4000)
 
 
@@ -240,9 +248,10 @@ $server = '{safe_url}'
 # Candidate addresses of the same server (Wi-Fi / Ethernet / DNS name). The
 # agent tries them in order and keeps this list in bootstrap.json.
 [string[]]$servers = @({safe_urls})
-# The native agent is the resident autostart entry; iLockClient.exe is the
-# on-demand Electron UI that the agent starts for lock/settings/messages.
-$exeName = 'iLockAgent.exe'
+# iLockLauncher.exe is the resident autostart entry; the versioned payload
+# holds the real agent and the on-demand Electron UI.
+$exeName = 'iLockLauncher.exe'
+$agentName = 'iLockAgent.exe'
 $uiExeName = 'iLockClient.exe'
 $clientVersion = {safe_version}
 # Written next to the app below. It asks for the current lock-screen password
@@ -265,6 +274,11 @@ if ($isAdmin) {{
     $installDir = Join-Path $env:LOCALAPPDATA 'Programs\\iLockClient'
     $runKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 }}
+$oldService = Join-Path $installDir 'iLockService.exe'
+if ($isAdmin -and (Test-Path -LiteralPath $oldService)) {{
+    & $oldService --uninstall *> $null
+    Start-Sleep -Milliseconds 500
+}}
 
 $zipPath = Join-Path $env:TEMP ('iLockClient-' + [guid]::NewGuid().ToString('N') + '.zip')
 $extractDir = Join-Path $env:TEMP ('iLockClient-' + [guid]::NewGuid().ToString('N'))
@@ -280,24 +294,51 @@ try {{
     if (-not $downloaded) {{ throw '下载学生端安装包失败：服务器未提供安装包' }}
     Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
     if (-not (Test-Path (Join-Path $extractDir $exeName))) {{ throw '安装包内容不完整（缺少 $exeName）' }}
+    if (-not (Test-Path (Join-Path $extractDir $agentName))) {{ throw '安装包内容不完整（缺少 $agentName）' }}
     if (-not (Test-Path (Join-Path $extractDir $uiExeName))) {{ throw '安装包内容不完整（缺少 $uiExeName）' }}
+    $releaseMeta = Get-Content -LiteralPath (Join-Path $extractDir 'release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([string]$releaseMeta.version -ne $clientVersion) {{ throw '安装包版本与服务器不一致' }}
 
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-    $existing = Get-ChildItem -LiteralPath $installDir -Force -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -ne 'bootstrap.json' }}
+    $previousVersion = ''
+    $existingActive = Join-Path $installDir 'active.json'
+    if (Test-Path -LiteralPath $existingActive) {{
+        try {{
+            $oldActive = Get-Content -LiteralPath $existingActive -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($oldActive.version -and ([string]$oldActive.version) -ne $clientVersion) {{ $previousVersion = [string]$oldActive.version }}
+        }} catch {{ }}
+    }}
+    $keep = @('bootstrap.json', 'versions', 'active.json', 'updater.log', 'iLockLauncher.exe', 'iLockUpdater.exe', 'iLockUpdater.ps1', 'iLockService.exe')
+    $existing = Get-ChildItem -LiteralPath $installDir -Force -ErrorAction SilentlyContinue | Where-Object {{ $keep -notcontains $_.Name }}
     if ($existing) {{ $existing | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }}
-    Copy-Item -Path (Join-Path $extractDir '*') -Destination $installDir -Recurse -Force
+    $versionsDir = Join-Path $installDir 'versions'
+    $versionDir = Join-Path $versionsDir $clientVersion
+    New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
+    if (Test-Path -LiteralPath $versionDir) {{ Remove-Item -LiteralPath $versionDir -Recurse -Force }}
+    Copy-Item -Path (Join-Path $extractDir '*') -Destination $versionDir -Recurse -Force
+    foreach ($stable in @('iLockLauncher.exe', 'iLockUpdater.exe', 'iLockUpdater.ps1', 'iLockService.exe')) {{
+        Copy-Item -LiteralPath (Join-Path $extractDir $stable) -Destination (Join-Path $installDir $stable) -Force
+    }}
+    $active = @{{ version = $clientVersion; previous = $previousVersion; verified = $true }} | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText($existingActive, $active, (New-Object System.Text.UTF8Encoding($false)))
 
     $bootstrap = @{{ serverUrl = $server; serverUrls = $servers }} | ConvertTo-Json -Compress
     [System.IO.File]::WriteAllText((Join-Path $installDir 'bootstrap.json'), $bootstrap, (New-Object System.Text.UTF8Encoding($false)))
 
     $exePath = Join-Path $installDir $exeName
-    $uiExePath = Join-Path $installDir $uiExeName
+    $agentPath = Join-Path $versionDir $agentName
+    $uiExePath = Join-Path $versionDir $uiExeName
+    $servicePath = Join-Path $installDir 'iLockService.exe'
     $uninstallFile = Join-Path $installDir 'uninstall.ps1'
     [System.IO.File]::WriteAllText($uninstallFile, $uninstallScript, (New-Object System.Text.UTF8Encoding($true)))
     $led = Join-Path $env:WINDIR 'System32\\icacls.exe'
     if (Test-Path $led) {{
         & $led $exePath /grant '*S-1-1-0:(RX)' *> $null
+        & $led $agentPath /grant '*S-1-1-0:(RX)' *> $null
         & $led $uiExePath /grant '*S-1-1-0:(RX)' *> $null
+    }}
+    if ($isAdmin -and (Test-Path -LiteralPath $servicePath)) {{
+        & $servicePath --install *> $null
     }}
 
     # Remove old iLock autostart values from both hives so upgrades (including
@@ -334,7 +375,7 @@ try {{
             $lnk.TargetPath = $exePath
             $lnk.Arguments = '--settings'
             $lnk.WorkingDirectory = $installDir
-            $lnk.IconLocation = $exePath + ',0'
+            $lnk.IconLocation = $uiExePath + ',0'
             $lnk.Description = 'iLock 教室学生端'
             $lnk.Save()
         }}
@@ -360,7 +401,7 @@ try {{
     Set-ItemProperty -Path $uninstallKey -Name 'DisplayVersion' -Value $clientVersion
     Set-ItemProperty -Path $uninstallKey -Name 'Publisher' -Value 'iLock'
     Set-ItemProperty -Path $uninstallKey -Name 'InstallLocation' -Value $installDir
-    Set-ItemProperty -Path $uninstallKey -Name 'DisplayIcon' -Value ($exePath + ',0')
+    Set-ItemProperty -Path $uninstallKey -Name 'DisplayIcon' -Value ($uiExePath + ',0')
     $winPs = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'
     if (-not (Test-Path -LiteralPath $winPs)) {{ $winPs = 'powershell.exe' }}
     Set-ItemProperty -Path $uninstallKey -Name 'UninstallString' -Value ('"' + $winPs + '" -NoProfile -ExecutionPolicy Bypass -File "' + $uninstallFile + '"')
@@ -394,9 +435,13 @@ def create_app(
     db_path: str | Path | None = None,
     http_port: int | None = None,
     discovery_port: int | None = None,
+    install_dir: str | Path | None = None,
 ) -> FastAPI:
     data_dir = Path(data_dir or os.environ.get("ILOCK_DATA_DIR") or DEFAULT_DATA_DIR)
     data_dir.mkdir(parents=True, exist_ok=True)
+    install_dir = Path(
+        install_dir or os.environ.get("ILOCK_INSTALL_ROOT") or data_dir.parent
+    )
     downloads_dir = Path(downloads_dir or os.environ.get("ILOCK_DOWNLOADS_DIR") or DEFAULT_DOWNLOADS_DIR)
     web_dir = Path(web_dir or DEFAULT_WEB_DIR)
     http_port = int(http_port if http_port is not None else os.environ.get("ILOCK_PORT", "8000"))
@@ -422,8 +467,34 @@ def create_app(
     async def ota_event(type_: str, title: str, body: str, severity: str, data: dict) -> None:
         await rt.add_event(type_, title, body, severity, None, data, notify=False)
 
+    async def send_client_update(conn, package: dict[str, Any] | None = None) -> bool:
+        package = package or ota.client_update_info(conn.version or "")
+        if not package:
+            return False
+        token = rt.issue_client_update_token(
+            conn.device_id, str(package["version"]), str(package["sha256"]), int(package["size"]),
+        )
+        return await rt._send(conn, {
+            "type": "update",
+            "version": package["version"],
+            "url": package["url"],
+            "sha256": package["sha256"],
+            "size": package["size"],
+            "token": token,
+        })
+
+    async def broadcast_client_update(_info: dict[str, Any]) -> None:
+        for conn in list(rt.connections.values()):
+            if not conn.client_update:
+                continue
+            try:
+                await send_client_update(conn)
+            except Exception:
+                log.exception("failed to offer update to device %s", conn.device_id)
+
     ota = OtaManager(cfg, data_dir, server_version=__version__,
-                     client_version=current_client_version, event_callback=ota_event)
+                     client_version=current_client_version, event_callback=ota_event,
+                     install_dir=install_dir, client_update_callback=broadcast_client_update)
 
     def discovery_urls() -> list[str]:
         public = str(cfg.get("public_server_url") or "").strip().rstrip("/")
@@ -565,6 +636,7 @@ def create_app(
                 "manifestUrl": str(cfg.get("ota_manifest_url") or ""),
                 "channel": str(cfg.get("ota_channel") or "stable"),
                 "intervalMinutes": int(cfg.get("ota_interval_minutes") or 10),
+                "autoApply": bool(cfg.get("ota_auto_apply", True)),
                 "publicKeyConfigured": bool(str(cfg.get("ota_public_key") or "").strip()),
             },
         }
@@ -1845,6 +1917,27 @@ def create_app(
             raise HTTPException(status_code=400, detail=error or "卸载指令无效")
         return {"ok": True}
 
+    @app.post("/api/client/update/authorize")
+    async def authorize_client_update(body: ClientUpdateAuthorizeBody):
+        """Authorize a privileged silent-update helper.
+
+        The signed update offer travels over the agent's authenticated
+        WebSocket; the local LocalSystem service verifies its device-bound
+        token and expected SHA-256 here before writing Program Files.
+        """
+        device_id = body.deviceId.strip()
+        if not rt.device_credentials_ok(device_id, body.deviceSecret):
+            raise HTTPException(status_code=401, detail="设备凭据无效")
+        row = rt.get_device_row(device_id)
+        if row is None:
+            raise HTTPException(status_code=401, detail="设备凭据无效")
+        if row["disabled"]:
+            raise HTTPException(status_code=403, detail="设备已被管理员禁用")
+        package, error = await rt.authorize_client_update(device_id, body.token, body.version.strip())
+        if package is None:
+            raise HTTPException(status_code=400, detail=error or "更新授权无效")
+        return {"ok": True, **package}
+
     # ------------------------------------------------------ admin config file
     @app.get("/api/config/export")
     async def export_admin_config(session: dict = Depends(require_admin)):
@@ -2170,6 +2263,9 @@ def create_app(
             if body.intervalMinutes != int(cfg.get("ota_interval_minutes") or 10):
                 cfg.set("ota_interval_minutes", body.intervalMinutes)
                 changed.append("intervalMinutes")
+        if body.autoApply is not None and bool(body.autoApply) != bool(cfg.get("ota_auto_apply", True)):
+            cfg.set("ota_auto_apply", bool(body.autoApply))
+            changed.append("autoApply")
         if body.publicKey is not None:
             key = body.publicKey.strip()
             if key:
@@ -2208,6 +2304,31 @@ def create_app(
             raise HTTPException(status_code=exc.status_code, detail=exc.message)
         return {"ok": True, "ota": result}
 
+    @app.post("/api/ota/stage")
+    async def ota_stage(session: dict = Depends(require_admin)):
+        try:
+            result = await ota.stage_server()
+        except OtaError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        return {"ok": True, "ota": result}
+
+    @app.post("/api/ota/apply")
+    async def ota_apply(session: dict = Depends(require_admin)):
+        try:
+            result = await ota.apply_server(session["username"])
+        except OtaError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        await rt.add_event(
+            "server_update_apply",
+            "服务端更新切换已启动",
+            f"管理员 {session['username']} 触发了服务端更新切换，启动器将进行健康检查并在失败时回滚。",
+            "info",
+            None,
+            {"actor": session["username"], "target": "server"},
+            notify=False,
+        )
+        return {"ok": True, "ota": result}
+
     @app.get("/api/updates/client/{version}.zip")
     async def client_update_package(version: str):
         path = ota.current_client_package(version)
@@ -2240,6 +2361,11 @@ def create_app(
                 await ws.close(code=4003)
                 return
             conn = result
+            if conn.client_update:
+                try:
+                    await send_client_update(conn)
+                except Exception:
+                    log.exception("failed to offer initial update to device %s", conn.device_id)
             while True:
                 msg = await ws.receive_json()
                 if not isinstance(msg, dict):

@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import io
 import json
 import os
 import threading
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -59,7 +61,7 @@ def artifact_entry(url: str, data: bytes, version: str) -> dict:
     }
 
 
-def build_manifest(base_url: str, version: str = "0.2.0",
+def build_manifest(base_url: str, version: str = "9.9.9",
                    server_data: bytes = b"server-package",
                    client_data: bytes = b"client-package") -> dict:
     return {
@@ -69,6 +71,17 @@ def build_manifest(base_url: str, version: str = "0.2.0",
         "server": artifact_entry(f"{base_url}/releases/server-{version}.zip", server_data, version),
         "client": artifact_entry(f"{base_url}/releases/client-{version}.zip", client_data, version),
     }
+
+
+def server_zip(version: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("release.json", json.dumps({"version": version, "kind": "server"}))
+        archive.writestr("ilock_server/__init__.py", f'__version__ = "{version}"\n')
+        archive.writestr("ilock_server/__main__.py", "print('ok')\n")
+        archive.writestr("ilock_server/api.py", "def create_app():\n    return None\n")
+        archive.writestr("web/index.html", "<html>ok</html>")
+    return buffer.getvalue()
 
 
 class FakeNetlify:
@@ -148,8 +161,8 @@ def test_manifest_signature_and_validation():
         raw, channel="stable", public_key=public_key,
         manifest_url="https://ilock-test.netlify.app/manifest.json",
     )
-    assert parsed["server"]["version"] == "0.2.0"
-    assert parsed["client"]["version"] == "0.2.0"
+    assert parsed["server"]["version"] == "9.9.9"
+    assert parsed["client"]["version"] == "9.9.9"
 
     # Canonical JSON keeps the signature valid regardless of field order.
     reordered = {key: manifest[key] for key in reversed(list(manifest))}
@@ -188,7 +201,7 @@ def test_manifest_signature_and_validation():
     # Manifest and every artifact must stay on the same HTTPS origin.
     wrong_origin = copy.deepcopy(manifest)
     wrong_origin.pop("signature")
-    wrong_origin["client"]["url"] = "https://evil.example/client-0.2.0.zip"
+    wrong_origin["client"]["url"] = "https://evil.example/client-9.9.9.zip"
     sign_manifest(wrong_origin, seed)
     with pytest.raises(OtaError) as caught:
         validate_manifest(
@@ -220,23 +233,23 @@ def test_ota_check_download_and_lan_package(server):
     )
     headers = login(server)
 
-    server_bytes = b"PK\x03\x04server-package-0.2.0"
-    client_bytes = b"PK\x03\x04client-package-0.2.0"
+    server_bytes = b"PK\x03\x04server-package-9.9.9"
+    client_bytes = b"PK\x03\x04client-package-9.9.9"
     artifacts = {
-        "/releases/server-0.2.0.zip": server_bytes,
-        "/releases/client-0.2.0.zip": client_bytes,
+        "/releases/server-9.9.9.zip": server_bytes,
+        "/releases/client-9.9.9.zip": client_bytes,
     }
     fake = FakeNetlify({}, artifacts)
     try:
         seed = new_seed()
         manifest = sign_manifest(
-            build_manifest(fake.base_url, "0.2.0", server_bytes, client_bytes), seed,
+            build_manifest(fake.base_url, "9.9.9", server_bytes, client_bytes), seed,
         )
         fake.manifest = manifest
 
         status = httpx.get(f"{server.base}/api/ota/status", headers=headers)
         assert status.status_code == 200
-        assert status.json()["ota"]["publicKeyConfigured"] is False
+        assert status.json()["ota"]["publicKeyConfigured"] is True
 
         config = {
             "enabled": False,
@@ -268,7 +281,7 @@ def test_ota_check_download_and_lan_package(server):
         assert r.status_code == 200, r.text
         client_update = r.json()["ota"]["updates"]["client"]
         assert client_update["downloaded"] is True
-        assert client_update["downloadUrl"] == "/api/updates/client/0.2.0.zip"
+        assert client_update["downloadUrl"] == "/api/updates/client/9.9.9.zip"
         # Student machines fetch the verified package from this server, not Netlify.
         package = httpx.get(f"{server.base}{client_update['downloadUrl']}")
         assert package.status_code == 200 and package.content == client_bytes
@@ -276,7 +289,7 @@ def test_ota_check_download_and_lan_package(server):
         r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "server"})
         assert r.status_code == 200, r.text
         assert r.json()["ota"]["updates"]["server"]["downloaded"] is True
-        assert (server.tmp_path / "data" / "updates" / "server-0.2.0.zip").read_bytes() == server_bytes
+        assert (server.tmp_path / "data" / "updates" / "server-9.9.9.zip").read_bytes() == server_bytes
 
         # A manifest signed by an unknown key is rejected and leaves the last
         # good manifest/state in place.
@@ -297,4 +310,227 @@ def test_ota_check_download_and_lan_package(server):
         assert r.status_code == 400
     finally:
         fake.close()
+
+
+def test_client_update_offer_and_authorization(server):
+    from ilock_server.security import hash_password
+    from tests.test_api import Device
+
+    version = "9.9.9"
+    server_bytes = server_zip(version)
+    client_bytes = b"client-package"
+    fake = FakeNetlify({}, {
+        f"/releases/server-{version}.zip": server_bytes,
+        f"/releases/client-{version}.zip": client_bytes,
+    })
+    device = None
+    try:
+        seed = new_seed()
+        fake.manifest = sign_manifest(
+            build_manifest(fake.base_url, version, server_bytes, client_bytes), seed)
+        server.app.state.db.execute("UPDATE admins SET password_hash = ?", (hash_password("admin-pass"),))
+        r = httpx.post(f"{server.base}/api/auth/login",
+                       json={"username": "admin", "password": "admin-pass"})
+        headers = {"Authorization": f"Bearer {r.json()['token']}"}
+        r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
+            "enabled": False,
+            "manifestUrl": f"{fake.base_url}/manifest.json",
+            "channel": "stable",
+            "intervalMinutes": 10,
+            "autoApply": False,
+            "publicKey": public_key_base64(seed),
+        })
+        assert r.status_code == 200, r.text
+        assert httpx.post(f"{server.base}/api/ota/check", headers=headers).status_code == 200
+
+        device = Device(server, machine_id="UPDATE-CAP", extra={"clientUpdate": True})
+        assert httpx.post(f"{server.base}/api/ota/download", headers=headers,
+                          json={"target": "client"}).status_code == 200
+        offer = device.ws.recv_until(lambda m: m["type"] == "update")
+        assert offer["version"] == version
+        assert offer["url"] == f"/api/updates/client/{version}.zip"
+        assert offer["sha256"] == hashlib.sha256(client_bytes).hexdigest()
+        assert offer["size"] == len(client_bytes)
+        assert len(offer["token"]) >= 16
+        package = httpx.get(f"{server.base}/api/updates/client/{version}.zip")
+        assert package.content == client_bytes
+
+        r = httpx.post(f"{server.base}/api/client/update/authorize", json={
+            "deviceId": device.id,
+            "deviceSecret": device.secret,
+            "token": offer["token"],
+            "version": version,
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["sha256"] == hashlib.sha256(client_bytes).hexdigest()
+        assert r.json()["size"] == len(client_bytes)
+        # The token is bound to the device and version.
+        r = httpx.post(f"{server.base}/api/client/update/authorize", json={
+            "deviceId": device.id,
+            "deviceSecret": device.secret,
+            "token": offer["token"],
+            "version": "9.9.8",
+        })
+        assert r.status_code == 400
+        r = httpx.post(f"{server.base}/api/client/update/authorize", json={
+            "deviceId": device.id,
+            "deviceSecret": "wrong",
+            "token": offer["token"],
+            "version": version,
+        })
+        assert r.status_code == 401
+    finally:
+        if device is not None:
+            device.close()
+        fake.close()
+
+
+def test_split_client_artifact_is_verified_and_assembled(server):
+    from ilock_server.security import hash_password
+
+    version = "9.9.9"
+    server_bytes = b"server-package"
+    client_bytes = bytes(range(256)) * 400
+    part1, part2 = client_bytes[:30000], client_bytes[30000:]
+    fake = FakeNetlify({}, {
+        f"/releases/server-{version}.zip": server_bytes,
+        f"/releases/client-{version}.zip.part1": part1,
+        f"/releases/client-{version}.zip.part2": part2,
+    })
+    try:
+        seed = new_seed()
+        manifest = {
+            "schema": 1,
+            "channel": "stable",
+            "publishedAt": "2026-12-22T00:00:00Z",
+            "server": artifact_entry(f"{fake.base_url}/releases/server-{version}.zip", server_bytes, version),
+            "client": {
+                "version": version,
+                "sha256": hashlib.sha256(client_bytes).hexdigest(),
+                "size": len(client_bytes),
+                "parts": [
+                    {
+                        "url": f"{fake.base_url}/releases/client-{version}.zip.part1",
+                        "sha256": hashlib.sha256(part1).hexdigest(),
+                        "size": len(part1),
+                    },
+                    {
+                        "url": f"{fake.base_url}/releases/client-{version}.zip.part2",
+                        "sha256": hashlib.sha256(part2).hexdigest(),
+                        "size": len(part2),
+                    },
+                ],
+            },
+        }
+        fake.manifest = sign_manifest(manifest, seed)
+        server.app.state.db.execute("UPDATE admins SET password_hash = ?", (hash_password("admin-pass"),))
+        r = httpx.post(f"{server.base}/api/auth/login",
+                       json={"username": "admin", "password": "admin-pass"})
+        headers = {"Authorization": f"Bearer {r.json()['token']}"}
+        r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
+            "enabled": False,
+            "manifestUrl": f"{fake.base_url}/manifest.json",
+            "channel": "stable",
+            "intervalMinutes": 10,
+            "publicKey": public_key_base64(seed),
+        })
+        assert r.status_code == 200, r.text
+        assert httpx.post(f"{server.base}/api/ota/check", headers=headers).status_code == 200
+        r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "client"})
+        assert r.status_code == 200, r.text
+        cached = (server.tmp_path / "data" / "updates" / f"client-{version}.zip").read_bytes()
+        assert cached == client_bytes
+        assert not list((server.tmp_path / "data" / "updates").glob("*.part*"))
+        # A modified chunk is rejected and never becomes the cached package.
+        fake.artifacts[f"/releases/client-{version}.zip.part2"] = b"tampered"
+        fake.manifest = sign_manifest(build_manifest(
+            fake.base_url, version, server_bytes, client_bytes), seed)
+        fake.manifest["client"] = manifest["client"]
+        fake.manifest = sign_manifest(fake.manifest, seed)
+        fake.etag = '"ota-parts-etag"'
+        assert httpx.post(f"{server.base}/api/ota/check", headers=headers).status_code == 200
+        # Force a re-download by pointing the cached record at an older version.
+        state = server.app.state.cfg.get("ota_state")
+        state["downloads"]["client"]["version"] = "0.0.1"
+        server.app.state.cfg.set("ota_state", state)
+        r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "client"})
+        assert r.status_code == 502
+        assert (server.tmp_path / "data" / "updates" / f"client-{version}.zip").read_bytes() == client_bytes
+    finally:
+        fake.close()
+
+
+def test_server_package_stage_apply_and_archive_validation(server, tmp_path):
+    from ilock_server.ota import OtaManager, OtaError
+    from ilock_server.security import hash_password
+
+    version = "9.9.9"
+    server_bytes = server_zip(version)
+    client_bytes = b"PK\x03\x04client-package"
+    artifacts = {
+        f"/releases/server-{version}.zip": server_bytes,
+        f"/releases/client-{version}.zip": client_bytes,
+    }
+    install_root = tmp_path
+    (install_root / "active.json").write_text(
+        json.dumps({"version": "0.2.0", "previous": "", "verified": True}), encoding="utf-8")
+    (install_root / "releases").mkdir(exist_ok=True)
+
+    fake = FakeNetlify({}, artifacts)
+    try:
+        seed = new_seed()
+        manifest = sign_manifest(build_manifest(fake.base_url, version, server_bytes, client_bytes), seed)
+        fake.manifest = manifest
+        server.app.state.db.execute("UPDATE admins SET password_hash = ?", (hash_password("admin-pass"),))
+        r = httpx.post(f"{server.base}/api/auth/login",
+                       json={"username": "admin", "password": "admin-pass"})
+        headers = {"Authorization": f"Bearer {r.json()['token']}"}
+        config = {
+            "enabled": False,
+            "manifestUrl": f"{fake.base_url}/manifest.json",
+            "channel": "stable",
+            "intervalMinutes": 10,
+            "autoApply": False,
+            "publicKey": public_key_base64(seed),
+        }
+        r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json=config)
+        assert r.status_code == 200, r.text
+        assert r.json()["ota"]["autoApply"] is False
+        assert httpx.post(f"{server.base}/api/ota/check", headers=headers).status_code == 200
+        r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "server"})
+        assert r.status_code == 200, r.text
+        status = r.json()["ota"]
+        assert status["launcher"]["available"] is True
+        assert status["updates"]["server"]["downloaded"] is True
+        assert status["updates"]["server"]["applyAvailable"] is True
+
+        r = httpx.post(f"{server.base}/api/ota/stage", headers=headers)
+        assert r.status_code == 200, r.text
+        app = install_root / "releases" / version / "app"
+        assert json.loads((app / "release.json").read_text())["version"] == version
+        assert (app / "ilock_server" / "__main__.py").is_file()
+        assert (install_root / "releases" / version / "installed.json").is_file()
+
+        r = httpx.post(f"{server.base}/api/ota/apply", headers=headers)
+        assert r.status_code == 200, r.text
+        request = json.loads((server.tmp_path / "data" / "update" / "apply.json").read_text())
+        assert request["version"] == version
+        assert request["previous"] == "0.2.0"
+        assert request["sha256"] == hashlib.sha256(server_bytes).hexdigest()
+
+        # A ZIP entry escaping the release directory is rejected before
+        # anything is written to the install root.
+        bad = io.BytesIO()
+        with zipfile.ZipFile(bad, "w") as archive:
+            archive.writestr("release.json", json.dumps({"version": version, "kind": "server"}))
+            archive.writestr("ilock_server/__main__.py", "print('ok')\n")
+            archive.writestr("../escape.txt", "bad")
+        bad_path = tmp_path / "bad.zip"
+        bad_path.write_bytes(bad.getvalue())
+        with pytest.raises(OtaError) as caught:
+            OtaManager._validated_zip_entries(bad_path, version)
+        assert caught.value.code == "invalid_server_package"
+    finally:
+        fake.close()
+
 

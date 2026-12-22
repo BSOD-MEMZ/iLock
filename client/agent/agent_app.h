@@ -51,6 +51,24 @@ class AgentApp {
     nlohmann::json webMonitor = nullptr;
   };
 
+  struct UpdateOffer {
+    bool present = false;
+    bool downloaded = false;
+    std::string version;
+    std::string url;
+    std::string sha256;
+    std::string token;
+    std::string packagePath;
+    long long size = 0;
+    uint64_t retryAtMs = 0;
+  };
+
+  struct UpdateDownloadResult {
+    bool ok = false;
+    std::string error;
+    std::string version;
+  };
+
   struct LockState {
     bool locked = false;
     std::string source = "none";
@@ -143,6 +161,19 @@ class AgentApp {
   void HandleUnlockRequestDecision(const nlohmann::json& msg);
   void HandleRemoteCommand(const nlohmann::json& msg);
   void HandleRemoteUninstall(const std::string& token);
+
+  // Silent client updates
+  void HandleUpdateOffer(const nlohmann::json& msg);
+  void StartUpdateDownload();
+  void OnUpdateDownloadResult(UpdateDownloadResult* result);
+  void MaybeApplyUpdate();
+  bool CanApplyUpdateNow() const;
+  void LoadUpdateResult();
+  void FlushUpdateReport();
+  void QueueUpdateReport(const std::string& state, const std::string& version,
+                         const std::string& error);
+  void WriteAgentStatus();
+
   void StartNetworkWatcher();
   void StopNetworkWatcher();
   void StartDiscovery();
@@ -309,6 +340,11 @@ class AgentApp {
 
   nlohmann::json messages_ = nlohmann::json::array();
   nlohmann::json toasts_ = nlohmann::json::array();
+
+  UpdateOffer update_;
+  bool updateDownloadInFlight_ = false;
+  bool updateApplyStarting_ = false;
+  nlohmann::json pendingUpdateReport_ = nullptr;
 
   UINT taskbarCreatedMessage_ = 0;
   bool remoteUninstallStarted_ = false;

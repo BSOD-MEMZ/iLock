@@ -1,5 +1,7 @@
 ; iLock 学生端安装程序（Inno Setup 6）。
 ; 构建时由 client/scripts/pack.js 传入 PayloadDir / OutputDir / GateScript / AppVersion。
+; 安装布局：versions\<version>\ 存放完整版本，根目录放置稳定启动器、更新器和
+; bootstrap.json / active.json。版本更新只替换 versions 目录与 active.json。
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
@@ -43,7 +45,7 @@ UsePreviousAppDir=no
 OutputDir={#OutputDir}
 OutputBaseFilename=iLockSetup
 SetupIconFile={#IconFile}
-UninstallDisplayIcon={app}\iLockAgent.exe
+UninstallDisplayIcon={app}\versions\{#AppVersion}\iLockClient.exe
 UninstallDisplayName=iLock 学生端
 Compression=lzma2/normal
 SolidCompression=yes
@@ -56,13 +58,36 @@ RestartApplications=no
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
+[InstallDelete]
+; Older installers put the Electron/agent payload directly in {app}. Remove
+; those files after the old service was stopped; the versioned payload lives
+; under versions\{version}.
+Type: files; Name: "{app}\iLockAgent.exe"
+Type: files; Name: "{app}\iLockClient.exe"
+Type: files; Name: "{app}\iLockService.exe"
+Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\*.pak"
+Type: files; Name: "{app}\*.bin"
+Type: files; Name: "{app}\*.dat"
+Type: files; Name: "{app}\LICENSE"
+Type: files; Name: "{app}\LICENSES.chromium.html"
+Type: files; Name: "{app}\version"
+Type: files; Name: "{app}\vk_swiftshader_icd.json"
+Type: filesandordirs; Name: "{app}\resources"
+Type: filesandordirs; Name: "{app}\locales"
+
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{app}\versions\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\iLockLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\iLockUpdater.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\iLockUpdater.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\iLockService.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#OutputDir}\active.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#GateScript}"; DestDir: "{app}"; DestName: "uninstall.ps1"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\iLock 学生端"; Filename: "{app}\iLockAgent.exe"; Parameters: "--settings"; WorkingDir: "{app}"; IconFilename: "{app}\iLockAgent.exe"; Comment: "iLock 学生端"
-Name: "{autodesktop}\iLock 学生端"; Filename: "{app}\iLockAgent.exe"; Parameters: "--settings"; WorkingDir: "{app}"; IconFilename: "{app}\iLockAgent.exe"; Comment: "iLock 学生端"
+Name: "{autoprograms}\iLock 学生端"; Filename: "{app}\iLockLauncher.exe"; Parameters: "--settings"; WorkingDir: "{app}"; IconFilename: "{app}\versions\{#AppVersion}\iLockClient.exe"; Comment: "iLock 学生端"
+Name: "{autodesktop}\iLock 学生端"; Filename: "{app}\iLockLauncher.exe"; Parameters: "--settings"; WorkingDir: "{app}"; IconFilename: "{app}\versions\{#AppVersion}\iLockClient.exe"; Comment: "iLock 学生端"
 
 [Registry]
 ; Remove launch entries and the uninstall registration of the old
@@ -75,11 +100,11 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\iLockCl
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\iLockClient"; Flags: deletekey; Check: IsAdminInstallMode
 Root: HKCU; Subkey: "Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\iLockClient"; Flags: deletekey
 Root: HKLM; Subkey: "Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\iLockClient"; Flags: deletekey; Check: IsAdminInstallMode
-Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "iLockAgent"; ValueData: """{app}\iLockAgent.exe"""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "iLockAgent"; ValueData: """{app}\iLockLauncher.exe"""; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\iLockService.exe"; Parameters: "--install"; Flags: runhidden waituntilterminated; Check: IsAdminInstallMode
-Filename: "{app}\iLockAgent.exe"; Flags: nowait skipifsilent runasoriginaluser
+Filename: "{app}\iLockLauncher.exe"; Flags: nowait skipifsilent runasoriginaluser
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{userappdata}\iLockClient"

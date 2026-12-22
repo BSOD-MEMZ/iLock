@@ -9,6 +9,11 @@ from typing import Any
 from .security import hash_password
 
 DEFAULT_UNLOCK_PASSWORD = "123456"
+# Release source for this project's OTA updates. The private signing key lives
+# only on the publisher's machine; fresh servers are prefilled with the public
+# key and manifest URL but stay disabled until an administrator enables OTA.
+DEFAULT_OTA_MANIFEST_URL = "https://xxtsoft.top/support/iLock/manifest.json"
+DEFAULT_OTA_PUBLIC_KEY = "DYAdfeKFbZ6UtRoHPdMejZM2oyOLxVATELQE7BhUUG0="
 
 DEFAULTS: dict[str, Any] = {
     # Stable identity of this server installation. Student agents use it to
@@ -27,10 +32,13 @@ DEFAULTS: dict[str, Any] = {
     # OTA release source (Netlify). Disabled until an administrator configures
     # a manifest URL and the Ed25519 public key that signs it.
     "ota_enabled": False,
-    "ota_manifest_url": "",
+    "ota_manifest_url": DEFAULT_OTA_MANIFEST_URL,
     "ota_channel": "stable",
-    "ota_public_key": "",
+    "ota_public_key": DEFAULT_OTA_PUBLIC_KEY,
     "ota_interval_minutes": 10,
+    # When enabled, OTA downloads the signed packages and applies the server
+    # update (the launcher rolls back on failure). Disable for manual updates.
+    "ota_auto_apply": True,
     "ota_state": {},
     "lock_personalization": False,
     "global_wallpaper": "",

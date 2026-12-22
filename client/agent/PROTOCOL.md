@@ -24,7 +24,7 @@ Everything below is JSON, UTF-8, one object per line (`\n` terminated).
 Push/update events use a top-level `type`:
 
 ```json
-{"type":"info","data":{"version":"0.1.0","serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","connected":true,"deviceId":"…","hostname":"…","username":"…","isDev":false,"locked":true}}
+{"type":"info","data":{"version":"0.2.0","serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","connected":true,"deviceId":"…","hostname":"…","username":"…","isDev":false,"locked":true}}
 {"type":"conn","data":{"state":"connected","connected":true,"serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","error":null}}
 {"type":"lock","data":{"locked":true,"source":"schedule","scheduleName":"晚自习","scheduleEnd":"…","scheduleId":3,"override":null,"overrideUntil":null,"nextChangeAt":"…","nextLocked":false,"licenseNotice":"…","schoolName":"…","lockPersonalization":false,"globalWallpaper":null,"serverConfigSynced":true,"scheduleActive":true}}
 {"type":"config","data":{"unlockEnabled":true,"unlockDurationMinutes":15,"unlockPinLength":6}}
@@ -203,6 +203,36 @@ JPEG-encoded with the requested quality (clamped 20..50) and sent as
 `screen:stop` stops capture. Capture is done inside the agent so a dormant
 Electron is never started by an administrator opening the monitor view.
 
+## Silent update
+
+The hello advertises `clientUpdate: true`. After a student package is verified
+and cached on the server, the server may send:
+
+```json
+{"type":"update","version":"0.2.0","url":"/api/updates/client/0.2.0.zip","sha256":"<64 hex>","size":155465476,"token":"…"}
+```
+
+`url` may be relative to the connected server (or an absolute HTTP(S) URL).
+The agent downloads and verifies the ZIP in the background, then waits until it
+is unlocked and no settings/message/exit-confirmation window or pending RPC is
+active. It starts `iLockUpdater.exe` with the package path, SHA-256, size, the
+device-bound token and its own PID, then exits. The updater uses the privileged
+`iLockService` on per-machine installs (which verifies the token with
+`POST /api/client/update/authorize`) or installs into the per-user directory
+directly, switches `active.json`, starts `iLockLauncher.exe`, and checks that
+the new version reports connected in `agent-status.json` within 90 seconds.
+Otherwise it restores the previous version and writes `update-result.json`.
+
+After the next start the agent sends:
+
+```json
+{"type":"update:status","state":"rolled-back","version":"0.2.0","error":"health_check_failed"}
+```
+
+The server records `failed`/`rolled-back` states as `client_update_failed`
+events. A failed version is remembered locally and the same offer is ignored
+until a newer version is published.
+
 ## Remote uninstall
 
 This agent advertises `info.remoteUninstall: true` in its `hello`. The server
@@ -250,7 +280,7 @@ The server clears the expected-offline state and records `command_failed`.
 - `device.json`: stable `machineId`.
 - `client.log`.
 
-`bootstrap.json` (next to `iLockAgent.exe`) supplies `serverUrl` and/or an
+`bootstrap.json` (in the install root, alongside `active.json`) supplies `serverUrl` and/or an
 ordered `serverUrls` list, plus an optional `deviceName`. The agent tries the
 addresses in order; an address that fails is skipped immediately and the retry
 backoff only starts after every address failed. All addresses are expected to

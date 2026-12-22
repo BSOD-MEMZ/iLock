@@ -440,7 +440,8 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
     }
   }
   Log::Info(std::string("iLockAgent ") + kAgentVersion + " starting; exeDir=" +
-            WideToUtf8(paths_.exeDir.wstring()));
+            WideToUtf8(paths_.exeDir.wstring()) + " installDir=" +
+            WideToUtf8(paths_.installDir.wstring()));
   host_ = GetHostInfo();
   windowsVersion_ = WindowsVersionString();
 
@@ -485,12 +486,13 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   state_.erase("enrollmentKey");
 
   machineId_ = Config::GetOrCreateMachineId(paths_.dataDir);
-  BootstrapConfig boot = Config::ReadBootstrap(paths_.exeDir);
+  BootstrapConfig boot = Config::ReadBootstrap(paths_.installDir);
   ResolveLaunchConfig(boot);
   initialDiscoveryPending_ = serverUrls_.empty();
   LoadScheduleCache();
   LoadLocalUnlock();
   LoadMessageCache();
+  LoadUpdateResult();
   SaveState();
 
   if (!CreateMainWindow(instance)) return false;
@@ -512,6 +514,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   SetTimer(hwnd_, TIMER_LOCK_PERIODIC, 5000, nullptr);
   SetTimer(hwnd_, TIMER_UI_WATCH, 500, nullptr);
   SetTimer(hwnd_, TIMER_DISCOVERY_RETRY, 20000, nullptr);
+  SetTimer(hwnd_, TIMER_UPDATE_APPLY, 15000, nullptr);
   webHistorySinceMs_ = NowMs() - 60000;
   SetTimer(hwnd_, TIMER_WEB_SCAN, 2000, nullptr);
 
@@ -528,6 +531,7 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   }
 
   UpdateLockState();
+  WriteAgentStatus();
   // Repairs a taskbar left hidden by a previous crash; when the agent starts
   // locked, UpdateLockState's OnBecameLocked already hid it.
   if (!lockState_.locked) SetTaskbarHidden(false, true);
@@ -593,6 +597,7 @@ nlohmann::json AgentApp::BuildHelloJson() {
   hello["os"] = windowsVersion_;
   hello["version"] = kAgentVersion;
   hello["messageAck"] = true;
+  hello["clientUpdate"] = true;
   // Every active adapter address (Wi-Fi, Ethernet, VPN/virtual). The server
   // records these for display/diagnostics; device identity is unaffected.
   hello["ips"] = LocalIPv4Addresses();
@@ -777,8 +782,12 @@ void AgentApp::ApplyConnectionState(Connection::State state, const std::string& 
   UpdateTrayStatus();
   if (stateChanged) {
     UpdateLockState();
-    if (state == Connection::State::Connected) FlushAccidentUnlock();
+    if (state == Connection::State::Connected) {
+      FlushAccidentUnlock();
+      FlushUpdateReport();
+    }
   }
+  WriteAgentStatus();
 }
 
 void AgentApp::ReconnectConnection() {
@@ -1034,6 +1043,8 @@ void AgentApp::HandleServerMessage(const nlohmann::json& msg) {
     HandleIncomingMessage(msg);
   } else if (type == "command") {
     HandleRemoteCommand(msg);
+  } else if (type == "update") {
+    HandleUpdateOffer(msg);
   } else if (type == "screen:start") {
     if (streamer_) streamer_->StartFromMessage(msg);
   } else if (type == "screen:stop") {
@@ -1166,8 +1177,8 @@ void AgentApp::HandleRemoteUninstall(const std::string& token) {
   }
 
   if (serviceUnavailable && !SelfUninstall::ServiceIsInstalled() &&
-      SelfUninstall::CanWriteDirectory(paths_.exeDir.wstring())) {
-    if (SelfUninstall::SpawnUserCleanup(paths_.exeDir.wstring(), error)) {
+      SelfUninstall::CanWriteDirectory(paths_.installDir.wstring())) {
+    if (SelfUninstall::SpawnUserCleanup(paths_.installDir.wstring(), error)) {
       Log::Info("remote uninstall: user cleanup helper started");
       RequestQuit(true);
       return;
@@ -1692,6 +1703,16 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       SetTimer(hwnd_, TIMER_WEB_SCAN, 10000, nullptr);
       StartWebScan();
       break;
+    case TIMER_UPDATE_APPLY:
+      if (update_.present) {
+        if (!update_.downloaded && !updateDownloadInFlight_ &&
+            (update_.retryAtMs == 0 || NowMs() >= static_cast<int64_t>(update_.retryAtMs))) {
+          StartUpdateDownload();
+        } else if (update_.downloaded) {
+          MaybeApplyUpdate();
+        }
+      }
+      break;
     default:
       break;
   }
@@ -1820,6 +1841,12 @@ LRESULT AgentApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
   if (msg == WM_APP_WEB_SCAN_RESULT) {
     auto* result = reinterpret_cast<WebMonitor::ScanResult*>(lParam);
     OnWebScanResult(result);
+    return 0;
+  }
+  if (msg == WM_APP_UPDATE_DOWNLOAD_RESULT) {
+    auto* result = reinterpret_cast<UpdateDownloadResult*>(lParam);
+    if (!quitting_) OnUpdateDownloadResult(result);
+    else delete result;
     return 0;
   }
   if (msg == WM_APP_NETWORK_CHANGED) {

@@ -70,6 +70,8 @@ $sources = @(
   'main.cpp',
   'agent_app.cpp',
   'agent_app_ui.cpp',
+  'agent_update.cpp',
+  'update_client.cpp',
   'connection.cpp',
   'discovery.cpp',
   'self_uninstall.cpp',
@@ -119,7 +121,7 @@ $link = @(
 ) + $objects + @(
   '-o', $exe,
   '-lwinhttp', '-lws2_32', '-liphlpapi', '-lshell32', '-luser32', '-lgdiplus', '-lgdi32',
-  '-lole32', '-loleaut32', '-luuid', '-ladvapi32'
+  '-lole32', '-loleaut32', '-luuid', '-ladvapi32', '-lbcrypt'
 )
 & $cxx @link
 if ($LASTEXITCODE -ne 0) { throw 'Link failed' }

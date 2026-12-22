@@ -26,9 +26,12 @@ through `resources.rc`. `build.ps1 -Clean` removes objects and binaries first.
 
 ## Run
 
-Put `iLockAgent.exe` next to `iLockClient.exe` and `bootstrap.json` (the client
-package root) and start it. A single instance runs per login session; a second
-launch signals the first to open settings via `WM_COPYDATA` and exits.
+Put `iLockAgent.exe` next to `iLockClient.exe` (one version directory). The
+installed layout keeps `bootstrap.json` and `active.json` in the install root:
+`iLockLauncher.exe` starts `versions\<version>\iLockAgent.exe`; when no version
+layout exists the agent treats its own directory as the install root. A single
+instance runs per login session; a second launch signals the first to open
+settings via `WM_COPYDATA` and exits.
 
 Data lives in `%APPDATA%\iLockClient`:
 
@@ -41,8 +44,12 @@ Data lives in `%APPDATA%\iLockClient`:
   and `keepFocus` for the tray.
 - `device.json` — persistent `machineId`.
 - `client.log` — append-only log.
+- `agent-status.json` — latest version, connection and lock state (read by
+  `iLockUpdater.exe` during the 90-second post-update health check).
+- `updates/client-<version>.zip` — verified downloaded package awaiting apply.
+- `update-result.json` — updater result consumed on the next agent start.
 
-`bootstrap.json` is read (UTF-8 BOM tolerated) from the executable directory and
+`bootstrap.json` is read (UTF-8 BOM tolerated) from the install root and
 supplies `serverUrl` and/or an ordered `serverUrls` list (plus optional
 `deviceName`; the installer wizard writes this and it replaces the saved
 `state.json` name). A legacy `enrollmentKey` is ignored; devices register
@@ -72,6 +79,12 @@ is no longer read.
   `iLockService`, the `--uninstall-cleanup` temporary helper for per-user
   installs, and the shared recursive cleanup used by both the agent and the
   privileged service.
+- `agent_update.*` / `update_client.*` — silent-update offers, background
+  WinHTTP download, size and SHA-256 verification, safe-apply timing (only when
+  unlocked and no settings/message/confirm window is open), and handing off to
+  `iLockUpdater.exe`. The updater switches versions, checks that the new agent
+  reconnects, and rolls back on failure; failed versions are reported to the
+  server and not retried automatically.
 - `connection.*` — WinHTTP WebSocket client. One receiver thread uses blocking
   `WinHttpWebSocketReceive`; a sender thread serializes `WinHttpWebSocketSend`;
   a monitor thread sends the 15 s heartbeat, aborts a silent link after 45 s

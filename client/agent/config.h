@@ -21,6 +21,9 @@ namespace Config {
 
 struct Paths {
   std::filesystem::path exeDir;
+  // Root of the versioned installation (the directory containing active.json
+  // and versions\); equals exeDir for legacy/portable layouts.
+  std::filesystem::path installDir;
   std::filesystem::path dataDir;
   std::filesystem::path bootstrapFile;
   std::filesystem::path stateFile;

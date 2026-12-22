@@ -1,13 +1,14 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  Builds iLockServerSetup.exe: portable Python runtime + server source +
-  iLockServerService (auto-start Windows service) + web-panel shortcut.
+  Builds iLockServerSetup.exe and iLockServer-<version>.zip: portable Python
+  runtime + versioned server release + iLockServerLauncher (auto-start service).
 
 .DESCRIPTION
   Requires Inno Setup 6 for the installer and the same MinGW toolchain as the
-  student agent for iLockServerService.exe. The server is staged from the
+  student agent for iLockServerLauncher.exe. The server is staged from the
   current .venv, so run `server/start.bat` (or install requirements) first.
+  The versioned ZIP is the artifact referenced by the OTA manifest.
 #>
 param(
   [switch]$SkipServiceBuild,
@@ -81,12 +82,12 @@ if (-not $versionMatch.Success) { throw 'Could not read ilock_server.__version__
 $version = $versionMatch.Groups[1].Value
 
 $serviceDir = Join-Path $root 'service'
-$serviceExe = Join-Path $serviceDir 'bin\iLockServerService.exe'
+$serviceExe = Join-Path $serviceDir 'bin\iLockServerLauncher.exe'
 if (-not $SkipServiceBuild) {
   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $serviceDir 'build.ps1')
-  if ($LASTEXITCODE -ne 0) { throw 'iLockServerService build failed' }
+  if ($LASTEXITCODE -ne 0) { throw 'iLockServerLauncher build failed' }
 }
-if (-not (Test-Path $serviceExe)) { throw "Missing service binary: $serviceExe" }
+if (-not (Test-Path $serviceExe)) { throw "Missing launcher binary: $serviceExe" }
 
 $venvPython = Join-Path $root '.venv\Scripts\python.exe'
 if (-not (Test-Path $venvPython)) {
@@ -97,7 +98,8 @@ if (-not (Test-Path (Join-Path $basePython 'python.exe'))) { throw "Base Python 
 
 $dist = Join-Path $root 'dist'
 $payload = Join-Path $dist 'iLockServer'
-$appDir = Join-Path $payload 'app'
+$releaseDir = Join-Path $payload "releases\$version"
+$appDir = Join-Path $releaseDir 'app'
 $runtimeDir = Join-Path $payload 'runtime'
 if (Test-Path $payload) { Remove-Item -LiteralPath $payload -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $appDir, $runtimeDir, (Join-Path $payload 'data\downloads') | Out-Null
@@ -108,9 +110,12 @@ Write-Host "Staging iLock server $version into $payload"
 Copy-DirectoryFiltered (Join-Path $root 'ilock_server') (Join-Path $appDir 'ilock_server') @('__pycache__')
 Copy-DirectoryFiltered (Join-Path $root 'web') (Join-Path $appDir 'web') @('__pycache__')
 if (Test-Path (Join-Path $root 'run.py')) { Copy-Item -LiteralPath (Join-Path $root 'run.py') -Destination $appDir }
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$releaseMeta = (@{ version = $version; kind = 'server' } | ConvertTo-Json)
+[System.IO.File]::WriteAllText((Join-Path $appDir 'release.json'), $releaseMeta, $utf8)
 
-# Service wrapper and installer icon.
-Copy-Item -LiteralPath $serviceExe -Destination (Join-Path $payload 'iLockServerService.exe')
+# Stable launcher (Windows service) and installer icon.
+Copy-Item -LiteralPath $serviceExe -Destination (Join-Path $payload 'iLockServerLauncher.exe')
 $icon = Join-Path $root '..\client\src\renderer\icon.ico'
 if (Test-Path $icon) { Copy-Item -LiteralPath $icon -Destination (Join-Path $payload 'iLock.ico') }
 
@@ -163,7 +168,32 @@ if (-not $SkipRuntimeSmokeTest) {
   }
 }
 
-Sign-Artifact (Join-Path $payload 'iLockServerService.exe')
+# Versioned release ZIP used by OTA. It contains release.json and the app at
+# the root; the launcher extracts the same layout into releases\<version>\app.
+$zip = Join-Path $dist "iLockServer-$version.zip"
+if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory(
+  $appDir, $zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+if (-not (Test-Path $zip)) { throw "Server release ZIP was not produced: $zip" }
+$zipInfo = Get-Item -LiteralPath $zip
+$zipSha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+$installedMeta = (@{
+  version = $version
+  sha256 = $zipSha
+  stagedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+} | ConvertTo-Json)
+[System.IO.File]::WriteAllText((Join-Path $releaseDir 'installed.json'), $installedMeta, $utf8)
+$activeMeta = (@{
+  version = $version
+  previous = ''
+  sha256 = ''
+  verified = $true
+  updatedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+} | ConvertTo-Json)
+[System.IO.File]::WriteAllText((Join-Path $payload 'active.json'), $activeMeta, $utf8)
+
+Sign-Artifact (Join-Path $payload 'iLockServerLauncher.exe')
 
 $iscc = $env:ILOCK_ISCC
 if (-not $iscc -or -not (Test-Path $iscc)) {
@@ -187,3 +217,4 @@ Sign-Artifact $setup
 
 $info = Get-Item -LiteralPath $setup
 Write-Host ("Built {0} ({1:N1} MB)" -f $info.FullName, ($info.Length / 1MB))
+Write-Host ("Built {0} ({1:N1} MB, sha256={2})" -f $zipInfo.FullName, ($zipInfo.Length / 1MB), $zipSha)

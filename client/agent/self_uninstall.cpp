@@ -255,13 +255,16 @@ bool SpawnUserCleanup(const std::wstring& installDir, std::string& error) {
 
 int RunCleanupMode(const std::wstring& installDir) {
   if (installDir.empty()) return 2;
+  // `installDir` is the installation root, not the per-version agent folder.
   wchar_t full[MAX_PATH * 4] = {0};
   if (GetFullPathNameW(installDir.c_str(), _countof(full), full, nullptr) == 0) return 2;
   const std::filesystem::path target(full);
   std::error_code ec;
   if (!std::filesystem::is_directory(target, ec)) return 2;
   if (!std::filesystem::exists(target / L"iLockAgent.exe", ec) &&
-      !std::filesystem::exists(target / L"iLockClient.exe", ec)) {
+      !std::filesystem::exists(target / L"iLockClient.exe", ec) &&
+      !std::filesystem::exists(target / L"iLockLauncher.exe", ec) &&
+      !std::filesystem::is_directory(target / L"versions", ec)) {
     return 2;
   }
   if (!CanWriteDirectory(target.wstring())) return 2;

@@ -182,7 +182,7 @@ async function main() {
       }
     }
     client = new UiClient(socket);
-    client.send({ type: 'ui-hello', version: '0.1.0' });
+    client.send({ type: 'ui-hello', version: '0.2.0' });
 
     // 1. Snapshot order is part of the protocol contract.
     const expectedOrder = ['info', 'conn', 'lock', 'config', 'prefs', 'messages', 'toasts'];
@@ -196,7 +196,7 @@ async function main() {
     const conn = snapshots[1].data;
     const lock = snapshots[2].data;
     const config = snapshots[3].data;
-    assert(info.version === '0.1.0', 'info.version');
+    assert(info.version === '0.2.0', 'info.version');
     assert(info.connected === false, 'info.connected');
     assert(info.isDev === false, 'info.isDev');
     assert(info.locked === false, 'info.locked');
@@ -321,3 +321,4 @@ main().catch((err) => {
   console.error('FAIL mock_ui:', err && err.stack ? err.stack : err);
   process.exitCode = 1;
 });
+

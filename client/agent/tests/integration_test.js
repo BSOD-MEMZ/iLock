@@ -229,7 +229,7 @@ async function main() {
     const conn1 = await waitConnection(1, 5000);
     const helloEntry = await waitServer((e) => e.conn === conn1 && e.msg.type === 'hello', 5000, 'hello');
     const hello = helloEntry.msg;
-    assert(hello.version === '0.1.0', 'hello.version');
+    assert(hello.version === '0.2.0', 'hello.version');
     assert(hello.deviceId === '', 'fresh hello.deviceId');
     assert(hello.secret === '', 'fresh hello.secret');
     assert(typeof hello.machineId === 'string' && hello.machineId.length > 0, 'hello.machineId');
@@ -299,7 +299,7 @@ async function main() {
       }
     }
     ui = new UiClient(socket);
-    ui.send({ type: 'ui-hello', version: '0.1.0' });
+    ui.send({ type: 'ui-hello', version: '0.2.0' });
     const order = ['info', 'conn', 'lock', 'config', 'prefs', 'messages', 'toasts'];
     for (const type of order) {
       const msg = await ui.readNext(4000);
@@ -565,3 +565,4 @@ main().catch((err) => {
   console.error('FAIL integration:', err && err.stack ? err.stack : err);
   process.exitCode = 1;
 });
+

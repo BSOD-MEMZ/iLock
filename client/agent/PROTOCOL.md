@@ -298,3 +298,21 @@ server-issued `deviceId`/`deviceSecret` (or `machineId` for re-enrollment), so
 an IP change does not create or lose a device. While connected, an adapter
 change makes the agent send `{"type":"ips","ips":["…"]}` and the server updates
 the device record.
+
+## Website alerts
+
+While connected, the agent scans every 10 s only when the server's pushed
+`config.webMonitor` has `enabled: true` and at least one pattern. Sources are
+Chromium-family `History` databases, Firefox `places.sqlite`, the Windows DNS
+client cache and the foreground window title. Only matching hosts are reported:
+
+```json
+{"type":"web:report","items":[
+  {"host":"example.com","url":"https://example.com/…","title":"…","source":"history","pattern":"example.com","ts":"2026-…Z"}
+]}
+```
+
+`source` is `history`, `dns` or `window`; `pattern` is the matching rule. The
+agent suppresses the same host for 30 minutes, and the server additionally
+deduplicates per device/host/source for 10 minutes and creates a `web_alert`
+event. Nothing is reported while disconnected or when monitoring is disabled.

@@ -31,6 +31,7 @@ VersionInfoDescription=iLock 学生端安装程序
 VersionInfoVersion={#AppVersion}.0
 DefaultDirName={autopf}\iLockClient
 DefaultGroupName=iLock 学生端
+LicenseFile=..\..\EULA.txt
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableWelcomePage=yes

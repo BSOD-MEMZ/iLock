@@ -33,10 +33,11 @@ VersionInfoDescription=iLock 管理端安装程序
 VersionInfoVersion={#AppVersion}.0
 DefaultDirName={autopf}\iLockServer
 DefaultGroupName=iLock 管理端
-DisableDirPage=yes
+LicenseFile=..\..\EULA.txt
+DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
-DisableReadyPage=yes
+DisableReadyPage=no
 PrivilegesRequired=admin
 UsePreviousAppDir=yes
 OutputDir={#OutputDir}
@@ -62,9 +63,12 @@ Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{app}\data"; Permissions: users-modify
 Name: "{app}\data\downloads"; Permissions: users-modify
 
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
+
 [Icons]
 Name: "{group}\iLock 管理面板"; Filename: "http://127.0.0.1:{#AppPort}/"; IconFilename: "{app}\iLock.ico"; Comment: "打开 iLock 管理面板"
-Name: "{autodesktop}\iLock 管理面板"; Filename: "http://127.0.0.1:{#AppPort}/"; IconFilename: "{app}\iLock.ico"; Comment: "打开 iLock 管理面板"
+Name: "{autodesktop}\iLock 管理面板"; Filename: "http://127.0.0.1:{#AppPort}/"; IconFilename: "{app}\iLock.ico"; Comment: "打开 iLock 管理面板"; Tasks: desktopicon
 
 [Run]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""iLock Server Panel (TCP {#AppPort})"""; Flags: runhidden waituntilterminated

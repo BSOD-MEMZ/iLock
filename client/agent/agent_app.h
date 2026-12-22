@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 #include <nlohmann/json.hpp>
 
@@ -23,6 +24,7 @@
 #include "tray.h"
 #include "ui_ipc.h"
 #include "ui_process.h"
+#include "webmonitor.h"
 
 // Central coordinator. All mutable application state is touched only from the
 // window's message-loop thread; worker threads communicate through PostMessage.
@@ -158,6 +160,8 @@ class AgentApp {
   void ReportStateIfChanged();
   void OnReportTimer();
   void OnReportRetryTimer();
+  void StartWebScan();
+  void OnWebScanResult(WebMonitor::ScanResult* result);
   void OnBecameLocked();
   void OnBecameUnlocked();
   bool LocalUnlockActive(int64_t now) const;
@@ -258,6 +262,12 @@ class AgentApp {
   bool lastReportedKnown_ = false;
   bool lastReportedLocked_ = false;
   std::string lastReportedReason_;
+
+  // Website alerts: one scan at a time, with a per-host report throttle so a
+  // persistent window title/DNS entry cannot spam the server.
+  std::atomic<bool> webScanRunning_{false};
+  int64_t webHistorySinceMs_ = 0;
+  std::unordered_map<std::string, int64_t> webReportSeen_;
 
   Connection::State connState_ = Connection::State::Disconnected;
   std::string connError_;

@@ -108,6 +108,24 @@ std::vector<std::string> LocalIPv4Addresses() {
   return result;
 }
 
+std::vector<std::string> WebPatternsFromConfig(const nlohmann::json& web) {
+  std::vector<std::string> patterns;
+  if (!web.is_object()) return patterns;
+  const auto it = web.find("patterns");
+  if (it == web.end() || !it->is_array()) return patterns;
+  for (const auto& item : *it) {
+    if (!item.is_string()) continue;
+    const std::string pattern = WebMonitor::NormalizePattern(item.get<std::string>());
+    if (!pattern.empty()) patterns.push_back(pattern);
+  }
+  return patterns;
+}
+
+bool WebMonitorEnabled(const nlohmann::json& web) {
+  if (!web.is_object()) return false;
+  return ju::Bool(web, "enabled", true);
+}
+
 }  // namespace
 
 AgentApp::AgentApp() = default;
@@ -494,6 +512,8 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   SetTimer(hwnd_, TIMER_LOCK_PERIODIC, 5000, nullptr);
   SetTimer(hwnd_, TIMER_UI_WATCH, 500, nullptr);
   SetTimer(hwnd_, TIMER_DISCOVERY_RETRY, 20000, nullptr);
+  webHistorySinceMs_ = NowMs() - 60000;
+  SetTimer(hwnd_, TIMER_WEB_SCAN, 2000, nullptr);
 
   if (serverUrls_.empty()) {
     connState_ = Connection::State::Disconnected;
@@ -963,6 +983,8 @@ void AgentApp::ApplyServerConfig(const nlohmann::json& cfg, bool updateLock) {
   SaveState();
   PushConfig();
   if (updateLock) UpdateLockState();
+  // Apply new site rules immediately instead of waiting for the next tick.
+  StartWebScan();
 }
 
 void AgentApp::ApplyServerLockState(const nlohmann::json& state, bool updateLock) {
@@ -1444,6 +1466,71 @@ void AgentApp::OnReportRetryTimer() {
   }
 }
 
+void AgentApp::StartWebScan() {
+  if (quitting_ || webScanRunning_.load()) return;
+  const std::vector<std::string> patterns = WebPatternsFromConfig(serverConfig_.webMonitor);
+  if (!WebMonitorEnabled(serverConfig_.webMonitor) || patterns.empty() || !IsConnectedNow()) {
+    // Drop the look-back while the monitor is off or offline so enabling it
+    // later cannot surface old browsing as a new alert.
+    webHistorySinceMs_ = NowMs() - 5000;
+    return;
+  }
+  const int64_t since = webHistorySinceMs_ > 0 ? webHistorySinceMs_ : (NowMs() - 60000);
+  if (webScanRunning_.exchange(true)) return;
+  const HWND target = hwnd_;
+  try {
+    std::thread([target, patterns, since]() {
+      auto* result = new WebMonitor::ScanResult(WebMonitor::Scan(patterns, since));
+      if (!PostMessageW(target, WM_APP_WEB_SCAN_RESULT, 0, reinterpret_cast<LPARAM>(result))) {
+        delete result;
+      }
+    }).detach();
+  } catch (...) {
+    webScanRunning_.store(false);
+  }
+}
+
+void AgentApp::OnWebScanResult(WebMonitor::ScanResult* result) {
+  webScanRunning_.store(false);
+  if (result == nullptr) return;
+  if (!quitting_ && IsConnectedNow() && connection_ &&
+      WebMonitorEnabled(serverConfig_.webMonitor)) {
+    const std::vector<std::string> patterns = WebPatternsFromConfig(serverConfig_.webMonitor);
+    if (!patterns.empty()) {
+      const int64_t now = NowMs();
+      for (auto it = webReportSeen_.begin(); it != webReportSeen_.end();) {
+        if (now - it->second > 30 * 60 * 1000LL) {
+          it = webReportSeen_.erase(it);
+        } else {
+          ++it;
+        }
+      }
+      nlohmann::json items = nlohmann::json::array();
+      for (const WebMonitor::Item& item : result->items) {
+        if (items.size() >= 50) break;
+        const std::string host = WebMonitor::NormalizeHost(item.host);
+        if (host.empty()) continue;
+        const std::string matched = WebMonitor::MatchHost(host, patterns);
+        if (matched.empty()) continue;
+        if (!webReportSeen_.emplace(host, now).second) continue;
+        nlohmann::json entry = nlohmann::json::object();
+        entry["host"] = host;
+        entry["url"] = item.url;
+        entry["title"] = item.title;
+        entry["source"] = item.source;
+        entry["pattern"] = matched;
+        entry["ts"] = IsoFromMs(item.tsMs > 0 ? item.tsMs : now);
+        items.push_back(std::move(entry));
+      }
+      if (!items.empty()) {
+        connection_->send(nlohmann::json{{"type", "web:report"}, {"items", items}});
+      }
+    }
+  }
+  webHistorySinceMs_ = result->startedAtMs - 3000;
+  delete result;
+}
+
 void AgentApp::OnBecameLocked() {
   SetTaskbarHidden(true);
   CancelUiExitTimers();
@@ -1601,6 +1688,10 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
     case TIMER_DISCOVERY_RETRY:
       if (connState_ != Connection::State::Connected) StartDiscovery();
       break;
+    case TIMER_WEB_SCAN:
+      SetTimer(hwnd_, TIMER_WEB_SCAN, 10000, nullptr);
+      StartWebScan();
+      break;
     default:
       break;
   }
@@ -1724,6 +1815,11 @@ LRESULT AgentApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* servers = reinterpret_cast<std::vector<Discovery::Server>*>(lParam);
     if (!quitting_) OnDiscoveryResult(servers);
     else delete servers;
+    return 0;
+  }
+  if (msg == WM_APP_WEB_SCAN_RESULT) {
+    auto* result = reinterpret_cast<WebMonitor::ScanResult*>(lParam);
+    OnWebScanResult(result);
     return 0;
   }
   if (msg == WM_APP_NETWORK_CHANGED) {

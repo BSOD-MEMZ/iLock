@@ -82,6 +82,7 @@ $sources = @(
   'system_helpers.cpp',
   'ui_ipc.cpp',
   'ui_process.cpp',
+  'webmonitor.cpp',
   'tray.cpp'
 )
 

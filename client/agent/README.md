@@ -66,6 +66,8 @@ is no longer read.
   worker threads post messages to it.
 - `discovery.*` — UDP LAN discovery, reply validation and `/api/health`
   instance-id verification.
+- `webmonitor.*` — browser history / DNS cache / foreground-title scan,
+  host-rule matching and per-host throttling for the website alerts.
 - `self_uninstall.*` / `uninstall_cleanup.*` — remote uninstall forwarding to
   `iLockService`, the `--uninstall-cleanup` temporary helper for per-user
   installs, and the shared recursive cleanup used by both the agent and the
@@ -138,10 +140,12 @@ only while unlocked. Unlock requests carry the optional reason entered by the
 student; an administrator's rejection is pushed to the lock UI as
 `unlock-request:decision`.
 
-Background toast capture and browser/web monitoring are intentionally not part
-of this pass. The `toasts` snapshot/RPCs and the stored `webMonitor` config are
-left in place so those services can be added as periodic workers. Screen capture
-only uses the primary display.
+Background toast capture is intentionally left to the on-demand Electron UI
+process. Website monitoring runs in `webmonitor.*`: every 10 s it reads Chromium
+and Firefox history databases (read-only via the system `winsqlite3.dll`), the
+Windows DNS client cache and the foreground window title, matches hosts against
+the server's `webMonitor.patterns`, and sends `web:report` for matches only.
+Screen capture only uses the primary display.
 
 ## Tests
 
@@ -163,6 +167,8 @@ node tests/unlock_verify_test.js # unlock.verify: read-only server round-trip, t
                                  # disconnect and offline errors, no lock/unlock side effects
 node tests/exit_confirm_test.js # security.confirm action:authorize round-trip, wrong
                                 # password rejection, cancel, exit while locked
+node tests/web_monitor_test.js # seeded browser history -> web:report; allowed and
+                               # old visits are not reported
 ```
 
 `tests/wm_close_agent.ps1` posts `WM_CLOSE` to the hidden tray window so the Node

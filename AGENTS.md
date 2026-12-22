@@ -34,6 +34,7 @@
 - 服务端：`cd server; .\.venv\Scripts\python.exe -m pytest`
 - 界面截图：`cd tools/ui; npm run shots -- --only=admin,settings`（需要 Edge 和运行中的服务端）
 - 原生卸载服务编译：`cd client/service; powershell -ExecutionPolicy Bypass -File build.ps1`
+- 管理端服务/安装包：`cd server; powershell -ExecutionPolicy Bypass -File scripts\pack.ps1`（重新编译 `iLockServerService.exe`，生成 `server/dist/iLockServerSetup.exe`，内置便携 Python）
 
 ## 打包交付
 

@@ -34,6 +34,7 @@ from .config import Config
 from .db import Database
 from .discovery import DISCOVERY_PORT, DiscoveryResponder
 from .lock_state import compute_lock
+from .ota import OtaError, OtaManager, validate_manifest_url, validate_public_key
 from .runtime import AdminConn, Runtime
 from .security import hash_password, hash_token, new_token, verify_password
 from .timeutil import get_zone, iso, iso_opt, parse_iso, utcnow
@@ -133,6 +134,18 @@ class ClientUninstallBody(BaseModel):
     deviceId: str = Field(min_length=1, max_length=80)
     deviceSecret: str = Field(min_length=1, max_length=512)
     token: str = Field(min_length=16, max_length=256)
+
+
+class OtaConfigBody(BaseModel):
+    enabled: bool | None = None
+    manifestUrl: str | None = Field(default=None, max_length=500)
+    channel: str | None = Field(default=None, max_length=40)
+    intervalMinutes: int | None = None
+    publicKey: str | None = Field(default=None, max_length=4000)
+
+
+class OtaDownloadBody(BaseModel):
+    target: str = Field(min_length=1, max_length=16)
 
 
 ADMIN_CONFIG_FORMAT = "ilock-admin-config"
@@ -396,6 +409,22 @@ def create_app(
     cfg = Config(db)
     rt = Runtime(db, cfg, data_dir, downloads_dir)
 
+    def current_client_version() -> str:
+        # pack.js publishes the packaged client version next to the student
+        # installer. Older installs fall back to the server version.
+        version_file = downloads_dir / "client-version.txt"
+        try:
+            value = version_file.read_text(encoding="utf-8-sig").strip()
+        except OSError:
+            value = ""
+        return value or __version__
+
+    async def ota_event(type_: str, title: str, body: str, severity: str, data: dict) -> None:
+        await rt.add_event(type_, title, body, severity, None, data, notify=False)
+
+    ota = OtaManager(cfg, data_dir, server_version=__version__,
+                     client_version=current_client_version, event_callback=ota_event)
+
     def discovery_urls() -> list[str]:
         public = str(cfg.get("public_server_url") or "").strip().rstrip("/")
         if public:
@@ -422,11 +451,13 @@ def create_app(
     async def lifespan(app: FastAPI):
         _ensure_admin(app)
         await rt.start()
+        await ota.start()
         discovery.start()
         try:
             yield
         finally:
             discovery.stop()
+            await ota.stop()
             await rt.stop()
             db.close()
 
@@ -435,6 +466,7 @@ def create_app(
     app.state.db = db
     app.state.cfg = cfg
     app.state.rt = rt
+    app.state.ota = ota
     app.state.discovery = discovery
     app.state.http_port = http_port
     app.state.web_dir = web_dir
@@ -528,6 +560,13 @@ def create_app(
             "lanAddresses": local_ipv4_addresses(),
             "version": __version__,
             "startedAt": iso(rt.started_at),
+            "ota": {
+                "enabled": bool(cfg.get("ota_enabled")),
+                "manifestUrl": str(cfg.get("ota_manifest_url") or ""),
+                "channel": str(cfg.get("ota_channel") or "stable"),
+                "intervalMinutes": int(cfg.get("ota_interval_minutes") or 10),
+                "publicKeyConfigured": bool(str(cfg.get("ota_public_key") or "").strip()),
+            },
         }
 
     def server_base_url(request: Request | None) -> str:
@@ -1309,6 +1348,7 @@ def create_app(
             "settings": settings_public(request),
             "blocklist": blocklist_public(),
             "enrollment": enrollment_public(request),
+            "ota": ota.status(),
             "events": events,
             "unlockRequests": rt.pending_unlock_requests(),
             "unreadCount": int(unread["c"]) if unread else 0,
@@ -2090,6 +2130,90 @@ def create_app(
         if not zip_path.is_file():
             raise HTTPException(status_code=404, detail="服务器尚未提供学生端安装包")
         return FileResponse(zip_path, media_type="application/zip", filename=CLIENT_ZIP_NAME,
+                            headers={"Cache-Control": "no-store"})
+
+    # ----------------------------------------------------------- OTA / Netlify
+    @app.get("/api/ota/status")
+    async def ota_status(session: dict = Depends(require_admin)):
+        return {"ok": True, "ota": ota.status()}
+
+    @app.put("/api/ota/config")
+    async def ota_config(body: OtaConfigBody, request: Request,
+                         session: dict = Depends(require_admin)):
+        changed: list[str] = []
+        source_changed = False
+        if body.enabled is not None and bool(body.enabled) != bool(cfg.get("ota_enabled")):
+            cfg.set("ota_enabled", bool(body.enabled))
+            changed.append("enabled")
+        if body.manifestUrl is not None:
+            url = body.manifestUrl.strip()
+            if url:
+                try:
+                    validate_manifest_url(url)
+                except OtaError as exc:
+                    raise HTTPException(status_code=400, detail=exc.message)
+            if url != str(cfg.get("ota_manifest_url") or ""):
+                cfg.set("ota_manifest_url", url)
+                changed.append("manifestUrl")
+                source_changed = True
+        if body.channel is not None:
+            channel = body.channel.strip() or "stable"
+            if not re.match(r"^[A-Za-z0-9._-]{1,32}$", channel):
+                raise HTTPException(status_code=400, detail="更新通道格式无效")
+            if channel != str(cfg.get("ota_channel") or ""):
+                cfg.set("ota_channel", channel)
+                changed.append("channel")
+                source_changed = True
+        if body.intervalMinutes is not None:
+            if not 1 <= body.intervalMinutes <= 1440:
+                raise HTTPException(status_code=400, detail="检查间隔需在 1~1440 分钟之间")
+            if body.intervalMinutes != int(cfg.get("ota_interval_minutes") or 10):
+                cfg.set("ota_interval_minutes", body.intervalMinutes)
+                changed.append("intervalMinutes")
+        if body.publicKey is not None:
+            key = body.publicKey.strip()
+            if key:
+                try:
+                    validate_public_key(key)
+                except OtaError as exc:
+                    raise HTTPException(status_code=400, detail=exc.message)
+            if key != str(cfg.get("ota_public_key") or ""):
+                cfg.set("ota_public_key", key)
+                changed.append("publicKey")
+                source_changed = True
+        if source_changed:
+            cfg.set("ota_state", {})
+        if changed:
+            await rt.add_event(
+                "ota_config", "更新设置已更新", "更新项：" + "、".join(changed),
+                "info", None, {"actor": session["username"], "changed": changed}, notify=False,
+            )
+            ota.wake()
+        return {"ok": True, "ota": ota.status(), "settings": settings_public(request),
+                "changed": changed}
+
+    @app.post("/api/ota/check")
+    async def ota_check(session: dict = Depends(require_admin)):
+        try:
+            result = await ota.check()
+        except OtaError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        return {"ok": True, "ota": result}
+
+    @app.post("/api/ota/download")
+    async def ota_download(body: OtaDownloadBody, session: dict = Depends(require_admin)):
+        try:
+            result = await ota.download(body.target)
+        except OtaError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        return {"ok": True, "ota": result}
+
+    @app.get("/api/updates/client/{version}.zip")
+    async def client_update_package(version: str):
+        path = ota.current_client_package(version)
+        if path is None:
+            raise HTTPException(status_code=404, detail="更新包不存在")
+        return FileResponse(path, media_type="application/zip", filename=path.name,
                             headers={"Cache-Control": "no-store"})
 
     # ------------------------------------------------------- client websocket

@@ -206,6 +206,10 @@ async function main() {
   execFileSync("tar.exe", ["-a", "-cf", zipPath, "-C", APP_DIR, "."], { stdio: "inherit" });
   const mb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
   console.log("zip:", zipPath, mb + " MB");
+  // The server reads this next to the download files to know which client
+  // version it currently distributes (OTA update comparisons).
+  const versionFile = path.join(OUT, "client-version.txt");
+  fs.writeFileSync(versionFile, PKG.version + "\n", "utf8");
 
   let setupPath = "";
   if (process.env.ILOCK_SKIP_INSTALLER === "1") {
@@ -238,6 +242,7 @@ async function main() {
     fs.mkdirSync(serverDl, { recursive: true });
     fs.copyFileSync(zipPath, path.join(serverDl, "iLockClient-win32-x64.zip"));
     if (setupPath) fs.copyFileSync(setupPath, path.join(serverDl, "iLockSetup.exe"));
+    fs.copyFileSync(versionFile, path.join(serverDl, "client-version.txt"));
     console.log("published to", serverDl);
   } else {
     console.log("publish skipped (ILOCK_PACK_PUBLISH=0)");

@@ -200,7 +200,10 @@ void AgentApp::ResolveLaunchConfig(const BootstrapConfig& boot) {
     state_["serverUrl"] = "";
     state_["serverUrls"] = nlohmann::json::array();
   }
-  if (!boot.deviceName.empty() && StateString("deviceName").empty()) {
+  // bootstrap.json is written by the installer and is the authoritative place
+  // for the machine name chosen during installation. It may change on upgrade
+  // even when state.json already has an older name.
+  if (!boot.deviceName.empty()) {
     state_["deviceName"] = boot.deviceName;
   }
 }

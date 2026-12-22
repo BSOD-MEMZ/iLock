@@ -7,6 +7,9 @@ server/static/downloads/
 
 # 依赖与构建产物
 server/.venv/
+server/dist/
+server/service/bin/
+server/service/build/
 client/node_modules/
 client/dist/
 client/.pack-stage/

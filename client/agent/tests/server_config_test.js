@@ -145,7 +145,7 @@ async function main() {
   fs.copyFileSync(AGENT, agentExe);
   fs.writeFileSync(statePath, JSON.stringify({
     serverUrl: '', deviceId: 'legacy-device', deviceSecret: 'legacy-secret',
-    enrollmentKey: 'legacy-state-key', deviceName: '', lastScheduleCache: null,
+    enrollmentKey: 'legacy-state-key', deviceName: 'Old Name', lastScheduleCache: null,
     localUnlock: null, unlockedUntil: 0, unknownKeepMe: 'yes',
   }, null, 2));
 
@@ -221,7 +221,8 @@ async function main() {
     assert(snapshots.info.serverUrl === url1, 'bootstrap serverUrl in info snapshot: ' + snapshots.info.serverUrl);
 
     // 1. First hello: bootstrap URL changed from the saved state URL, so the
-    // legacy credentials and keys are gone; the bootstrap deviceName is used.
+    // legacy credentials and keys are gone; the installer-written bootstrap
+    // deviceName replaces the old saved name.
     await waitFor(() => server1.hellos.length >= 1, 6000, 'first hello on server 1');
     const hello1 = server1.hellos[0];
     assert(hello1.deviceId === '', 'first hello clears legacy deviceId: ' + JSON.stringify(hello1));
@@ -247,7 +248,7 @@ async function main() {
     assert(state.lastScheduleCache.schedules.map((x) => x.name).join(',') === '全局,自己的',
       'device-bound schedule filter: ' + JSON.stringify(state.lastScheduleCache.schedules.map((x) => x.name)));
     assert(!Object.prototype.hasOwnProperty.call(state, 'enrollmentKey'), 'legacy state enrollmentKey removed');
-    assert(state.deviceName === 'Bootstrap Name', 'bootstrap deviceName saved');
+    assert(state.deviceName === 'Bootstrap Name', 'bootstrap deviceName overrides the old saved name');
 
     // 2. Invalid URLs are rejected without touching the configured server.
     const bad = await rpc(client, 101, 'connection.set-server', { serverUrl: 'not-a-url' });

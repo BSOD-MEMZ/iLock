@@ -24,6 +24,14 @@ DEFAULTS: dict[str, Any] = {
     "blocklist_updated_at": "",
     "public_server_url": "",
     "school_name": "iLock 课堂",
+    # OTA release source (Netlify). Disabled until an administrator configures
+    # a manifest URL and the Ed25519 public key that signs it.
+    "ota_enabled": False,
+    "ota_manifest_url": "",
+    "ota_channel": "stable",
+    "ota_public_key": "",
+    "ota_interval_minutes": 10,
+    "ota_state": {},
     "lock_personalization": False,
     "global_wallpaper": "",
     "global_wallpaper_rev": "",

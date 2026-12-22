@@ -44,7 +44,8 @@ Data lives in `%APPDATA%\iLockClient`:
 
 `bootstrap.json` is read (UTF-8 BOM tolerated) from the executable directory and
 supplies `serverUrl` and/or an ordered `serverUrls` list (plus optional
-`deviceName`). A legacy `enrollmentKey` is ignored; devices register
+`deviceName`; the installer wizard writes this and it replaces the saved
+`state.json` name). A legacy `enrollmentKey` is ignored; devices register
 automatically and no installation key is needed. When no address is configured
 (or the known addresses keep failing), the agent probes the LAN over UDP 47800
 and verifies the announced address with `/api/health`'s instance id; the

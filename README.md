@@ -40,8 +40,10 @@
 | 网站警报 | 服务端维护域名规则并在旧版学生端静默检测浏览器历史、DNS 缓存与窗口标题；命中后上报，**不拦截访问、不提示学生**。当前 C++ 最小客户端首版尚未接入该后台检测，见「已知限制」 |
 | 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常、退出程序、卸载程序等事件记录；`notify` 事件实时 toast 提醒，退出/卸载与解锁申请在页面隐藏时还可通过浏览器桌面通知在 Windows 弹出（需页面保持打开，详见「已知限制」） |
 | 老师消息 | 管理员可向单台/全部学生机发送消息：锁定时进入锁屏通知堆栈，未锁定时弹出独立通知窗；该弹窗**始终置顶**（screen-saver 层），不会被学生当前窗口盖住；离线学生机的消息由服务端排队，上线后立即补发，学生端也会持久化最近 50 条 |
-| 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 / 用户数据 分页 |
-| 学生端安装 | 管理面板提供单文件安装程序 `iLockSetup.exe`（Inno Setup），在学生机运行后自动通过局域网 UDP 发现服务端并加入集控，无需填写 IP 或安装密钥；安装器写入开机自启动、开始菜单、桌面快捷方式与卸载项。旧的 `install.ps1` / `install.cmd` 仍作为兜底保留 |
+| 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 / 更新 / 用户数据 分页 |
+| 学生端安装 | 管理面板提供单文件安装程序 `iLockSetup.exe`（Inno Setup），欢迎页可填写机器名称和服务器 IP（IP 留空则通过局域网 UDP 自动发现），随后写入 `bootstrap.json` 并加入集控；安装器写入开机自启动、开始菜单、桌面快捷方式与卸载项。旧的 `install.ps1` / `install.cmd` 仍作为全自动兜底保留 |
+| 管理端安装 | `server/scripts/pack.ps1` 生成 `iLockServerSetup.exe`（Inno Setup）：内置便携 Python 与 iLock 服务端，注册 LocalSystem 的 `iLockServer` 开机自启服务，创建桌面/开始菜单「iLock 管理面板」快捷方式（`http://127.0.0.1:8000/`），并放行 TCP 8000 / UDP 47800 防火墙端口 |
+| 版本更新（OTA） | 「系统设置 → 更新」可配置 Netlify 更新清单地址、通道、检查间隔与 Ed25519 发布公钥；服务端验证清单签名后下载并校验服务端/学生端包到 `data/updates`，已有校验通过的学生端包通过局域网 `/api/updates/client/<version>.zip` 分发。**尚未实现**服务端自动切换/回滚和学生端静默更新器 |
 | 远程卸载 | 管理端可在设备侧栏、设备详情或批量栏对在线学生机执行「卸载学生端」。按机器安装的客户端由 LocalSystem 的 `iLockService` 验证服务器一次性授权后清理并调用 Inno 卸载器；按用户安装的客户端由代理启动当前用户清理器。程序、服务、开机启动、快捷方式、卸载项与本机数据都会被清理，离线设备不会执行 |
 | 退出与卸载保护 | 学生右键托盘「退出 iLock」或从控制面板卸载时，必须输入当前锁屏密码；即使密码正确并执行了操作，管理员仍会收到不可忽略的 `client_exit` / `client_uninstall` 通知（实时 toast、未读徽标、通知中心，页面隐藏时还尝试系统桌面通知） |
 | 首次使用向导 | 管理端首次登录自动打开全屏使用向导（之后可从右上角用户菜单「使用向导」重看）；欢迎页沿用 PixelMusic 的 Compose SetupScreen 布局语言（标题/测试版胶囊、双层动态正弦波和随步骤形变旋转的扩展 FAB 底栏），插画为 iLock 原创的「教师控制台锁定学生机」矢量场景；向导含「导入用户数据」页（对照 PixelMusic 的备份恢复页），之后用逐步卡片教老师安装学生端、设置解锁密码、新建计划和日常使用 |
@@ -62,13 +64,17 @@ ilock/
 │  │  ├─ lock_state.py         手动覆盖 + 计划 → 最终锁定状态
 │  │  ├─ blocklist.py          域名规则规范化与匹配
 │  │  ├─ discovery.py          局域网 UDP 发现应答（47800）与服务端实例 ID
+│  │  ├─ ota.py                Netlify 更新清单校验/下载缓存、Ed25519 验签
 │  │  ├─ uninstall.ps1         密码校验 + 通知服务端的卸载脚本（含 -GateOnly 模式）
 │  │  ├─ config.py / db.py     设置与 SQLite 封装
 │  │  ├─ security.py           密码哈希（PBKDF2）、令牌
 │  │  └─ __main__.py           启动入口（python -m ilock_server）
 │  ├─ web/                     管理面板（原生 HTML/CSS/JS，无构建步骤）
 │  ├─ static/downloads/        放置学生端 zip 与 iLockSetup.exe（由 client/scripts/pack.js 生成）
-│  ├─ tests/                   pytest 测试（计划、锁状态、API 与 WebSocket 集成）
+│  ├─ installer/ilock-server.iss 管理端 Inno 安装器（开机服务、管理面板快捷方式）
+│  ├─ service/                 iLockServerService.exe：LocalSystem 服务端守护服务
+│  ├─ scripts/pack.ps1         生成便携 Python 包与 dist/iLockServerSetup.exe
+│  ├─ tests/                   pytest 测试（计划、锁状态、API 与 WebSocket 集成、OTA）
 │  ├─ requirements.txt
 │  ├─ start.bat                一键启动（创建 venv 并启动）
 │  └─ run.py
@@ -84,7 +90,7 @@ ilock/
 │  ├─ tests/                   node --test 单元测试
 │  ├─ scripts/pack.js          构建原生代理 + 离线打包（生成 zip 与安装器并发布到服务端）
 │  └─ package.json
-└─ tools/                      应用图标母版与生成脚本（tools/icons）、壁纸母版（tools/wallpaper）、Material Web / Compose M3E 离线构建（tools/m3e）、UI 截图验证脚本（tools/ui，开发用）
+└─ tools/                      应用图标母版与生成脚本（tools/icons）、壁纸母版（tools/wallpaper）、Material Web / Compose M3E 离线构建（tools/m3e）、UI 截图验证脚本（tools/ui，开发用）、OTA 清单签名工具（tools/release）
 ```
 
 ## 快速开始
@@ -145,26 +151,47 @@ npm run pack                   # 重新编译代理，生成 dist/、zip 与 iLo
 把 `server/static/downloads/iLockSetup.exe` 与 `iLockClient-win32-x64.zip` 留在服务端即可
 （`npm run pack` 会自动发布两者；也可以直接使用 `client/dist/` 中的产物）。
 
-### 3. 安装到学生机
+### 3. 构建管理端安装程序（服务端）
+
+```powershell
+cd server
+powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
+# -> server/dist/iLockServerSetup.exe
+```
+
+打包需要 Inno Setup 6 与编译学生端代理相同的 MinGW 工具链（用于 `iLockServerService.exe`），并先在 `server/.venv` 中装好 `requirements.txt`。安装包内置便携 Python 运行时与服务端代码，目标电脑不需要安装 Python。
+
+安装程序会：
+
+1. 安装到 `C:\Program Files\iLockServer`，注册并启动 LocalSystem、开机自启的 `iLockServer` 服务（停止/卸载时自动结束其 Python 子进程）；
+2. 创建桌面与开始菜单的「iLock 管理面板」快捷方式，指向 `http://127.0.0.1:8000/`；
+3. 添加入站防火墙规则 TCP 8000（管理面板/学生端 API）与 UDP 47800（局域网发现）；
+4. 把构建时的 `iLockSetup.exe`、`iLockClient-win32-x64.zip` 放到 `data\downloads`，管理面板可直接分发；
+5. 保留 `data\` 下的数据库与下载文件，升级时覆盖程序、卸载时移除服务/程序但保留数据。
+
+支持 Inno Setup 的 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 静默安装。安装完成后首次启动会自动创建管理员（默认账号 `admin`，默认密码 `123456`，请登录后立即修改）。
+
+### 4. 安装到学生机
 
 在**管理面板 → 安装学生端**中下载 `iLockSetup.exe`，拷到学生电脑上运行。
 
 安装器会：
 
-1. 请求一次管理员权限，按机器安装到 `C:\Program Files\iLockClient`（HKLM 开机启动，公共开始菜单/桌面快捷方式）并注册 LocalSystem 的 `iLockService` 卸载服务；加 `/CURRENTUSER` 参数时仅安装到当前用户（`%LOCALAPPDATA%\Programs\iLockClient`，HKCU），不注册服务。
-2. 停止正在运行的 `iLockAgent`/`iLockClient` 并覆盖程序文件，保留 `state.json`、`bootstrap.json` 与设备身份；清理旧脚本安装写入的启动项和卸载项。
-3. 安装完成后启动 `iLockAgent.exe`；`/VERYSILENT` 静默安装不立即启动，下次登录由开机启动项拉起。
-4. 代理通过局域网 UDP 47800 发现服务端，用 `/api/health` 的实例 ID 校验后保存地址并自动登记。无需填写服务器地址或安装密钥；教师机防火墙需允许 UDP 47800。服务端换 IP 后（同一份数据、同一实例 ID）学生机会重新发现。
-5. 从「设置 → 应用」卸载时，卸载器调用 `uninstall.ps1 -GateOnly` 验证当前锁屏密码并经 `POST /api/client/action` 记录 `client_uninstall` 通知，通过后才删除文件、快捷方式、开机启动项和卸载项；取消或验证失败会中止卸载。
+1. 在欢迎页填写**机器名称**和**服务器 IP**：机器名称默认取当前计算机名（升级安装会预填 `bootstrap.json` 中的旧值），服务器 IP 可留空让代理自动发现；写入 `{app}\bootstrap.json`。静默安装可用 `/MACHINENAME=... /SERVERIP=...` 传入。
+2. 请求一次管理员权限，按机器安装到 `C:\Program Files\iLockClient`（HKLM 开机启动，公共开始菜单/桌面快捷方式）并注册 LocalSystem 的 `iLockService` 卸载服务；加 `/CURRENTUSER` 参数时仅安装到当前用户（`%LOCALAPPDATA%\Programs\iLockClient`，HKCU），不注册服务。
+3. 停止正在运行的 `iLockAgent`/`iLockClient` 并覆盖程序文件，保留 `state.json`、`bootstrap.json` 与设备身份；清理旧脚本安装写入的启动项和卸载项。
+4. 安装完成后启动 `iLockAgent.exe`；`/VERYSILENT` 静默安装不立即启动，下次登录由开机启动项拉起。
+5. 代理优先使用安装器写入的服务器 IP；留空时通过局域网 UDP 47800 发现服务端，用 `/api/health` 的实例 ID 校验后保存地址并自动登记。安装密钥不再需要；教师机防火墙需允许 UDP 47800。服务端换 IP 后（同一份数据、同一实例 ID）学生机会重新发现。
+6. 从「设置 → 应用」卸载时，卸载器调用 `uninstall.ps1 -GateOnly` 验证当前锁屏密码并经 `POST /api/client/action` 记录 `client_uninstall` 通知，通过后才删除文件、快捷方式、开机启动项和卸载项；取消或验证失败会中止卸载。
 
-没有管理员权限的机器可用旧的 `install.ps1` / `install.cmd`（管理面板「脚本安装」中仍提供），脚本会把当前局域网地址写入 `bootstrap.json`。`/CURRENTUSER` 与旧脚本的当前用户模式都只对当前 Windows 账户生效。
+没有管理员权限的机器可用旧的 `install.ps1` / `install.cmd`（管理面板「脚本安装」中仍提供）。它们**全程无交互**：自动下载并解压安装包、把当前访问地址（脚本生成的 `serverUrls` 列表）写入 `bootstrap.json`、创建开机启动/快捷方式/卸载项并启动代理；机器名称直接使用 Windows 计算机名，不单独询问。`/CURRENTUSER` 与旧脚本的当前用户模式都只对当前 Windows 账户生效。
 
 不需要安装密钥或人工审核：学生机安装并连接服务器后会自动登记加入集控；之后使用设备密钥重连。管理员可在设备列表中禁用或删除设备；禁用设备无法重新加入。托盘「退出 iLock」同样会打开密码确认窗口；密码正确时服务端会写入 `client_exit` 通知，学生机随即退出（锁定状态下也可以，只要密码正确）。卸载时的密码校验通过 `POST /api/client/action` 使用本机 `state.json` 中的设备凭据完成，不依赖代理正在运行。
 
-### 4. 使用
+### 5. 使用
 
 1. 登录管理面板（默认账号在控制台 / `initial_admin.txt`）。第一次登录会自动进入使用向导：换电脑的话先在「导入用户数据」页选择旧电脑导出的文件，也可以跳过，再按底部大按钮一步步完成安装学生端、设置解锁密码、新建锁屏计划；以后可从右上角头像菜单「使用向导」重新打开。
-2. 在「系统设置」里检查**学生解锁密码**（默认 `123456`，必须为 4~64 位纯数字）和数据时区；在「锁屏与个性化」页可上传全局壁纸、开启「锁定学生个性化功能」；「用户数据」页可导出/导入全量用户数据。系统设置按 基础 / 锁屏与个性化 / 实时画面 / 用户数据 分页；在右上角「用户中心」可修改管理员用户名、头像与登录密码。
+2. 在「系统设置」里检查**学生解锁密码**（默认 `123456`，必须为 4~64 位纯数字）和数据时区；在「锁屏与个性化」页可上传全局壁纸、开启「锁定学生个性化功能」；「用户数据」页可导出/导入全量用户数据。系统设置按 基础 / 锁屏与个性化 / 实时画面 / 更新 / 用户数据 分页；在右上角「用户中心」可修改管理员用户名、头像与登录密码。
 3. 在「锁定计划」里新建计划，例如「周一至周五 17:00 - 18:20」。
 4. 在「网站警报」里粘贴域名列表（每行一个，可直接贴网址，自动规范化）。注意：首版 C++ 最小客户端尚未接入该后台检测，见「已知限制」。
 5. 在「设备监控」中点击学生机卡片：右侧出现实时画面与设备属性；顶部工具栏可以全选、
@@ -176,7 +203,7 @@ npm run pack                   # 重新编译代理，生成 dist/、zip 与 iLo
    （“置顶显示”“保持焦点”等开关就在设置里，学生可以自行调整。应用启动与快捷关机/重启在锁定状态下仍不可用。托盘「退出 iLock」始终可点，但需要输入当前锁屏密码；成功后学生端退出，管理员收到通知。）
 8. 学生从「设置 → 应用」卸载 iLock 学生端时，会先弹出锁屏密码窗口；验证通过后服务器记录一条通知，再移除客户端。若学生端未连接过服务器、设备凭据缺失、设备被禁用或服务器不可达，则无法通过该卸载项完成卸载（这是有意的保护行为，需先恢复连接/设备状态）。
 
-### 5. 远程卸载学生端
+### 6. 远程卸载学生端
 
 在「设备监控」中打开设备侧栏、设备详情或勾选多台学生机后，点击「卸载学生端」并确认即可。该指令只对在线设备执行：
 
@@ -394,9 +421,28 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 - 右侧栏仅在「设备监控」中显示；切换到其它页面时侧栏自动隐藏。
 - 系统设置弹窗顶部有 基础 / 锁屏与个性化 / 实时画面 / 用户数据 四个 tab；上传/移除全局壁纸是即时生效的独立操作，「锁定学生个性化功能」随「保存设置」提交。服务端会把全局壁纸与个性化策略随 `config`/`lock` 推送给学生端，并在每次锁屏/设置窗口启动时由 Electron 读取。
 
-## OTA 更新（方案建议，尚未实现）
+## OTA 更新（Netlify 清单检查与下载）
 
-计划中的 OTA 方案建议把 Netlify 作为**签名发布源**，由服务端定时拉取并校验清单、在版本目录之间原子切换并用健康检查回滚，再通过局域网把学生端包分发给学生机；不要让每个学生端直接访问 Netlify。完整设计、签名格式、服务端启动器/版本目录、学生端更新器以及 Windows 权限处理见 [docs/ota.md](docs/ota.md)。
+服务端把 Netlify 作为**签名发布源**：在管理面板「系统设置 → 更新」配置更新清单地址、通道、检查间隔与 Ed25519 发布公钥后，启用状态的服务端会定时拉取清单并校验签名；管理员也可手动检查、下载服务端/学生端包到 `data/updates`。下载按清单中的 `size` 与 SHA-256 校验；清单和包必须位于同一 HTTPS 站点（本机回环地址允许 HTTP 以便开发）。已校验的学生端包通过 `GET /api/updates/client/<version>.zip` 在局域网分发，学生机不会直接访问 Netlify。
+
+- `GET /api/ota/status` — 当前版本、上次检查结果、清单与包缓存状态
+- `PUT /api/ota/config` — 启用开关 / 清单地址 / 通道 / 检查间隔 / 发布公钥
+- `POST /api/ota/check` — 立即拉取并验签（带 `If-None-Match`，304 时不重复下载）
+- `POST /api/ota/download` — `{"target": "server"|"client"}`，校验后写入 `data/updates`
+- `GET /api/updates/client/<version>.zip` — 局域网下载已校验的学生端包
+
+签名对象是去掉 `signature` 字段、按键排序的紧凑 JSON，前缀 `ilock-release-v1\n`，Ed25519 签名 Base64 放在 `signature`。清单结构见 [docs/ota.md](docs/ota.md)。发布时用 `server/.venv` 运行：
+
+```powershell
+server\.venv\Scripts\python.exe tools\release\make_manifest.py keygen --private-key release-private-key.pem
+server\.venv\Scripts\python.exe tools\release\make_manifest.py manifest `
+  --server server\dist\iLockServerSetup.exe --server-version 0.2.0 `
+  --client client\dist\iLockClient-win32-x64.zip --client-version 0.2.0 `
+  --base-url https://your-site.netlify.app --private-key release-private-key.pem `
+  --out release\manifest.json --publish-dir release
+```
+
+把 `release/` 部署到 Netlify，把命令打印出的公钥填进管理面板的「发布公钥」。私钥只放在 CI secret 或离线签名机器，不要放进仓库或 Netlify。尚未实现：服务端包的自动切换/回滚（需要稳定的启动器与版本目录）以及学生端静默更新器；当前完成的是清单检查、验签、下载与局域网缓存/分发。
 
 ## 已知限制
 
@@ -408,6 +454,8 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 - 自动发现依赖 UDP 47800 的局域网广播，跨 VLAN、客户端隔离或教师机防火墙未放行时会失败；此时可用旧安装脚本预置地址，或在学生端设置里手动填写。同一网络存在多个 iLock 服务端且本机没有已记录的实例 ID 时，代理不会自动挑选。
 - 远程卸载只对在线设备生效；旧版客户端（没有新的卸载服务/清理器）会收到服务器拒绝提示，需要重新安装新版学生端。按机器安装由 `iLockService` 清理所有账户的数据，按用户安装的临时清理器只清理当前 Windows 账户。
 - 安装流程不再调用 PowerShell；卸载密码校验仍由 `uninstall.ps1 -GateOnly`（WPF + Windows PowerShell 5.1）完成。未配置代码签名证书的构建生成的 `iLockSetup.exe` 未做 Authenticode 签名，Windows SmartScreen 可能提示“未知发布者”。
+- OTA 目前只完成 Netlify 清单检查、验签和包缓存，下载后的服务端/学生端包不会自动应用；服务端仍通过重新运行 `iLockServerSetup.exe` 升级，学生端仍通过重新运行 `iLockSetup.exe` 或局域网下载包升级。
+- 管理端安装包内置 `server/.venv` 的 site-packages 与基础 Python 运行时，体积较大；未配置 `ILOCK_SIGN_THUMBPRINT` 时 `iLockServerSetup.exe` 与 `iLockServerService.exe` 未做 Authenticode 签名。
 - 托盘退出和卸载的锁屏密码校验依赖学生机与服务端的连接以及本机 `state.json` 中的有效设备凭据。服务器不可达、设备尚未连接过服务器、设备被禁用或凭据缺失时，界面不会允许完成退出/卸载（以避免绕过验证）；离线设备仍按缓存计划继续锁屏。
 - 管理端首次使用向导记录在浏览器 `localStorage`，换浏览器/清空站点数据后会再次自动显示。
 - 服务端默认使用 HTTP（没有内置 TLS）；跨不可信网络请加反向代理。

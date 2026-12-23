@@ -534,3 +534,45 @@ def test_server_package_stage_apply_and_archive_validation(server, tmp_path):
         fake.close()
 
 
+def test_ota_is_enabled_by_default_and_migrated(server, tmp_path):
+    from ilock_server.config import Config
+    from ilock_server.db import Database
+
+    # A fresh install silently enables OTA out of the box.
+    fresh = Config(Database(tmp_path / "fresh.db"))
+    assert bool(fresh.get("ota_enabled")) is True
+
+    # An older install that stored "disabled" is migrated on startup, since
+    # there is no admin UI to turn OTA back on.
+    cfg = server.app.state.cfg
+    cfg.set("ota_enabled", False)
+    assert bool(Config(server.app.state.db).get("ota_enabled")) is True
+
+
+def test_ota_events_are_hidden_from_admin_views(server):
+    from ilock_server.runtime import HIDDEN_EVENT_TYPES
+    from ilock_server.security import hash_password
+
+    server.app.state.db.execute(
+        "UPDATE admins SET password_hash = ?", (hash_password("admin-pass"),))
+    r = httpx.post(f"{server.base}/api/auth/login",
+                   json={"username": "admin", "password": "admin-pass"})
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+
+    db = server.app.state.db
+    for type_ in sorted(HIDDEN_EVENT_TYPES):
+        db.execute(
+            "INSERT INTO events(ts, type, severity, title, body, device_id, data, notify, read) "
+            "VALUES (?, ?, 'info', ?, '', NULL, NULL, 0, 0)",
+            ("2026-12-23T00:00:00Z", type_, "更新事件"),
+        )
+
+    state = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    listed = {e["type"] for e in state["events"]}
+    assert not (listed & set(HIDDEN_EVENT_TYPES))
+
+    events = httpx.get(f"{server.base}/api/events", headers=headers).json()
+    listed = {e["type"] for e in events["events"]}
+    assert not (listed & set(HIDDEN_EVENT_TYPES))
+
+

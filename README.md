@@ -39,10 +39,10 @@
 | 网站警报 | 服务端维护域名规则；原生代理每 10 秒在后台采集浏览器历史、Windows DNS 缓存与前台窗口标题，命中后上报，**不拦截访问、不提示学生**，详见「后台网站监测」 |
 | 通知中心 | 学生机掉线、密码解锁、访问受限网站、锁屏异常、退出程序、卸载程序等事件记录；`notify` 事件实时 toast 提醒，退出/卸载与解锁申请在页面隐藏时还可通过浏览器桌面通知在 Windows 弹出（需页面保持打开，详见「已知限制」） |
 | 老师消息 | 管理员可向单台/全部学生机发送消息：锁定时进入锁屏通知堆栈，未锁定时弹出独立通知窗；该弹窗**始终置顶**（screen-saver 层），不会被学生当前窗口盖住；离线学生机的消息由服务端排队，上线后立即补发，学生端也会持久化最近 50 条 |
-| 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 / 更新 / 用户数据 分页 |
+| 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 / 用户数据 分页 |
 | 学生端安装 | 管理面板提供单文件安装程序 `iLockSetup.exe`（Inno Setup），欢迎页可填写机器名称和服务器 IP（IP 留空则通过局域网 UDP 自动发现），随后写入 `bootstrap.json` 并加入集控；安装器写入开机自启动、开始菜单、桌面快捷方式与卸载项。旧的 `install.ps1` / `install.cmd` 仍作为全自动兜底保留 |
 | 管理端安装 | `server/scripts/pack.ps1` 生成 `iLockServerSetup.exe`（Inno Setup）：安装向导允许选择安装目录、阅读并同意 EULA、选择桌面快捷方式，内置便携 Python 与 iLock 服务端，注册 LocalSystem 的 `iLockServer` 开机自启服务，创建开始菜单「iLock 管理面板」快捷方式（`http://127.0.0.1:8000/`），并放行 TCP 8000 / UDP 47800 防火墙端口 |
-| 版本更新（OTA） | 「系统设置 → 更新」配置签名清单、通道、检查间隔与 Ed25519 公钥。启用后服务端自动验签、下载并校验服务端/学生端包；`iLockServerLauncher.exe` 负责版本目录的自动切换、健康检查与失败回滚，学生在未锁定且无设置/消息窗口时由静默更新器切换版本，新版本连不回服务器会自动回滚。学生端包只通过服务端局域网地址分发，不直接访问 Netlify |
+| 版本更新（OTA） | 完全静默、默认启用：管理面板没有任何更新入口，也不会出现更新相关通知。服务端按检查间隔自动验签、下载并校验签名清单中的服务端/学生端包；`iLockServerLauncher.exe` 负责版本目录的自动切换、健康检查与失败回滚，学生在未锁定且无设置/消息窗口时由静默更新器切换版本，新版本连不回服务器会自动回滚。学生端包只通过服务端局域网地址分发，不直接访问 Netlify |
 | 远程卸载 | 管理端可在设备侧栏、设备详情或批量栏对在线学生机执行「卸载学生端」。按机器安装的客户端由 LocalSystem 的 `iLockService` 验证服务器一次性授权后清理并调用 Inno 卸载器；按用户安装的客户端由代理启动当前用户清理器。程序、服务、开机启动、快捷方式、卸载项与本机数据都会被清理，离线设备不会执行 |
 | 退出与卸载保护 | 学生右键托盘「退出 iLock」或从控制面板卸载时，必须输入当前锁屏密码；即使密码正确并执行了操作，管理员仍会收到不可忽略的 `client_exit` / `client_uninstall` 通知（实时 toast、未读徽标、通知中心，页面隐藏时还尝试系统桌面通知） |
 | 首次使用向导 | 管理端首次登录自动打开全屏使用向导（之后可从右上角用户菜单「使用向导」重看）；欢迎页沿用 PixelMusic 的 Compose SetupScreen 布局语言（标题/测试版胶囊、双层动态正弦波和随步骤形变旋转的扩展 FAB 底栏），插画为 iLock 原创的「教师控制台锁定学生机」矢量场景；向导含「导入用户数据」页（对照 PixelMusic 的备份恢复页），之后用逐步卡片教老师安装学生端、设置解锁密码、新建计划和日常使用 |
@@ -194,7 +194,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 ### 5. 使用
 
 1. 登录管理面板（默认账号在控制台 / `initial_admin.txt`）。第一次登录会自动进入使用向导：换电脑的话先在「导入用户数据」页选择旧电脑导出的文件，也可以跳过，再按底部大按钮一步步完成安装学生端、设置解锁密码、新建锁屏计划；以后可从右上角头像菜单「使用向导」重新打开。
-2. 在「系统设置」里检查**学生解锁密码**（默认 `123456`，必须为 4~64 位纯数字）和数据时区；在「锁屏与个性化」页可上传全局壁纸、开启「锁定学生个性化功能」；「用户数据」页可导出/导入全量用户数据。系统设置按 基础 / 锁屏与个性化 / 实时画面 / 更新 / 用户数据 分页；在右上角「用户中心」可修改管理员用户名、头像与登录密码。
+2. 在「系统设置」里检查**学生解锁密码**（默认 `123456`，必须为 4~64 位纯数字）和数据时区；在「锁屏与个性化」页可上传全局壁纸、开启「锁定学生个性化功能」；「用户数据」页可导出/导入全量用户数据。系统设置按 基础 / 锁屏与个性化 / 实时画面 / 用户数据 分页；在右上角「用户中心」可修改管理员用户名、头像与登录密码。
 3. 在「锁定计划」里新建计划，例如「周一至周五 17:00 - 18:20」。
 4. 在「网站警报」里粘贴域名列表（每行一个，可直接贴网址，自动规范化）；保存后立即推送给在线学生机。
 5. 在「设备监控」中点击学生机卡片：右侧出现实时画面与设备属性；顶部工具栏可以全选、
@@ -430,8 +430,9 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 
 服务端把静态站点上的 **Ed25519 签名清单**作为发布源。新安装默认预填清单地址
 `https://xxtsoft.top/support/iLock/manifest.json` 和本项目公钥（见
-`server/ilock_server/config.py`），「自动检查更新」默认关闭；管理员在
-「系统设置 → 更新」打开它即可。**「自动应用更新」默认开启**：开启后服务端会按检查间隔：
+`server/ilock_server/config.py`）。OTA 是**静默且默认启用**的：没有管理界面入口，
+也没有任何面向管理员或学生的更新提示（升级安装时旧的 `ota_enabled=false` 会在启动
+时自动迁移为启用）。服务端按检查间隔自动执行：
 
 1. 拉取清单、验签并按 `If-None-Match` 缓存；
 2. 自动下载服务端/学生端包到 `data/updates`，逐段和整体校验 SHA-256；
@@ -439,7 +440,7 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 4. `iLockServerLauncher.exe`（注册为 `iLockServer` 服务）停止旧服务端进程，原子切换
    `active.json` 并启动新版本，轮询 `GET /api/health`；45 秒内未通过则切回上一版本，
    写入 `data\update\result.json`。同一版本自动切换失败后不会在每个检查周期重复尝试，
-   除非发布新版本或管理员手动点击「应用服务端更新」；
+   除非发布新版本；
 5. 学生端包通过 `GET /api/updates/client/<version>.zip` 在局域网分发。学生端 hello
    上报版本和 `clientUpdate: true`；服务端通过 WebSocket 发送
    `{type:"update", version, url, sha256, size, token}`；
@@ -458,13 +459,13 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 - 启动器/更新器/`iLockService.exe` 本身不通过 OTA 替换；它们由安装器更新。服务端共享
   便携 Python runtime，服务端依赖变化仍需重新运行安装器。
 
-常用 API：
+运维 API（仅管理员令牌调用，界面上没有入口）：
 
 - `GET /api/ota/status` — 当前/可用版本、缓存、启动器状态和最近切换结果
-- `PUT /api/ota/config` — 启用 / 清单地址 / 通道 / 检查间隔 / 自动应用 / 发布公钥
+- `PUT /api/ota/config` — 清单地址 / 通道 / 检查间隔 / 自动应用 / 发布公钥
 - `POST /api/ota/check` — 立即拉取并验签
 - `POST /api/ota/download` — `{"target":"server"|"client"}`，校验后写入 `data/updates`
-- `POST /api/ota/stage` / `POST /api/ota/apply` — 管理员手动暂存/切换服务端更新
+- `POST /api/ota/stage` / `POST /api/ota/apply` — 手动暂存/切换服务端更新
 - `GET /api/updates/client/<version>.zip` — 局域网下载已校验的学生端包
 - `POST /api/client/update/authorize` — `iLockService` 校验学生端更新 token
 
@@ -522,7 +523,7 @@ Ed25519 签名 Base64 放在 `signature`。清单结构见 [docs/ota.md](docs/ot
 - 安装流程不再调用 PowerShell；卸载密码校验仍由 `uninstall.ps1 -GateOnly`（WPF + Windows PowerShell 5.1）完成。未配置代码签名证书的构建生成的 `iLockSetup.exe` 未做 Authenticode 签名，Windows SmartScreen 可能提示“未知发布者”。
 - OTA 的版本目录与切换从 0.2.0 才开始存在：0.1.0 服务端/学生端不能由 OTA 自己升级到本版本，需要先运行一次新的 `iLockServerSetup.exe` / `iLockSetup.exe`。稳定根目录的启动器、更新器、`iLockService.exe` 与便携 Python runtime 也只在安装器中更新，不随 OTA 版本切换而替换。
 - 服务端 OTA 包与安装器共享便携 Python runtime：新版本若新增 Python 依赖，必须随安装器发布（OTA 切换后可能因缺少依赖被回滚）。
-- 自动应用服务端更新会重启服务端并短暂断开所有学生机连接；如需避开上课时间，可在「系统设置 → 更新」关闭「自动应用更新」，改为手动下载后点击「应用服务端更新」。
+- 自动应用服务端更新会重启服务端并短暂断开所有学生机连接；OTA 静默运行、没有界面开关，如需人工介入可用 `PUT /api/ota/config` 关闭 `autoApply` 后走下载/暂存/应用的运维 API。
 - 学生端静默更新的健康检查依赖新版本在 90 秒内连回服务端；服务器不可达时更新会回滚并在下一版推出前不再自动尝试同一版本。按用户安装且没有 `iLockService` 的客户端只能更新当前用户可写的安装目录。
 - 管理端安装包内置 `server/.venv` 的 site-packages 与基础 Python 运行时，体积较大；未配置 `ILOCK_SIGN_THUMBPRINT` 时 `iLockServerSetup.exe` 与 `iLockServerLauncher.exe` 未做 Authenticode 签名。
 - 托盘退出和卸载的锁屏密码校验依赖学生机与服务端的连接以及本机 `state.json` 中的有效设备凭据。服务器不可达、设备尚未连接过服务器、设备被禁用或凭据缺失时，界面不会允许完成退出/卸载（以避免绕过验证）；离线设备仍按缓存计划继续锁屏。

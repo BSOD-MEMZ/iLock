@@ -53,8 +53,6 @@ VERSION_RE = re.compile(r"^\d+(?:\.\d+){0,3}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 TARGETS = ("server", "client")
 
-EventCallback = Callable[[str, str, str, str, dict[str, Any]], Awaitable[None]]
-
 
 # ------------------------------------------------------------------ Ed25519
 # Minimal pure-Python Ed25519 (RFC 8032). Release verification is infrequent
@@ -565,7 +563,6 @@ class OtaManager:
         *,
         server_version: str,
         client_version: Callable[[], str] | str,
-        event_callback: EventCallback | None = None,
         install_dir: str | Path | None = None,
         client_update_callback: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> None:
@@ -575,7 +572,6 @@ class OtaManager:
         self.install_dir = Path(install_dir) if install_dir else self.data_dir.parent
         self.server_version = server_version
         self._client_version = client_version if callable(client_version) else (lambda: str(client_version))
-        self._event_callback = event_callback
         self._client_update_callback = client_update_callback
         self._check_lock = asyncio.Lock()
         self._download_lock = asyncio.Lock()
@@ -600,10 +596,8 @@ class OtaManager:
         state.setdefault("message", "")
         state.setdefault("manifest", None)
         state.setdefault("downloads", {})
-        state.setdefault("announced", {})
-        for key in ("downloads", "announced"):
-            if not isinstance(state.get(key), dict):
-                state[key] = {}
+        if not isinstance(state.get("downloads"), dict):
+            state["downloads"] = {}
         return state
 
     def _save_state(self, state: dict[str, Any]) -> None:
@@ -840,39 +834,12 @@ class OtaManager:
                     "manifest": manifest,
                 })
                 self._save_state(state)
-                await self._announce_available(state, manifest)
                 return self.status()
             except OtaError as exc:
                 self._error_state(state, exc)
                 raise
             finally:
                 self._checking = False
-
-    async def _announce_available(self, state: dict[str, Any], manifest: dict[str, Any]) -> None:
-        if self._event_callback is None:
-            return
-        announced = state.get("announced", {})
-        changed = False
-        for target, current in (("server", self.server_version), ("client", self._client_current())):
-            entry = manifest.get(target) if isinstance(manifest.get(target), dict) else {}
-            version = str(entry.get("version") or "")
-            if version and is_newer(version, current) and announced.get(target) != version:
-                announced[target] = version
-                changed = True
-                label = "服务端" if target == "server" else "学生端"
-                try:
-                    await self._event_callback(
-                        "ota_available",
-                        f"发现新的{label}版本",
-                        f"Netlify 更新清单提供了 {label} {version}（当前 {current}）。",
-                        "info",
-                        {"target": target, "version": version, "current": current},
-                    )
-                except Exception:
-                    log.exception("failed to record OTA availability event")
-        if changed:
-            state["announced"] = announced
-            self._save_state(state)
 
     # -------------------------------------------------------------- downloads
     async def download(self, target: str) -> dict[str, Any]:

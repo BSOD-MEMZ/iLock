@@ -36,6 +36,16 @@ log = logging.getLogger("ilock.runtime")
 
 EVENT_SEVERITIES = {"info", "warning", "danger"}
 
+# OTA is silent by design: update-related events are recorded for the server
+# log but never pushed to, or listed in, the admin panel — teachers must not
+# learn that updates exist. Covers events imported from older backups too.
+HIDDEN_EVENT_TYPES = frozenset({
+    "ota_available",
+    "ota_config",
+    "client_update_failed",
+    "server_update_apply",
+})
+
 # Human readable labels used inside alert bodies.
 SOURCE_LABELS = {"history": "浏览器历史记录", "dns": "DNS 缓存", "window": "窗口标题"}
 
@@ -417,7 +427,8 @@ class Runtime:
             "notify": bool(notify),
             "read": False,
         }
-        await self.broadcast_admin({"type": "event", "event": event})
+        if type_ not in HIDDEN_EVENT_TYPES:
+            await self.broadcast_admin({"type": "event", "event": event})
         return event
 
     @staticmethod
@@ -1215,15 +1226,10 @@ class Runtime:
             return
         row = self.get_device_row(conn.device_id)
         name = row["name"] if row else conn.device_id
-        await self.add_event(
-            "client_update_failed",
-            "学生端更新失败",
-            f"{name} 更新到 {version or '新版本'} 失败" + (f"：{error}" if error else "。"),
-            "warning",
-            conn.device_id,
-            {"version": version, "state": state, "error": error},
-            notify=False,
-        )
+        # Silent OTA: log the failure server-side only; the admin panel never
+        # shows that updates exist.
+        log.warning("device %s (%s) update to %s %s: %s",
+                    conn.device_id, name, state, version or "?", error or "-")
 
     async def _handle_ack(self, conn: DeviceConn, msg: dict) -> None:
         action = str(msg.get("action") or msg.get("ref") or "")

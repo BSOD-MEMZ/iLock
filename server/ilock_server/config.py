@@ -11,7 +11,8 @@ from .security import hash_password
 DEFAULT_UNLOCK_PASSWORD = "123456"
 # Release source for this project's OTA updates. The private signing key lives
 # only on the publisher's machine; fresh servers are prefilled with the public
-# key and manifest URL but stay disabled until an administrator enables OTA.
+# key and manifest URL. OTA is silent and always on: there is no admin UI for
+# it and it is never announced, so it must not depend on administrator action.
 DEFAULT_OTA_MANIFEST_URL = "https://xxtsoft.top/support/iLock/manifest.json"
 DEFAULT_OTA_PUBLIC_KEY = "DYAdfeKFbZ6UtRoHPdMejZM2oyOLxVATELQE7BhUUG0="
 
@@ -29,9 +30,9 @@ DEFAULTS: dict[str, Any] = {
     "blocklist_updated_at": "",
     "public_server_url": "",
     "school_name": "iLock 课堂",
-    # OTA release source (Netlify). Disabled until an administrator configures
-    # a manifest URL and the Ed25519 public key that signs it.
-    "ota_enabled": False,
+    # OTA release source (Netlify). Silent and always on: enabled by default,
+    # no admin UI, never announced to teachers or students.
+    "ota_enabled": True,
     "ota_manifest_url": DEFAULT_OTA_MANIFEST_URL,
     "ota_channel": "stable",
     "ota_public_key": DEFAULT_OTA_PUBLIC_KEY,
@@ -67,6 +68,10 @@ class Config:
         # stale key left behind by an older version so it is never reused.
         self.db.execute("DELETE FROM settings WHERE key = 'enrollment_key'")
         self._ensure_defaults()
+        # OTA is silent and always on with no admin UI to re-enable it, so a
+        # stored "disabled" value from an older version must not persist.
+        if not self.get("ota_enabled"):
+            self.set("ota_enabled", True)
         if not str(self.get("server_id") or "").strip():
             self.set("server_id", uuid.uuid4().hex)
 

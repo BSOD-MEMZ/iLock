@@ -35,7 +35,7 @@ from .db import Database
 from .discovery import DISCOVERY_PORT, DiscoveryResponder
 from .lock_state import compute_lock
 from .ota import OtaError, OtaManager, validate_manifest_url, validate_public_key
-from .runtime import AdminConn, Runtime
+from .runtime import AdminConn, HIDDEN_EVENT_TYPES, Runtime
 from .security import hash_password, hash_token, new_token, verify_password
 from .timeutil import get_zone, iso, iso_opt, parse_iso, utcnow
 
@@ -464,9 +464,6 @@ def create_app(
             value = ""
         return value or __version__
 
-    async def ota_event(type_: str, title: str, body: str, severity: str, data: dict) -> None:
-        await rt.add_event(type_, title, body, severity, None, data, notify=False)
-
     async def send_client_update(conn, package: dict[str, Any] | None = None) -> bool:
         package = package or ota.client_update_info(conn.version or "")
         if not package:
@@ -492,8 +489,10 @@ def create_app(
             except Exception:
                 log.exception("failed to offer update to device %s", conn.device_id)
 
+    # OTA is silent: no events, no announcements, no admin UI. Failures are
+    # only logged server-side.
     ota = OtaManager(cfg, data_dir, server_version=__version__,
-                     client_version=current_client_version, event_callback=ota_event,
+                     client_version=current_client_version,
                      install_dir=install_dir, client_update_callback=broadcast_client_update)
 
     def discovery_urls() -> list[str]:
@@ -631,14 +630,6 @@ def create_app(
             "lanAddresses": local_ipv4_addresses(),
             "version": __version__,
             "startedAt": iso(rt.started_at),
-            "ota": {
-                "enabled": bool(cfg.get("ota_enabled")),
-                "manifestUrl": str(cfg.get("ota_manifest_url") or ""),
-                "channel": str(cfg.get("ota_channel") or "stable"),
-                "intervalMinutes": int(cfg.get("ota_interval_minutes") or 10),
-                "autoApply": bool(cfg.get("ota_auto_apply", True)),
-                "publicKeyConfigured": bool(str(cfg.get("ota_public_key") or "").strip()),
-            },
         }
 
     def server_base_url(request: Request | None) -> str:
@@ -680,6 +671,12 @@ def create_app(
             "patterns": list(cfg.get("blocklist", []) or []),
             "updatedAt": cfg.get("blocklist_updated_at") or None,
         }
+
+    # OTA events stay out of every admin-facing event listing (see
+    # runtime.HIDDEN_EVENT_TYPES); they are only kept in the database.
+    _hidden_event_clause = "type NOT IN ({})".format(
+        ",".join("?" for _ in sorted(HIDDEN_EVENT_TYPES)))
+    _hidden_event_params = sorted(HIDDEN_EVENT_TYPES)
 
     def enrollment_public(request: Request) -> dict[str, Any]:
         base = server_base_url(request)
@@ -1403,7 +1400,9 @@ def create_app(
         await rt.expire_stale_unlock_requests()
         schedules = rt.list_schedules()
         devices = [rt.device_public(r, schedules) for r in db.query("SELECT * FROM devices ORDER BY first_seen")]
-        events = [rt.event_public(r) for r in db.query("SELECT * FROM events ORDER BY id DESC LIMIT 80")]
+        events = [rt.event_public(r) for r in db.query(
+            f"SELECT * FROM events WHERE {_hidden_event_clause} ORDER BY id DESC LIMIT 80",
+            _hidden_event_params)]
         unread = db.query_one("SELECT COUNT(*) AS c FROM events WHERE notify = 1 AND read = 0")
         messages = [dict(r) for r in db.query("SELECT * FROM messages ORDER BY id DESC LIMIT 30")]
         for m in messages:
@@ -1420,7 +1419,6 @@ def create_app(
             "settings": settings_public(request),
             "blocklist": blocklist_public(),
             "enrollment": enrollment_public(request),
-            "ota": ota.status(),
             "events": events,
             "unlockRequests": rt.pending_unlock_requests(),
             "unreadCount": int(unread["c"]) if unread else 0,
@@ -1594,8 +1592,8 @@ def create_app(
         unread: bool = Query(default=False),
         session: dict = Depends(require_admin),
     ):
-        clauses = []
-        params: list[Any] = []
+        clauses = [_hidden_event_clause]
+        params: list[Any] = list(_hidden_event_params)
         if before_id:
             clauses.append("id < ?")
             params.append(before_id)
@@ -2280,10 +2278,6 @@ def create_app(
         if source_changed:
             cfg.set("ota_state", {})
         if changed:
-            await rt.add_event(
-                "ota_config", "更新设置已更新", "更新项：" + "、".join(changed),
-                "info", None, {"actor": session["username"], "changed": changed}, notify=False,
-            )
             ota.wake()
         return {"ok": True, "ota": ota.status(), "settings": settings_public(request),
                 "changed": changed}
@@ -2318,15 +2312,6 @@ def create_app(
             result = await ota.apply_server(session["username"])
         except OtaError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message)
-        await rt.add_event(
-            "server_update_apply",
-            "服务端更新切换已启动",
-            f"管理员 {session['username']} 触发了服务端更新切换，启动器将进行健康检查并在失败时回滚。",
-            "info",
-            None,
-            {"actor": session["username"], "target": "server"},
-            notify=False,
-        )
         return {"ok": True, "ota": result}
 
     @app.get("/api/updates/client/{version}.zip")

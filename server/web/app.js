@@ -38,8 +38,6 @@
     client_exit: { icon: "power-off", label: "退出程序" },
     client_uninstall: { icon: "trash", label: "卸载程序" },
     config_imported: { icon: "settings", label: "用户数据" },
-    ota_available: { icon: "update", label: "版本更新" },
-    ota_config: { icon: "update", label: "版本更新" },
   };
   const RISK_EVENT_TYPES = new Set(["client_exit", "client_uninstall"]);
   const SEVERITY_LABELS = { info: "提示", warning: "提醒", danger: "高危" };
@@ -95,7 +93,6 @@
     unreadCount: 0,
     messages: [],
     settings: null,
-    ota: null,
     blocklist: { enabled: true, patterns: [] },
     enrollment: null,
     online: false,
@@ -316,7 +313,6 @@
     wifi: "wifi",
     add: "add",
     wallpaper: "wallpaper",
-    update: "system_update_alt",
   };
   const icon = (name, size = 18) => {
     const node = document.createElement("span");
@@ -994,7 +990,6 @@
     state.devices = new Map((data.devices || []).map((d) => [d.id, d]));
     state.schedules = data.schedules || [];
     state.settings = data.settings || state.settings;
-    state.ota = data.ota || state.ota;
     state.blocklist = data.blocklist || state.blocklist;
     state.enrollment = data.enrollment || state.enrollment;
     state.events = data.events || [];
@@ -2735,179 +2730,10 @@
     const importConfigBtn = el("button", { class: "btn tonal sm", type: "button", onclick: () => configInput.click() },
       icon("settings", 14), "导入用户数据");
 
-    const otaCurrent = state.ota || {};
-    const otaCfg = (state.settings && state.settings.ota) || {};
-    const otaEnabled = document.createElement("md-switch");
-    otaEnabled.selected = Boolean(otaCfg.enabled);
-    otaEnabled.setAttribute("aria-label", "自动检查更新");
-    const otaAutoApply = document.createElement("md-switch");
-    otaAutoApply.selected = otaCfg.autoApply !== false;
-    otaAutoApply.setAttribute("aria-label", "自动应用更新");
-    const otaUrl = el("input", {
-      class: "input", type: "url", value: otaCfg.manifestUrl || "", maxlength: "500",
-      placeholder: "https://<站点>.netlify.app/manifest.json", spellcheck: "false",
-    });
-    const otaChannel = el("select", { class: "input" });
-    for (const channel of ["stable", "beta"]) {
-      const option = el("option", { value: channel }, channel);
-      if ((otaCfg.channel || "stable") === channel) option.selected = true;
-      otaChannel.append(option);
-    }
-    const otaInterval = el("input", {
-      class: "input", type: "number", min: "1", max: "1440",
-      value: otaCfg.intervalMinutes || 10,
-    });
-    const otaKey = el("input", {
-      class: "input", type: "password", value: "", maxlength: "4000", autocomplete: "off",
-      spellcheck: "false",
-      placeholder: otaCfg.publicKeyConfigured ? "已配置，留空不修改" : "Ed25519 公钥（Base64 或十六进制）",
-    });
-    const otaSummary = el("div", { class: "kv-grid" });
-    const otaActions = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" });
-    const otaSave = el("button", { class: "btn sm primary", type: "button" }, "保存更新设置");
-    const otaCheck = el("button", { class: "btn sm tonal", type: "button" }, icon("update", 14), "检查更新");
-    const otaApply = el("button", { class: "btn sm tonal", type: "button" }, icon("update", 14), "应用服务端更新");
-    const otaDownloadButtons = {};
-    const otaLabels = { server: "服务端", client: "学生端" };
-    const otaResultLabels = { ok: "已完成", not_modified: "清单未变化", error: "失败" };
-
-    const renderOta = () => {
-      const o = state.ota || otaCurrent;
-      const updates = o.updates || {};
-      const current = o.current || {};
-      const last = o.last || {};
-      const describe = (target) => {
-        const item = updates[target] || {};
-        let text = current[target === "server" ? "serverVersion" : "clientVersion"] || "—";
-        if (item.available && item.version) text += " → " + item.version;
-        if (item.downloaded) text += "（已下载）";
-        return text;
-      };
-      const resultText = last.message || otaResultLabels[last.result] || "尚未检查";
-      const rows = [
-        kv("服务端版本", describe("server")),
-        kv("学生端版本", describe("client")),
-        kv("最近检查", last.checkedAt ? fmtDateTime(last.checkedAt) + " · " + resultText : resultText),
-      ];
-      if (o.checking) rows.push(kv("检查", "正在检查更新…"));
-      if (o.downloading) rows.push(kv("下载", "正在下载" + (otaLabels[o.downloading] || "") + "更新包…"));
-      const switchState = (o.launcher && o.launcher.state) || {};
-      const switchResult = (o.launcher && o.launcher.result) || null;
-      if (switchState.state && switchState.state !== "running") {
-        rows.push(kv("启动器", switchState.state === "error" ? "异常" : "准备中"));
-      }
-      if (switchResult && switchResult.status) {
-        const label = switchResult.status === "succeeded" ? "已切换"
-          : switchResult.status === "rolled-back" ? "已回滚" : "失败";
-        rows.push(kv("服务端切换", label + " · " + (switchResult.version || "")));
-      }
-      otaSummary.replaceChildren(...rows);
-      for (const target of ["server", "client"]) {
-        const item = updates[target] || {};
-        const button = otaDownloadButtons[target];
-        if (!button) continue;
-        const label = o.downloading === target ? "正在下载…" : "下载" + otaLabels[target] + "包";
-        button.replaceChildren(icon("update", 14), document.createTextNode(label));
-        const canDownload = target === "client" ? Boolean(item.version) : Boolean(item.available);
-        button.disabled = Boolean(o.checking || o.downloading) || !canDownload || Boolean(item.downloaded);
-      }
-      otaApply.disabled = Boolean(o.checking || o.downloading) || !(updates.server || {}).applyAvailable;
-      otaCheck.disabled = Boolean(o.checking || o.downloading);
-      otaEnabled.disabled = Boolean(o.checking || o.downloading);
-      otaAutoApply.disabled = Boolean(o.checking || o.downloading);
-    };
-
-    const refreshOta = async () => {
-      try {
-        const res = await api("/api/ota/status");
-        state.ota = res.ota || state.ota;
-        renderOta();
-      } catch (e) {}
-    };
-    const downloadOta = async (target) => {
-      const item = ((state.ota || {}).updates || {})[target] || {};
-      if ((target === "server" && !item.available) || !item.version || item.downloaded) return;
-      state.ota = { ...(state.ota || {}), downloading: target };
-      renderOta();
-      try {
-        const res = await api("/api/ota/download", { method: "POST", body: { target } });
-        state.ota = res.ota || state.ota;
-        renderOta();
-        toast(otaLabels[target] + "更新包已下载", "", "success", 2400);
-      } catch (e) {
-        toast("下载失败", e.message, "danger");
-        await refreshOta();
-      }
-    };
-
-    otaSave.addEventListener("click", async () => {
-      const body = {
-        enabled: Boolean(otaEnabled.selected),
-        manifestUrl: otaUrl.value.trim(),
-        channel: otaChannel.value,
-        intervalMinutes: Number(otaInterval.value),
-        autoApply: Boolean(otaAutoApply.selected),
-      };
-      if (!Number.isFinite(body.intervalMinutes) || body.intervalMinutes < 1 || body.intervalMinutes > 1440) {
-        toast("检查间隔无效", "请输入 1~1440 分钟", "warning");
-        return;
-      }
-      const key = otaKey.value.trim();
-      if (key) body.publicKey = key;
-      otaSave.disabled = true;
-      try {
-        const res = await api("/api/ota/config", { method: "PUT", body });
-        state.ota = res.ota || state.ota;
-        state.settings = res.settings || state.settings;
-        otaKey.value = "";
-        renderOta();
-        toast("更新设置已保存", "", "success", 2200);
-      } catch (e) {
-        toast("保存失败", e.message, "danger");
-      } finally {
-        otaSave.disabled = false;
-      }
-    });
-    otaCheck.addEventListener("click", async () => {
-      state.ota = { ...(state.ota || {}), checking: true };
-      renderOta();
-      try {
-        const res = await api("/api/ota/check", { method: "POST" });
-        state.ota = res.ota || state.ota;
-        renderOta();
-        const message = (state.ota.last && state.ota.last.message) || "已完成";
-        toast("已检查更新", message, "success", 2600);
-      } catch (e) {
-        toast("检查更新失败", e.message, "danger");
-        await refreshOta();
-      }
-    });
-    for (const target of ["server", "client"]) {
-      const button = el("button", { class: "btn sm tonal", type: "button" });
-      button.addEventListener("click", () => downloadOta(target));
-      otaActions.append(button);
-      otaDownloadButtons[target] = button;
-    }
-    otaApply.addEventListener("click", async () => {
-      otaApply.disabled = true;
-      try {
-        const res = await api("/api/ota/apply", { method: "POST" });
-        state.ota = res.ota || state.ota;
-        renderOta();
-        toast("服务端正在切换", "", "success", 2600);
-      } catch (e) {
-        toast("无法切换服务端", e.message, "danger");
-        await refreshOta();
-      }
-    });
-    otaActions.append(otaApply);
-    renderOta();
-
     const tabDefs = [
       { id: "general", label: "基础", icon: "settings" },
       { id: "lock", label: "锁屏与个性化", icon: "lock" },
       { id: "screen", label: "实时画面", icon: "monitor" },
-      { id: "ota", label: "更新", icon: "update" },
       { id: "config", label: "用户数据", icon: "copy" },
     ];
     const panels = {
@@ -2945,25 +2771,6 @@
           el("label", { class: "field" }, el("span", {}, "JPEG 质量（20~50）"), screenQuality)
         )
       ),
-      ota: el("div", { class: "settings-panel" },
-        el("div", { class: "settings-toggle" },
-          el("div", { class: "settings-toggle-text" }, el("b", {}, "自动检查更新")),
-          otaEnabled
-        ),
-        el("div", { class: "settings-toggle" },
-          el("div", { class: "settings-toggle-text" }, el("b", {}, "自动应用更新")),
-          otaAutoApply
-        ),
-        el("div", { class: "form-grid" },
-          el("label", { class: "field full" }, el("span", {}, "更新清单地址"), otaUrl),
-          el("label", { class: "field" }, el("span", {}, "更新通道"), otaChannel),
-          el("label", { class: "field" }, el("span", {}, "检查间隔（分钟）"), otaInterval),
-          el("label", { class: "field full" }, el("span", {}, "发布公钥"), otaKey)
-        ),
-        el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" }, otaSave, otaCheck),
-        otaActions,
-        otaSummary
-      ),
       config: el("div", { class: "settings-panel" },
         el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, exportConfigBtn, importConfigBtn, configInput)
       ),
@@ -3000,7 +2807,6 @@
     );
     switchSettingsTab("general");
     openModal({ title: "系统设置", width: "wide", body, footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "关闭"), save] });
-    refreshOta();
   }
   function openUnlockPasswordModal() {
     const s = state.settings || {};

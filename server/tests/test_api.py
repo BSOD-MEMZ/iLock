@@ -54,6 +54,9 @@ class LiveServer:
             http_port=self.port,
             discovery_port=self.discovery_port,
         )
+        # OTA is enabled by default in production, but tests must never talk
+        # to the real release manifest; OTA tests configure a local fake one.
+        self.app.state.cfg.set("ota_enabled", False)
         self.config = uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", ws_ping_interval=None)
         self.server = uvicorn.Server(self.config)
         self.thread = threading.Thread(target=self.server.run, daemon=True)

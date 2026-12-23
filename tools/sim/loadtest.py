@@ -495,14 +495,14 @@ async def scenario_full(srv: core.ServerProcess, admin: core.SimAdmin, args, rep
               f"ok={result.get('ok')} error={result.get('error')} events={rows}")
 
     # ------------------------------------------------------ settings atomicity
-    before_notice = (await admin.state())["settings"]["lockNotice"]
+    before_school = (await admin.state())["settings"]["schoolName"]
     status, _, _ = await admin.request("PUT", "/api/settings", json_body={
-        "lockNotice": "PARTIAL-WRITE", "unlockDurationMinutes": 0,
+        "schoolName": "PARTIAL-WRITE", "unlockDurationMinutes": 0,
     }, expect=(400,))
-    after_notice = (await admin.state())["settings"]["lockNotice"]
-    rep.check("settings: rejected update is atomic", after_notice == before_notice,
-              f"lockNotice {before_notice!r} -> {after_notice!r} despite HTTP {status}")
-    await admin.set_settings(unlockDurationMinutes=15, lockNotice=before_notice or "上课时间，请专注课堂")
+    after_school = (await admin.state())["settings"]["schoolName"]
+    rep.check("settings: rejected update is atomic", after_school == before_school,
+              f"schoolName {before_school!r} -> {after_school!r} despite HTTP {status}")
+    await admin.set_settings(unlockDurationMinutes=15, schoolName=before_school or "iLock 课堂")
 
     # ------------------------------------------------------------------ tamper
     if args.tamper:

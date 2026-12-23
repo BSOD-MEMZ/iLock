@@ -2607,7 +2607,6 @@
       const o = el("option", { value: z }, label); if (currentTheme === z) o.selected = true; themeSel.append(o);
     }
     themeSel.addEventListener("change", () => applyTheme(themeSel.value));
-    const lockNotice = el("input", { class: "input", type: "text", value: s.lockNotice || "", maxlength: "200" });
     const unlockDur = el("input", { class: "input", type: "number", min: "1", max: "1440", value: s.unlockDurationMinutes || 15 });
     const timeout = el("input", { class: "input", type: "number", min: "20", max: "300", value: s.offlineTimeoutSeconds || 25 });
     const screenInterval = el("input", { class: "input", type: "number", min: "300", max: "10000", step: "100", value: s.screenIntervalMs || 1500 });
@@ -2696,7 +2695,7 @@
         const res = await api("/api/settings", {
           method: "PUT",
           body: {
-            schoolName: schoolName.value, timezone: tzSel.value, lockNotice: lockNotice.value,
+            schoolName: schoolName.value, timezone: tzSel.value,
             lockPersonalization: Boolean(lockPersonalization.selected),
             unlockDurationMinutes: Number(unlockDur.value), offlineTimeoutSeconds: Number(timeout.value),
             screenIntervalMs: Number(screenInterval.value), screenWidth: Number(screenWidth.value),
@@ -2748,7 +2747,6 @@
         )
       ),
       lock: el("div", { class: "settings-panel" },
-        el("label", { class: "field" }, el("span", {}, "锁屏寄语"), lockNotice),
         el("div", { class: "settings-subcard" },
           el("h4", {}, "全局锁屏壁纸"),
           el("div", { class: "settings-wallpaper" },
@@ -2912,6 +2910,16 @@
       footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), save],
     });
     setTimeout(() => oldPw.focus(), 30);
+  }
+
+  function openAboutModal() {
+    openModal({
+      title: "关于", width: "narrow",
+      body: el("div", { class: "about-body" },
+        el("p", {}, "株洲市南方中学信息拓展社 2026"),
+        el("a", { href: "https://itex.zznfzx.com", target: "_blank", rel: "noopener noreferrer" }, "itex.zznfzx.com")),
+      footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "关闭")],
+    });
   }
 
   function resizeAvatarFile(file) {
@@ -3409,6 +3417,7 @@
     $("#profile-menu").addEventListener("closed", () => $("#btn-profile").setAttribute("aria-expanded", "false"));
     $("#menu-user-center").addEventListener("click", () => { closeProfileMenu(); openUserCenterModal(); });
     $("#menu-welcome").addEventListener("click", () => { closeProfileMenu(); openWelcome(); });
+    $("#menu-about").addEventListener("click", () => { closeProfileMenu(); openAboutModal(); });
     $("#menu-change-password").addEventListener("click", () => { closeProfileMenu(); openPasswordModal(); });
     $("#menu-logout").addEventListener("click", () => { closeProfileMenu(); doLogout(); });
     window.addEventListener("beforeunload", () => {

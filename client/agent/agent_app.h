@@ -41,7 +41,6 @@ class AgentApp {
   struct ServerConfig {
     nlohmann::json schedules = nlohmann::json::array();
     std::string timezone = "Asia/Shanghai";
-    std::string lockNotice;
     std::string schoolName = "iLock 课堂";
     bool lockPersonalization = false;
     nlohmann::json globalWallpaper = nullptr;

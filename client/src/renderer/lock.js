@@ -39,8 +39,6 @@
     weatherTemp: $("#weather-temp"),
     clockTime: $("#clock-time"),
     clockDate: $("#clock-date"),
-    lockNotice: $("#lock-notice"),
-    widgetNotice: $("#widget-notice"),
     widgetClock: $("#widget-clock"),
     clockTimeWrap: $("#clock-time"),
     lockReason: $("#widget-lock-info"),
@@ -88,7 +86,7 @@
   };
 
   const state = {
-    lock: { locked: false, source: "none", nextChangeAt: null, nextLocked: null, override: null, overrideUntil: null, scheduleEnd: null, scheduleName: null, licenseNotice: "", schoolName: "iLock 课堂", scheduleActive: false },
+    lock: { locked: false, source: "none", nextChangeAt: null, nextLocked: null, override: null, overrideUntil: null, scheduleEnd: null, scheduleName: null, schoolName: "iLock 课堂", scheduleActive: false },
     weather: null,
     rawPrefs: presets.normalizePrefs({}),
     prefs: presets.normalizePrefs({}),
@@ -218,7 +216,6 @@
     el.clockDate.classList.toggle("hidden", !p.widgets.date);
     el.clockTime.classList.toggle("hidden", !p.widgets.clock);
     el.lockReason.classList.toggle("hidden", !p.widgets.lockInfo);
-    el.widgetNotice.classList.toggle("hidden", !p.widgets.notice || !state.lock.licenseNotice);
     el.widgetNext.classList.toggle("hidden", !p.widgets.nextChange);
     el.root.classList.toggle("status-bottom", p.statusPosition === "bottom");
     renderWeatherStatus();
@@ -316,8 +313,6 @@
       el.unlockMsg.classList.remove("ok");
     }
     document.body.classList.toggle("locked-mode", Boolean(state.lock.locked));
-    if (state.lock.licenseNotice) { el.lockNotice.textContent = state.lock.licenseNotice; el.widgetNotice.classList.remove("hidden"); }
-    else el.widgetNotice.classList.add("hidden");
     renderLockInfo();
     updateUnlockUI();
     if (state.lock.locked) {

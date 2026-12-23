@@ -848,9 +848,9 @@ def test_settings_and_device_rename_disable(server):
     set_admin_password(server, "admin-pass")
     headers, _ = api_login(server)
     dev = _enroll(server)
-    r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"lockNotice": "上课啦", "unlockDurationMinutes": 5})
+    r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"schoolName": "上课啦中学", "unlockDurationMinutes": 5})
     assert r.status_code == 200
-    assert r.json()["settings"]["lockNotice"] == "上课啦"
+    assert r.json()["settings"]["schoolName"] == "上课啦中学"
     r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"timezone": "Not/AZone"})
     assert r.status_code == 400
     r = httpx.patch(f"{server.base}/api/devices/{dev.id}", headers=headers, json={"name": "三排-12"})
@@ -1194,10 +1194,10 @@ def test_settings_update_is_atomic(server):
     before = httpx.get(f"{server.base}/api/state", headers=headers).json()["settings"]
     # One valid field followed by an invalid one: nothing may be saved.
     r = httpx.put(f"{server.base}/api/settings", headers=headers,
-                  json={"lockNotice": "不应保存", "unlockDurationMinutes": 0})
+                  json={"schoolName": "不应保存", "unlockDurationMinutes": 0})
     assert r.status_code == 400
     after = httpx.get(f"{server.base}/api/state", headers=headers).json()["settings"]
-    assert after["lockNotice"] == before["lockNotice"]
+    assert after["schoolName"] == before["schoolName"]
     assert after["unlockDurationMinutes"] == before["unlockDurationMinutes"]
     # The offline timeout must stay well above the agents' 15 s heartbeat.
     assert httpx.put(f"{server.base}/api/settings", headers=headers,
@@ -1451,7 +1451,7 @@ def _seed_full_user_data(srv, *, machine_id: str, name: str, ip: str, local_ips:
     dev = Device(srv, name=name, machine_id=machine_id, extra={"ip": ip, "ips": local_ips})
     dev.ws.recv_until(lambda m: m["type"] == "lock")
     assert httpx.put(f"{srv.base}/api/settings", headers=headers, json={
-        "schoolName": "恢复学校", "timezone": "Asia/Tokyo", "lockNotice": "上课请安静",
+        "schoolName": "恢复学校", "timezone": "Asia/Tokyo",
         "lockPersonalization": True, "unlockDurationMinutes": 20,
         "offlineTimeoutSeconds": 40, "screenIntervalMs": 1200,
         "screenWidth": 500, "screenQuality": 35,

@@ -16,16 +16,16 @@ async def probe_settings_partial(srv: core.ServerProcess, admin: core.SimAdmin) 
     print("\n== probe: PUT /api/settings partial write on validation error ==")
     status, body, _ms = await admin.request(
         "PUT", "/api/settings",
-        json_body={"lockNotice": "PARTIAL-WRITE-TEST", "unlockDurationMinutes": 0},
+        json_body={"schoolName": "PARTIAL-WRITE-TEST", "unlockDurationMinutes": 0},
         expect=(400,),
     )
     print("status", status, "body", body)
     st = await admin.state()
-    print("stored lockNotice:", st["settings"]["lockNotice"], "unlockDurationMinutes:", st["settings"]["unlockDurationMinutes"])
+    print("stored schoolName:", st["settings"]["schoolName"], "unlockDurationMinutes:", st["settings"]["unlockDurationMinutes"])
     dev = core.SimDevice(301, srv.ws_base)
     await dev.open()
     await asyncio.sleep(1.0)
-    print("device config lockNotice after new welcome:", dev.config.get("lockNotice"))
+    print("device config schoolName after new welcome:", dev.config.get("schoolName"))
 
 
 async def probe_unlock_rate_bypass(srv: core.ServerProcess, admin: core.SimAdmin) -> None:

@@ -658,7 +658,6 @@ nlohmann::json AgentApp::PublicLockJson(const LockState& state) const {
                             ? state.nextChangeAt
                             : nlohmann::json(nullptr);
   out["nextLocked"] = state.nextLocked.is_boolean() ? state.nextLocked : nlohmann::json(nullptr);
-  out["licenseNotice"] = serverConfig_.lockNotice;
   out["schoolName"] = serverConfig_.schoolName.empty() ? DefaultSchoolName() : serverConfig_.schoolName;
   out["lockPersonalization"] = serverConfig_.lockPersonalization;
   out["globalWallpaper"] = serverConfig_.globalWallpaper;
@@ -942,7 +941,6 @@ void AgentApp::ApplyServerConfig(const nlohmann::json& cfg, bool updateLock) {
   }
   const std::string timezone = ju::String(cfg, "timezone", "");
   next.timezone = timezone.empty() ? "Asia/Shanghai" : timezone;
-  next.lockNotice = ju::String(cfg, "lockNotice", "");
   const std::string school = ju::String(cfg, "schoolName", "");
   next.schoolName = school.empty() ? DefaultSchoolName() : school;
   next.lockPersonalization = ju::Bool(cfg, "lockPersonalization", false);

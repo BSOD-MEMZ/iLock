@@ -213,7 +213,6 @@ class Runtime:
         return {
             "schedules": client_schedules,
             "timezone": self.cfg.get("timezone", "Asia/Shanghai"),
-            "lockNotice": self.cfg.get("lock_notice", ""),
             "webMonitor": {
                 "enabled": bool(self.cfg.get("web_monitor_enabled", True)),
                 "patterns": list(self.cfg.get("blocklist", []) or []),

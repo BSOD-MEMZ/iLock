@@ -404,6 +404,8 @@ md-dialog.modal.narrow { width: 460px; }
 .dialog-title { flex: 1; min-width: 0; color: var(--md-sys-color-on-surface); }
 .modal-body { min-width: 0; }
 .modal-body p { margin: 0 0 12px; color: var(--md-sys-color-on-surface-variant); font-size: 14px; line-height: 20px; letter-spacing: 0.25px; }
+.about-body a { color: var(--md-sys-color-primary); font-size: 14px; line-height: 20px; text-decoration: none; }
+.about-body a:hover { text-decoration: underline; }
 .modal-body .field:last-child { margin-bottom: 0; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; width: 100%; }
 

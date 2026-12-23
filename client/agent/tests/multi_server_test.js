@@ -57,7 +57,7 @@ function welcome(deviceId, secret) {
     type: 'welcome', deviceId, secret, serverTime: new Date().toISOString(),
     state: lockState(),
     config: {
-      schedules: [], timezone: 'Asia/Shanghai', lockNotice: '', schoolName: 'Test School',
+      schedules: [], timezone: 'Asia/Shanghai', schoolName: 'Test School',
       lockPersonalization: false, globalWallpaper: null, webMonitor: { enabled: false, patterns: [] },
       unlockEnabled: false, unlockDurationMinutes: 15, serverTime: new Date().toISOString(),
     },

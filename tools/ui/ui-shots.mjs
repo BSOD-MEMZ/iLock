@@ -31,7 +31,7 @@ const prefs = {
   wallpaper: 'preset:main', wallpaperRev: 0, wallpaperBlur: 0, wallpaperDim: 0.28, theme: 'auto', accent: 'monet',
   glass: 0.42, alwaysOnTop: false, keepFocus: true, showSeconds: false, clock24: true, customText: '',
   statusPosition: 'top', weatherCity: '株洲', weatherLatitude: 27.83333, weatherLongitude: 113.15,
-  widgets: { clock: true, date: true, notice: true, lockInfo: true, nextChange: true, messages: true, notifications: true, weather: true },
+  widgets: { clock: true, date: true, lockInfo: true, nextChange: true, messages: true, notifications: true, weather: true },
 };
 const weatherFixture = {
   location: { name: '株洲', latitude: 27.83333, longitude: 113.15, admin1: '湖南', country: '中国' },
@@ -45,7 +45,7 @@ const weatherFixture = {
 };
 const lockState = {
   locked: true, source: 'schedule', scheduleName: '晚自习', scheduleActive: true,
-  scheduleEnd: iso(now + 46 * 60 * 1000 + 55 * 1000), licenseNotice: '上课时间，请专注课堂',
+  scheduleEnd: iso(now + 46 * 60 * 1000 + 55 * 1000),
   schoolName: '高二（3）班', nextChangeAt: iso(now + 46 * 60 * 1000 + 55 * 1000), nextLocked: false,
 };
 const messages = [
@@ -129,7 +129,7 @@ const mediaFixture = {
 
 /** Runs inside the browser before any page script. Must stay self-contained. */
 function bridgeInit(data) {
-  const lock = data.locked ? data.lockState : { locked: false, source: 'none', schoolName: data.lockState.schoolName, licenseNotice: data.lockState.licenseNotice };
+  const lock = data.locked ? data.lockState : { locked: false, source: 'none', schoolName: data.lockState.schoolName };
   let messageListener = null;
   let audioListener = null;
   let mediaListener = null;

@@ -26,7 +26,7 @@ Push/update events use a top-level `type`:
 ```json
 {"type":"info","data":{"version":"0.2.0","serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","connected":true,"deviceId":"…","hostname":"…","username":"…","isDev":false,"locked":true}}
 {"type":"conn","data":{"state":"connected","connected":true,"serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","error":null}}
-{"type":"lock","data":{"locked":true,"source":"schedule","scheduleName":"晚自习","scheduleEnd":"…","scheduleId":3,"override":null,"overrideUntil":null,"nextChangeAt":"…","nextLocked":false,"licenseNotice":"…","schoolName":"…","lockPersonalization":false,"globalWallpaper":null,"serverConfigSynced":true,"scheduleActive":true}}
+{"type":"lock","data":{"locked":true,"source":"schedule","scheduleName":"晚自习","scheduleEnd":"…","scheduleId":3,"override":null,"overrideUntil":null,"nextChangeAt":"…","nextLocked":false,"schoolName":"…","lockPersonalization":false,"globalWallpaper":null,"serverConfigSynced":true,"scheduleActive":true}}
 {"type":"config","data":{"unlockEnabled":true,"unlockDurationMinutes":15,"unlockPinLength":6}}
 {"type":"prefs","data":{ }}
 {"type":"messages","data":[]}

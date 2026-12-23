@@ -25,7 +25,7 @@ function snapshots() {
       locked: true, source: "schedule", scheduleName: "性能测试",
       scheduleEnd: iso(now + 3600 * 1000), scheduleId: 1, override: null, overrideUntil: null,
       nextChangeAt: iso(now + 3600 * 1000), nextLocked: false,
-      licenseNotice: "上课时间，请专注课堂", schoolName: "iLock 课堂",
+      schoolName: "iLock 课堂",
       lockPersonalization: false, globalWallpaper: null, serverConfigSynced: true,
       scheduleActive: true,
     } },

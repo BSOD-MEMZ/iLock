@@ -107,7 +107,6 @@ class UnlockRequestDecisionBody(BaseModel):
 
 class SettingsBody(BaseModel):
     timezone: str | None = None
-    lockNotice: str | None = Field(default=None, max_length=200)
     schoolName: str | None = Field(default=None, max_length=60)
     lockPersonalization: bool | None = None
     unlockDurationMinutes: int | None = None
@@ -611,7 +610,6 @@ def create_app(
         wp_rev = str(cfg.get("global_wallpaper_rev") or "")
         return {
             "timezone": cfg.get("timezone"),
-            "lockNotice": cfg.get("lock_notice"),
             "schoolName": cfg.get("school_name"),
             "lockPersonalization": bool(cfg.get("lock_personalization", False)),
             "globalWallpaperName": str(cfg.get("global_wallpaper_name") or ""),
@@ -818,7 +816,6 @@ def create_app(
             "settings": {
                 "serverId": str(cfg.get("server_id") or ""),
                 "timezone": cfg.get("timezone"),
-                "lockNotice": cfg.get("lock_notice"),
                 "schoolName": cfg.get("school_name"),
                 "lockPersonalization": bool(cfg.get("lock_personalization", False)),
                 "unlockDurationMinutes": cfg.get("unlock_duration_minutes"),
@@ -900,8 +897,6 @@ def create_app(
             except ZoneInfoNotFoundError:
                 raise HTTPException(status_code=400, detail="时区无效")
             updates["timezone"] = tz_value
-        if "lockNotice" in raw_settings:
-            updates["lock_notice"] = require_text(raw_settings["lockNotice"], "锁屏寄语", 200).strip()[:200]
         if "schoolName" in raw_settings:
             updates["school_name"] = require_text(raw_settings["schoolName"], "学校 / 系统名称", 60).strip()[:60]
         if "lockPersonalization" in raw_settings:
@@ -1732,9 +1727,6 @@ def create_app(
                 raise HTTPException(status_code=400, detail="时区无效")
             updates["timezone"] = body.timezone
             changed.append("timezone")
-        if body.lockNotice is not None and body.lockNotice.strip() != cfg.get("lock_notice"):
-            updates["lock_notice"] = body.lockNotice.strip()[:200]
-            changed.append("lockNotice")
         if body.schoolName is not None and body.schoolName.strip() != cfg.get("school_name"):
             updates["school_name"] = body.schoolName.strip()[:60]
             changed.append("schoolName")

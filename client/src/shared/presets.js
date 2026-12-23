@@ -86,7 +86,6 @@
     widgets: {
       clock: true,
       date: true,
-      notice: true,
       lockInfo: true,
       nextChange: true,
       messages: true,

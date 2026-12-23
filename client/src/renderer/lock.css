@@ -197,16 +197,11 @@ body.light .wallpaper-dim { background: #fff; }
   width: min(440px, 100%); margin-left: 0; margin-top: clamp(20px, 4vh, 40px);
   display: flex; flex-direction: column; gap: 12px;
 }
-md-elevated-card.notice, md-elevated-card.card {
+md-elevated-card.card {
   display: flex; flex-direction: column;
   --md-elevated-card-container-color: var(--notif-surface);
   --md-elevated-card-container-shape: var(--md-sys-shape-corner-extra-large);
   --md-elevated-card-container-elevation: 0;
-}
-md-elevated-card.notice { padding: 14px 18px; }
-.notice-text {
-  color: var(--lock-text); font-size: 14px; line-height: 20px;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 md-elevated-card.card { padding: 14px 18px 16px; }
 .card-head { display: flex; align-items: center; flex: none; margin-bottom: 8px; }

@@ -26,7 +26,6 @@
   const WIDGET_LABELS = {
     clock: "大时钟",
     date: "日期与星期",
-    notice: "锁屏寄语",
     lockInfo: "锁定原因提示",
     nextChange: "锁定计划卡片",
     messages: "老师消息卡片",
@@ -171,9 +170,9 @@
       pvDate.textContent = A.formatDate(now);
     }
     const notice = $("#pv-notice");
-    const showNotice = p.widgets.notice && serverLockNotice();
-    notice.textContent = stateNotice();
-    notice.style.display = showNotice ? "" : "none";
+    const customText = String(p.customText || "");
+    notice.textContent = customText;
+    notice.style.display = customText ? "" : "none";
 
     const nextCard = $("#pv-card-next");
     if (nextCard) nextCard.style.display = p.widgets.nextChange ? "" : "none";
@@ -218,10 +217,6 @@
     });
     setDisabled(seg, !canEditPersonalization());
   }
-  let serverCfgInfo = { schoolName: "iLock 课堂", licenseNotice: "" };
-  function serverSchool() { return serverCfgInfo.schoolName; }
-  function serverLockNotice() { return serverCfgInfo.licenseNotice || "上课时间，请专注课堂"; }
-  function stateNotice() { return prefs.customText ? `${serverLockNotice()} · ${prefs.customText}` : serverLockNotice(); }
 
   // ------------------------------------------------------------ appearance controls
   function renderPolicyBanner() {
@@ -928,7 +923,6 @@
   });
   api.lock.onState((ls) => {
     lockState = ls || {};
-    serverCfgInfo = { schoolName: lockState.schoolName || "iLock 课堂", licenseNotice: lockState.licenseNotice || "" };
     renderBehavior();
     applyPreview();
     if (document.querySelector('.st-panel[data-panel="status"]:not(.hidden)')) renderStatus();
@@ -966,7 +960,6 @@
     connState = info.connState || "";
     connError = info.connError || null;
     lockState = await api.lock.state();
-    serverCfgInfo = { schoolName: lockState.schoolName || "iLock 课堂", licenseNotice: lockState.licenseNotice || "" };
     try {
       const u = await api.lock.unlockStatus();
       unlocked_pw_enabled = Boolean(u && u.enabled);

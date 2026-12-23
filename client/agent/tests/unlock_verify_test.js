@@ -152,7 +152,7 @@ function welcomeFor(deviceId, secret) {
       override: null, overrideUntil: null, nextChangeAt: null, nextLocked: null,
     },
     config: {
-      schedules: [], timezone: 'Asia/Shanghai', lockNotice: '', schoolName: 'Test School',
+      schedules: [], timezone: 'Asia/Shanghai', schoolName: 'Test School',
       webMonitor: { enabled: false, patterns: [] }, unlockEnabled: true,
       unlockDurationMinutes: 15, serverTime: new Date().toISOString(),
     },

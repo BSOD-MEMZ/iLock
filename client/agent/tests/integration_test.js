@@ -257,7 +257,6 @@ async function main() {
       config: {
         schedules: [],
         timezone: 'Asia/Shanghai',
-        lockNotice: 'Notice text',
         schoolName: 'Test School',
         lockPersonalization: true,
         globalWallpaper: {
@@ -317,7 +316,6 @@ async function main() {
         assert(msg.data.locked === true, 'lock.locked');
         assert(msg.data.source === 'manual', 'lock.source');
         assert(msg.data.override === 'lock', 'lock.override');
-        assert(msg.data.licenseNotice === 'Notice text', 'lock.licenseNotice');
         assert(msg.data.schoolName === 'Test School', 'lock.schoolName');
         assert(msg.data.lockPersonalization === true, 'lock.lockPersonalization');
         assert(msg.data.globalWallpaper && msg.data.globalWallpaper.version === 'abc123',
@@ -485,7 +483,7 @@ async function main() {
     conn2.sendJson({
       type: 'welcome', deviceId: 'dtest123', secret: '',
       state: lockState(false, { source: 'manual', override: 'unlock' }),
-      config: { schedules: [], timezone: 'Asia/Shanghai', lockNotice: 'Notice text', schoolName: 'Test School',
+      config: { schedules: [], timezone: 'Asia/Shanghai', schoolName: 'Test School',
         unlockEnabled: true, unlockDurationMinutes: 15 },
     });
 
@@ -499,7 +497,7 @@ async function main() {
     conn3.sendJson({
       type: 'welcome', deviceId: 'dtest123', secret: '',
       state: lockState(false, { source: 'manual', override: 'unlock' }),
-      config: { schedules: [], timezone: 'Asia/Shanghai', lockNotice: 'Notice text', schoolName: 'Test School',
+      config: { schedules: [], timezone: 'Asia/Shanghai', schoolName: 'Test School',
         unlockEnabled: true, unlockDurationMinutes: 15 },
     });
     await sleep(200);

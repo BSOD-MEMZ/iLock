@@ -24,7 +24,6 @@ DEFAULTS: dict[str, Any] = {
     "unlock_password_hash": "",
     "unlock_duration_minutes": 15,
     "offline_timeout_seconds": 25,
-    "lock_notice": "上课时间，请专注课堂",
     "web_monitor_enabled": True,
     "blocklist": [],
     "blocklist_updated_at": "",
@@ -54,7 +53,7 @@ DEFAULTS: dict[str, Any] = {
 
 # Settings that are safe to send to clients (never secrets).
 CLIENT_SETTING_KEYS = [
-    "timezone", "lock_notice", "web_monitor_enabled", "blocklist",
+    "timezone", "web_monitor_enabled", "blocklist",
     "lock_personalization", "global_wallpaper", "global_wallpaper_rev", "global_wallpaper_name",
 ]
 
@@ -67,6 +66,9 @@ class Config:
         # Enrollment keys were removed: clients now join without one. Drop any
         # stale key left behind by an older version so it is never reused.
         self.db.execute("DELETE FROM settings WHERE key = 'enrollment_key'")
+        # The lock-screen notice setting was removed entirely; drop the stale
+        # row so it is never shipped to clients again.
+        self.db.execute("DELETE FROM settings WHERE key = 'lock_notice'")
         self._ensure_defaults()
         # OTA is silent and always on with no admin UI to re-enable it, so a
         # stored "disabled" value from an older version must not persist.

@@ -83,7 +83,7 @@ async function main() {
           nextChangeAt: null, nextLocked: null,
         },
         config: {
-          schedules: [], timezone: 'Asia/Shanghai', lockNotice: '', schoolName: 'Test',
+          schedules: [], timezone: 'Asia/Shanghai', schoolName: 'Test',
           webMonitor: { enabled: false, patterns: [] }, unlockEnabled: false,
           unlockDurationMinutes: 15, serverTime: new Date().toISOString(),
         },

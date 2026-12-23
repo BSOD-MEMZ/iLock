@@ -225,7 +225,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
   - 解锁密码只允许 4~64 位 ASCII 数字（服务端 `PUT /api/unlock-password` 严格校验，旧的非数字密码无法再通过校验）
   - 离线判定时间（秒，默认 25，可设 20~300；不得短于学生端心跳口径，否则会把正常在线的学生机误判为离线）
   - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度（默认 480，最高 640）与 JPEG 质量（默认 42，最高 50）；学生端还会强制把每帧缩放到高度不超过 500px 再发送
-  - 锁屏寄语、学校名称、服务器对外地址
+  - 学校名称、服务器对外地址
 - 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`policy.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。`state.json` 里的 `lastScheduleCache` 保存离线计划、`messageCache` 保存最近 50 条老师消息；`policy.json` 缓存最近一次服务端下发的全局壁纸/个性化策略，供离线启动时回退使用；`wallpapers/global-<version>.*` 是下载后的全局壁纸。
 - 全局壁纸文件保存在服务端 `server/data/global-wallpaper.*`，公开下载地址为 `/api/global-wallpaper`；管理员在「系统设置 → 锁屏与个性化」上传/移除。
 
@@ -357,7 +357,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 - **管理员策略**：服务端可下发全局壁纸，学生端锁屏强制使用（学生自己的壁纸选择仍保留在本地，
   移除全局壁纸后恢复）；「锁定学生个性化功能」开启后，外观与锁屏组件控件变为只读，主进程也会
   拒绝这些字段的写入，但置顶/焦点等行为设置仍可调整。
-- **锁屏组件**：大时钟、日期、锁屏寄语、锁定原因、锁定计划卡片、老师消息卡片、
+- **锁屏组件**：大时钟、日期、锁定原因、锁定计划卡片、老师消息卡片、
   系统通知卡片、天气均可开关；天气城市用 Open-Meteo 搜索并返回候选列表后选择（默认株洲）；24 小时制、显示秒数、自定义短句。
 - **状态栏与音量**：天气、音量、Wi-Fi、设置的状态栏图标整组停靠右上或右下；点击音量图标或媒体卡片「这台电脑」胶囊打开 LineageOS 音量卡片，拖动设备音量条调整 Windows 主输出。
 - **锁屏行为**：置顶显示、尽量保持焦点、解锁状态、快捷关机/重启。

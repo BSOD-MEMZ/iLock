@@ -52,7 +52,7 @@ function startMockServer(patterns) {
           serverTime: new Date().toISOString(),
           state: { locked: false, source: 'none', scheduleId: null, scheduleName: null,
             scheduleEnd: null, override: null, overrideUntil: null, nextChangeAt: null, nextLocked: null },
-          config: { schedules: [], timezone: 'Asia/Shanghai', lockNotice: '', schoolName: 'Test School',
+          config: { schedules: [], timezone: 'Asia/Shanghai', schoolName: 'Test School',
             webMonitor: { enabled: true, patterns }, unlockEnabled: true,
             unlockDurationMinutes: 15, serverTime: new Date().toISOString() },
         });

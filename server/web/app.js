@@ -2596,7 +2596,6 @@
       if (!state.settings) { const data = await api("/api/state"); applyState(data); }
     } catch (e) { toast("加载设置失败", e.message, "danger"); return; }
     const s = state.settings || {};
-    const schoolName = el("input", { class: "input", type: "text", value: s.schoolName || "", maxlength: "60" });
     const tzSel = el("select", { class: "input" });
     for (const z of ["Asia/Shanghai", "Asia/Hong_Kong", "Asia/Taipei", "Asia/Tokyo", "Asia/Singapore", "UTC"]) {
       const o = el("option", { value: z }, z); if ((s.timezone || "Asia/Shanghai") === z) o.selected = true; tzSel.append(o);
@@ -2695,7 +2694,7 @@
         const res = await api("/api/settings", {
           method: "PUT",
           body: {
-            schoolName: schoolName.value, timezone: tzSel.value,
+            timezone: tzSel.value,
             lockPersonalization: Boolean(lockPersonalization.selected),
             unlockDurationMinutes: Number(unlockDur.value), offlineTimeoutSeconds: Number(timeout.value),
             screenIntervalMs: Number(screenInterval.value), screenWidth: Number(screenWidth.value),
@@ -2703,7 +2702,6 @@
           },
         });
         state.settings = res.settings;
-        $("#brand-school").textContent = state.settings.schoolName || "教室一体机管理系统";
         toast("设置已保存", res.changed && res.changed.length ? `已更新：${res.changed.length} 项` : "没有需要更新的项目", "success", 2200);
         closeModal();
       } catch (e) { toast("保存失败", e.message, "danger"); save.disabled = false; }
@@ -2737,7 +2735,6 @@
     ];
     const panels = {
       general: el("div", { class: "settings-panel" },
-        el("label", { class: "field" }, el("span", {}, "学校 / 系统名称"), schoolName),
         el("label", { class: "field" }, el("span", {}, "管理面板主题"), themeSel),
         el("div", { class: "form-grid" },
           el("label", { class: "field" }, el("span", {}, "时区"), tzSel),
@@ -3017,7 +3014,6 @@
 
   // ------------------------------------------------------------ global render
   function renderAll() {
-    if (state.settings) $("#brand-school").textContent = state.settings.schoolName || "教室一体机管理系统";
     updateBadges();
     updateDesktopNotifyButton();
     renderUnlockSnackbar();

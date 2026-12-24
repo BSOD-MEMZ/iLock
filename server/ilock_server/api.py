@@ -107,7 +107,6 @@ class UnlockRequestDecisionBody(BaseModel):
 
 class SettingsBody(BaseModel):
     timezone: str | None = None
-    schoolName: str | None = Field(default=None, max_length=60)
     lockPersonalization: bool | None = None
     unlockDurationMinutes: int | None = None
     offlineTimeoutSeconds: int | None = None
@@ -510,7 +509,7 @@ def create_app(
     def discovery_info() -> dict[str, Any]:
         return {
             "instanceId": str(cfg.get("server_id") or ""),
-            "name": str(cfg.get("school_name") or ""),
+            "name": "iLock",  # Legacy discovery clients expect a non-empty product name.
             "urls": discovery_urls(),
         }
 
@@ -610,7 +609,6 @@ def create_app(
         wp_rev = str(cfg.get("global_wallpaper_rev") or "")
         return {
             "timezone": cfg.get("timezone"),
-            "schoolName": cfg.get("school_name"),
             "lockPersonalization": bool(cfg.get("lock_personalization", False)),
             "globalWallpaperName": str(cfg.get("global_wallpaper_name") or ""),
             "globalWallpaperVersion": wp_rev if wp_path else "",
@@ -816,7 +814,6 @@ def create_app(
             "settings": {
                 "serverId": str(cfg.get("server_id") or ""),
                 "timezone": cfg.get("timezone"),
-                "schoolName": cfg.get("school_name"),
                 "lockPersonalization": bool(cfg.get("lock_personalization", False)),
                 "unlockDurationMinutes": cfg.get("unlock_duration_minutes"),
                 "offlineTimeoutSeconds": cfg.get("offline_timeout_seconds"),
@@ -897,8 +894,6 @@ def create_app(
             except ZoneInfoNotFoundError:
                 raise HTTPException(status_code=400, detail="时区无效")
             updates["timezone"] = tz_value
-        if "schoolName" in raw_settings:
-            updates["school_name"] = require_text(raw_settings["schoolName"], "学校 / 系统名称", 60).strip()[:60]
         if "lockPersonalization" in raw_settings:
             updates["lock_personalization"] = require_bool(
                 raw_settings["lockPersonalization"], "锁定学生个性化功能")
@@ -1727,9 +1722,6 @@ def create_app(
                 raise HTTPException(status_code=400, detail="时区无效")
             updates["timezone"] = body.timezone
             changed.append("timezone")
-        if body.schoolName is not None and body.schoolName.strip() != cfg.get("school_name"):
-            updates["school_name"] = body.schoolName.strip()[:60]
-            changed.append("schoolName")
         if body.lockPersonalization is not None and bool(body.lockPersonalization) != bool(cfg.get("lock_personalization", False)):
             updates["lock_personalization"] = bool(body.lockPersonalization)
             changed.append("lockPersonalization")

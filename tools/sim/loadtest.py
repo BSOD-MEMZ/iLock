@@ -495,14 +495,14 @@ async def scenario_full(srv: core.ServerProcess, admin: core.SimAdmin, args, rep
               f"ok={result.get('ok')} error={result.get('error')} events={rows}")
 
     # ------------------------------------------------------ settings atomicity
-    before_school = (await admin.state())["settings"]["schoolName"]
+    before_timezone = (await admin.state())["settings"]["timezone"]
     status, _, _ = await admin.request("PUT", "/api/settings", json_body={
-        "schoolName": "PARTIAL-WRITE", "unlockDurationMinutes": 0,
+        "timezone": "UTC" if before_timezone != "UTC" else "Asia/Tokyo", "unlockDurationMinutes": 0,
     }, expect=(400,))
-    after_school = (await admin.state())["settings"]["schoolName"]
-    rep.check("settings: rejected update is atomic", after_school == before_school,
-              f"schoolName {before_school!r} -> {after_school!r} despite HTTP {status}")
-    await admin.set_settings(unlockDurationMinutes=15, schoolName=before_school or "iLock 课堂")
+    after_timezone = (await admin.state())["settings"]["timezone"]
+    rep.check("settings: rejected update is atomic", after_timezone == before_timezone,
+              f"timezone {before_timezone!r} -> {after_timezone!r} despite HTTP {status}")
+    await admin.set_settings(unlockDurationMinutes=15, timezone=before_timezone)
 
     # ------------------------------------------------------------------ tamper
     if args.tamper:

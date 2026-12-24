@@ -28,7 +28,6 @@ DEFAULTS: dict[str, Any] = {
     "blocklist": [],
     "blocklist_updated_at": "",
     "public_server_url": "",
-    "school_name": "iLock 课堂",
     # OTA release source (Netlify). Silent and always on: enabled by default,
     # no admin UI, never announced to teachers or students.
     "ota_enabled": True,
@@ -68,7 +67,7 @@ class Config:
         self.db.execute("DELETE FROM settings WHERE key = 'enrollment_key'")
         # The lock-screen notice setting was removed entirely; drop the stale
         # row so it is never shipped to clients again.
-        self.db.execute("DELETE FROM settings WHERE key = 'lock_notice'")
+        self.db.execute("DELETE FROM settings WHERE key IN ('lock_notice', 'school_name')")
         self._ensure_defaults()
         # OTA is silent and always on with no admin UI to re-enable it, so a
         # stored "disabled" value from an older version must not persist.

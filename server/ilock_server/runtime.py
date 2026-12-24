@@ -217,7 +217,6 @@ class Runtime:
                 "enabled": bool(self.cfg.get("web_monitor_enabled", True)),
                 "patterns": list(self.cfg.get("blocklist", []) or []),
             },
-            "schoolName": self.cfg.get("school_name", "iLock 课堂"),
             "lockPersonalization": bool(self.cfg.get("lock_personalization", False)),
             "globalWallpaper": global_wallpaper,
             "unlockEnabled": bool(self.cfg.get("unlock_password_hash", "")),

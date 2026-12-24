@@ -850,7 +850,7 @@ def test_settings_and_device_rename_disable(server):
     dev = _enroll(server)
     r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"schoolName": "上课啦中学", "unlockDurationMinutes": 5})
     assert r.status_code == 200
-    assert r.json()["settings"]["schoolName"] == "上课啦中学"
+    assert "schoolName" not in r.json()["settings"]
     r = httpx.put(f"{server.base}/api/settings", headers=headers, json={"timezone": "Not/AZone"})
     assert r.status_code == 400
     r = httpx.patch(f"{server.base}/api/devices/{dev.id}", headers=headers, json={"name": "三排-12"})
@@ -1194,10 +1194,10 @@ def test_settings_update_is_atomic(server):
     before = httpx.get(f"{server.base}/api/state", headers=headers).json()["settings"]
     # One valid field followed by an invalid one: nothing may be saved.
     r = httpx.put(f"{server.base}/api/settings", headers=headers,
-                  json={"schoolName": "不应保存", "unlockDurationMinutes": 0})
+                  json={"timezone": "Asia/Tokyo", "unlockDurationMinutes": 0})
     assert r.status_code == 400
     after = httpx.get(f"{server.base}/api/state", headers=headers).json()["settings"]
-    assert after["schoolName"] == before["schoolName"]
+    assert after["timezone"] == before["timezone"]
     assert after["unlockDurationMinutes"] == before["unlockDurationMinutes"]
     # The offline timeout must stay well above the agents' 15 s heartbeat.
     assert httpx.put(f"{server.base}/api/settings", headers=headers,
@@ -1451,7 +1451,7 @@ def _seed_full_user_data(srv, *, machine_id: str, name: str, ip: str, local_ips:
     dev = Device(srv, name=name, machine_id=machine_id, extra={"ip": ip, "ips": local_ips})
     dev.ws.recv_until(lambda m: m["type"] == "lock")
     assert httpx.put(f"{srv.base}/api/settings", headers=headers, json={
-        "schoolName": "恢复学校", "timezone": "Asia/Tokyo",
+        "timezone": "Asia/Tokyo",
         "lockPersonalization": True, "unlockDurationMinutes": 20,
         "offlineTimeoutSeconds": 40, "screenIntervalMs": 1200,
         "screenWidth": 500, "screenQuality": 35,
@@ -1490,7 +1490,7 @@ def test_user_data_export_contains_full_migratable_state(server):
     assert admin_row["username"] == "admin"
     assert verify_password("admin-pass", admin_row["passwordHash"])
     assert verify_password("2468", cfg["settings"]["unlockPasswordHash"])
-    assert cfg["settings"]["schoolName"] == "恢复学校"
+    assert "schoolName" not in cfg["settings"]
     assert cfg["settings"]["adminSessionDays"] >= 1
     # Joined machines keep their IPs, machine identity and reconnect credential
     # hash, which is what makes the backup usable on a fresh server.
@@ -1535,7 +1535,7 @@ def test_user_data_import_roundtrip_restores_everything(server):
 
     # Damage the live dataset in every section, and add unrelated records.
     assert httpx.put(f"{server.base}/api/settings", headers=headers, json={
-        "schoolName": "被改掉", "timezone": "UTC", "unlockDurationMinutes": 5,
+        "timezone": "UTC", "unlockDurationMinutes": 5,
         "lockPersonalization": False, "screenIntervalMs": 5000, "screenWidth": 640, "screenQuality": 50,
     }).status_code == 200
     assert httpx.put(f"{server.base}/api/unlock-password", headers=headers,
@@ -1566,7 +1566,7 @@ def test_user_data_import_roundtrip_restores_everything(server):
     assert st.status_code == 200
     state = st.json()
     assert state["admin"]["username"] == "admin"
-    assert state["settings"]["schoolName"] == "恢复学校"
+    assert "schoolName" not in state["settings"]
     assert state["settings"]["timezone"] == "Asia/Tokyo"
     assert state["settings"]["screenQuality"] == 35
     assert state["blocklist"]["patterns"] == ["bilibili.com", "douyin.com"]
@@ -1624,11 +1624,11 @@ def test_user_data_import_on_fresh_server_continues_the_same_installation(server
         b_only = Device(fresh, name="新电脑专属机", machine_id="FRESH-ONLY-MACHINE")
         b_only.ws.recv_until(lambda m: m["type"] == "lock")
         assert httpx.put(f"{fresh.base}/api/settings", headers=fresh_headers,
-                         json={"schoolName": "新电脑原设置"}).status_code == 200
+                         json={"timezone": "UTC"}).status_code == 200
 
         imported = httpx.post(f"{fresh.base}/api/config/import", headers=fresh_headers, json=backup)
         assert imported.status_code == 200, imported.text
-        assert imported.json()["settings"]["schoolName"] == "恢复学校"
+        assert imported.json()["settings"]["timezone"] == "Asia/Tokyo"
 
         # The old importing session stays valid, now carrying the backup's
         # admin identity. The backup's credentials replace the local admin.
@@ -1708,7 +1708,7 @@ def test_legacy_v1_config_file_still_imports_without_touching_devices_or_account
     assert result["summary"]["devices"] is None and result["summary"]["admins"] is None
     assert result["summary"]["schedules"] == 1
     st = httpx.get(f"{server.base}/api/state", headers=headers).json()
-    assert st["settings"]["schoolName"] == "旧格式学校"
+    assert "schoolName" not in st["settings"]
     assert st["settings"]["timezone"] == "Asia/Tokyo"
     assert [s["name"] for s in st["schedules"]] == ["旧计划"]
     assert st["blocklist"]["patterns"] == ["example.com"]
@@ -1727,7 +1727,7 @@ def test_user_data_import_validates_and_never_partially_writes(server):
     )
     original = httpx.get(f"{server.base}/api/config/export", headers=headers).json()
     before = httpx.get(f"{server.base}/api/state", headers=headers).json()
-    before_school = before["settings"]["schoolName"]
+    before_timezone = before["settings"]["timezone"]
     before_schedules = [s["name"] for s in before["schedules"]]
     before_device_ids = [d["id"] for d in before["devices"]]
     before_admins = server.app.state.db.query("SELECT id, username, password_hash FROM admins ORDER BY id")
@@ -1747,11 +1747,11 @@ def test_user_data_import_validates_and_never_partially_writes(server):
     # Bad nested values in each section, with changes in earlier sections, must
     # roll the whole import back.
     mutations = []
-    mutations.append({**original, "settings": {**original["settings"], "schoolName": "不应写入"},
+    mutations.append({**original, "settings": {**original["settings"], "timezone": "UTC"},
                       "schedules": [{"name": "坏计划", "days": [1], "startTime": "08:00",
                                      "endTime": "08:00"}]})
     mutations.append({**original, "settings": {
-        **original["settings"], "schoolName": "不应写入", "unlockPasswordHash": "not-a-hash"}})
+        **original["settings"], "timezone": "UTC", "unlockPasswordHash": "not-a-hash"}})
     mutations.append({**original, "settings": {**original["settings"], "screenQuality": 99}})
     mutations.append({**original, "globalWallpaper": {
         "name": "x.png", "mime": "image/png", "data": "aGVsbG8="}})
@@ -1767,7 +1767,7 @@ def test_user_data_import_validates_and_never_partially_writes(server):
         r = httpx.post(f"{server.base}/api/config/import", headers=headers, json=bad)
         assert r.status_code == 400, (r.status_code, r.text, bad)
         st = httpx.get(f"{server.base}/api/state", headers=headers).json()
-        assert st["settings"]["schoolName"] == before_school
+        assert st["settings"]["timezone"] == before_timezone
         assert [s["name"] for s in st["schedules"]] == before_schedules
         assert [d["id"] for d in st["devices"]] == before_device_ids
         assert st["settings"]["screenQuality"] == original["settings"]["screenQuality"]

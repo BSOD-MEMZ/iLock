@@ -354,7 +354,10 @@ md-outlined-text-field.bl-textarea {
 .bl-prev-item .rule { font-family: var(--m3e-font-mono); font-size: 12px; color: var(--md-sys-color-on-surface-variant); }
 
 /* ---------------------------------------------------------------- messages */
-.msg-compose-wrap { display: flex; flex-direction: column; gap: 16px; max-width: 980px; }
+.msg-compose-wrap { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 20px; max-width: 1240px; }
+.msg-compose-wrap .panel { min-width: 0; }
+#msg-compose > .btn { align-self: flex-end; }
+@media (max-width: 1040px) { .msg-compose-wrap { grid-template-columns: minmax(0, 1fr); } }
 .msg-list { display: flex; flex-direction: column; gap: 8px; }
 .msg-item { padding: 16px; border-radius: var(--md-sys-shape-corner-medium); background: var(--md-sys-color-surface-container); }
 .msg-item .top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }

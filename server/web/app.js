@@ -891,6 +891,7 @@
     stopScreenStreaming();
     state.token = "";
     state.admin = null;
+    resetMessagePage();
     state.unlockRequests = [];
     state.unlockResolving.clear();
     stopUnlockPoll();
@@ -1061,6 +1062,7 @@
         const list = msg.devices || [];
         state.deviceOrder = list.map((d) => d.id);
         state.devices = new Map(list.map((d) => [d.id, d]));
+        if (state.view === "messages") messageComposer?.refreshTargets();
         computeStats();
         renderMonitor();
         renderSidebar();
@@ -1082,6 +1084,7 @@
         if (!state.devices.has(d.id)) state.deviceOrder.push(d.id);
         const prev = state.devices.get(d.id);
         state.devices.set(d.id, d);
+        if (state.view === "messages" && (!prev || prev.name !== d.name || prev.online !== d.online)) messageComposer?.refreshTargets();
         computeStats();
         updateDeviceCard(d);
         updateBulkbar();
@@ -1110,6 +1113,7 @@
         state.devices.delete(msg.deviceId);
         state.deviceOrder = state.deviceOrder.filter((id) => id !== msg.deviceId);
         state.checked.delete(msg.deviceId);
+        if (state.view === "messages") messageComposer?.refreshTargets();
         if (state.selectedId === msg.deviceId) state.selectedId = null;
         if (state.unlockRequests.some((ev) => ev.deviceId === msg.deviceId)) {
           commitUnlockRequests(state.unlockRequests.filter((ev) => ev.deviceId !== msg.deviceId));
@@ -1829,7 +1833,7 @@
   }
 
   // ------------------------------------------------------------ messages
-  function sendMessageModal(preselected) {
+  function createMessageComposer(preselected, modal = false) {
     const titleInput = el("input", { class: "input", type: "text", maxlength: "80", placeholder: "例如：请同学们保持安静" });
     const bodyInput = el("textarea", { class: "input", style: "min-height:96px;resize:vertical", maxlength: "500", placeholder: "消息内容（可选）" });
     let level = "info";
@@ -1847,7 +1851,9 @@
     const targetWrap = el("div", {});
     let targets = preselected && preselected.length ? new Set(preselected) : null;
     function renderTargets() {
-      targetWrap.innerHTML = "";
+      const scrollTop = targetWrap.firstElementChild?.scrollTop || 0;
+      if (targets) for (const id of targets) if (!state.devices.has(id)) targets.delete(id);
+      targetWrap.replaceChildren();
       const all = targets === null;
       const box = el("div", { class: "device-picker" });
       box.append(el("label", {}, (() => { const c = el("input", { type: "checkbox" }); c.checked = all; c.addEventListener("change", () => { targets = c.checked ? null : new Set(); renderTargets(); }); return c; })(), `全部学生机（当前 ${state.deviceOrder.length} 台）`));
@@ -1860,11 +1866,12 @@
         c.addEventListener("change", () => {
           if (!targets) targets = new Set();
           if (c.checked) targets.add(id); else targets.delete(id);
-          renderTargets();
+
         });
         box.append(el("label", {}, c, `${d.name}`, el("span", { class: "m3e-type-label-small dim", style: "margin-left:auto" }, d.online ? "在线" : "离线")));
       }
       targetWrap.append(box);
+      box.scrollTop = scrollTop;
     }
     renderTargets();
     const send = el("button", { class: "btn primary", type: "button" }, icon("send", 14), "发送消息");
@@ -1874,21 +1881,30 @@
       if (targets instanceof Set && targets.size === 0) { toast("请至少选择一台学生机", "", "warning"); return; }
       send.disabled = true;
       try {
-        const res = await api("/api/messages", { method: "POST", body: { title, body: bodyInput.value.trim(), level, deviceIds: targets === null ? null : Array.from(targets) } });
+        const bodyText = bodyInput.value.trim();
+        const res = await api("/api/messages", { method: "POST", body: { title, body: bodyText, level, deviceIds: targets === null ? null : Array.from(targets) } });
         toast("消息已发送", res.queued ? `已送达 ${res.delivered} 台，${res.queued} 台将在上线后收到。` : `已送达 ${res.delivered} 台在线学生机。`, "success");
-        closeModal();
+        if (modal && send.isConnected) closeModal();
+        else if (!modal) {
+          if (titleInput.value.trim() === title) titleInput.value = "";
+          if (bodyInput.value.trim() === bodyText) bodyInput.value = "";
+          send.disabled = false;
+        }
         loadMessages();
       } catch (e) { toast("发送失败", e.message, "danger"); send.disabled = false; }
     });
-    const modal = openModal({
-      title: "发送消息给学生机",
-      width: "wide",
-      body: el("div", {},
-        el("label", { class: "field" }, el("span", {}, "消息标题"), titleInput),
-        el("div", { class: "field" }, el("span", {}, "消息内容（可选）"), bodyInput),
-        el("div", { class: "field" }, el("span", {}, "重要程度"), levelWrap),
-        el("div", { class: "field" }, el("span", {}, "接收设备"), targetWrap)
-      ),
+    const body = el("div", {},
+      el("label", { class: "field" }, el("span", {}, "消息标题"), titleInput),
+      el("div", { class: "field" }, el("span", {}, "消息内容（可选）"), bodyInput),
+      el("div", { class: "field" }, el("span", {}, "重要程度"), levelWrap),
+      el("div", { class: "field" }, el("span", {}, "接收设备"), targetWrap)
+    );
+    return { body, send, titleInput, refreshTargets: renderTargets };
+  }
+  function sendMessageModal(preselected) {
+    const { body, send, titleInput } = createMessageComposer(preselected, true);
+    openModal({
+      title: "发送消息给学生机", width: "wide", body,
       footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "取消"), send],
     });
     setTimeout(() => titleInput.focus(), 30);
@@ -1896,43 +1912,26 @@
   async function loadMessages() {
     try { const res = await api("/api/messages?limit=50"); state.messages = res.messages || []; if (state.view === "messages") renderMessages(); } catch (e) {}
   }
-  let messagesBuilt = false;
+  let messageComposer = null;
+  function resetMessagePage() {
+    state.messages = [];
+    messageComposer = null;
+    $("#view-messages")?.replaceChildren();
+  }
   function renderMessages() {
     const view = $("#view-messages");
     if (!view) return;
-    if (!messagesBuilt) {
-      view.innerHTML = "";
-      view.append(
-        el("div", { class: "page-head" },
-          el("div", {}, el("h2", {}, "消息")),
-          el("div", { class: "spacer" }),
-          el("button", { class: "btn primary", onclick: () => sendMessageModal() }, icon("send", 14), "新建消息")
-        ),
+    if (!messageComposer) {
+      messageComposer = createMessageComposer();
+      view.replaceChildren(
+        el("div", { class: "page-head" }, el("h2", {}, "消息")),
         el("div", { class: "msg-compose-wrap" },
-          el("md-outlined-card", { class: "panel panel-pad", id: "msg-quick" }),
+          el("md-outlined-card", { class: "panel panel-pad", id: "msg-compose" }, messageComposer.body, messageComposer.send),
           el("md-outlined-card", { class: "panel panel-pad", id: "msg-history" })
         )
       );
-      messagesBuilt = true;
-      const quick = $("#msg-quick");
-      quick.append(
-        el("h3", { class: "m3e-type-title-medium-emphasized" }, "快速发送"),
-        el("div", { style: "display:flex;flex-wrap:wrap;gap:8px", id: "quick-chips" })
-      );
-      const chips = [
-        ["请保持课堂安静", "上课期间请不要交头接耳，保持课堂安静。", "info"],
-        ["课间休息结束", "课间休息即将结束，请同学们回到座位，准备上课。", "important"],
-        ["紧急通知", "请立即停止当前操作，等待老师安排。", "urgent"],
-      ];
-      for (const [t, b, lv] of chips) {
-        $("#quick-chips").append(el("button", { class: `btn sm ${lv === "urgent" ? "danger" : "ghost"}`, onclick: async () => {
-          try {
-            const res = await api("/api/messages", { method: "POST", body: { title: t, body: b, level: lv, deviceIds: null } });
-            toast("消息已发送", res.queued ? `已送达 ${res.delivered} 台，${res.queued} 台将在上线后收到。` : `已送达 ${res.delivered} 台在线学生机。`, "success");
-            loadMessages();
-          } catch (e) { toast("发送失败", e.message, "danger"); }
-        } }, t));
-      }
+    } else {
+      messageComposer.refreshTargets();
     }
     const history = $("#msg-history");
     if (!history) return;
@@ -2510,7 +2509,7 @@
     state.deviceOrder = [];
     state.schedules = [];
     state.events = [];
-    state.messages = [];
+    resetMessagePage();
   }
   async function refreshAfterUserImport() {
     resetUiAfterUserImport();
@@ -3256,7 +3255,7 @@
         icons: true,
         steps: [
           { icon: "desktop_windows", title: "监控", detail: "点一台学生机，右边会出现实时画面。" },
-          { icon: "chat_bubble", title: "消息", detail: "勾选学生机，再点「新建消息」，就能发通知。" },
+          { icon: "chat_bubble", title: "消息", detail: "填写消息，选择接收设备后发送。" },
           { icon: "notifications", title: "通知", detail: "学生申请解锁、退出程序、卸载程序，都会在这里提醒你。" },
         ],
         cta: welcomeCta("去设备监控", "desktop_windows", () => { closeWelcome(true); switchView("monitor"); }),

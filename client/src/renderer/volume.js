@@ -10,20 +10,8 @@
  *   packages/SystemUI/src/com/android/systemui/media/dialog/MediaOutputAdapter.java
  *   packages/SystemUI/animation/src/com/android/systemui/animation/DialogTransitionAnimator.kt
  *
- * DialogTransitionAnimator uses 500 ms (Interpolators.EMPHASIZED =
- * cubic-bezier(.2, 0, 0, 1)) for the bounds/corner morph.  The clicked view is
- * hidden and a ghost of that view travels into the dialog; the original
- * remains INVISIBLE for as long as the dialog is open (ViewDialogTransition
- * AnimatorController).
- *
- * iLock keeps the whole dialog card (surface and content) as one transform
- * instead of fading the content in separately: the card itself expands from
- * the clicked view's bounds to its centred resting bounds, while the source
- * ghost rides the same bounds. The two surfaces cross-dissolve linearly over
- * the whole 500 ms transition (the source label leaves after 90 ms on open and
- * rejoins with the AOSP 200 ms + 183 ms (0, 0, .6, 1) window on close), so
- * the card never snaps to the media-card pill colour only at the end.  When a media
- * session has artwork, the dialog colours are derived from that artwork's
+ * Animate a single card with a shallow source surface, not its text and icon layers.
+ * When a media session has artwork, the dialog colours are derived from that artwork's
  * SMTC seed (the same colour source SystemUI uses), not from the wallpaper.
  * The media output list then cross-fades the selected device row's active
  * seekbar background over 500 ms with a linear interpolator.
@@ -63,14 +51,8 @@
   // Surfaces cross-dissolve linearly over the full 500 ms; the label uses a
   // short 90 ms hand-off on open and the 200 ms + 183 ms AOSP window on close.
   const MOTION = {
-    duration: 500,
+    duration: 320,
     emphasized: "cubic-bezier(0.2, 0, 0, 1)",
-    contentOut: "cubic-bezier(0, 0, 0.2, 1)",
-    contentIn: "cubic-bezier(0, 0, 0.6, 1)",
-    contentOutDuration: 200,
-    contentInDelay: 200,
-    contentInDuration: 183,
-    sourceLabelOutDuration: 90,
   };
   const PALETTE_VARS = [
     "--vol-dialog-bg", "--vol-item-bg", "--vol-active-bg", "--vol-progress",
@@ -373,18 +355,8 @@
   function createGhost(from) {
     removeGhost();
     if (!sourceEl || !sourceEl.isConnected) return null;
-    // The live source is visibility:hidden while the card is open, so clone a
-    // temporarily visible copy. No paint can happen inside this synchronous
-    // block, therefore the real view never flashes.
-    const wasHidden = sourceEl.classList.contains("volume-source-hidden");
-    if (wasHidden) sourceEl.classList.remove("volume-source-hidden");
-    let clone = null;
-    try {
-      clone = sourceEl.cloneNode(true);
-    } finally {
-      if (wasHidden) sourceEl.classList.add("volume-source-hidden");
-    }
-    if (!clone) return null;
+    const clone = sourceEl.cloneNode(false);
+    clone.classList.remove("volume-source-hidden");
     clone.classList.add("volume-source-clone");
     clone.removeAttribute("id");
     clone.removeAttribute("aria-label");
@@ -393,7 +365,6 @@
     clone.removeAttribute("title");
     clone.setAttribute("aria-hidden", "true");
     clone.setAttribute("tabindex", "-1");
-    for (const node of clone.querySelectorAll("[id]")) node.removeAttribute("id");
     const ghost = document.createElement("div");
     ghost.className = "volume-source-ghost";
     ghost.setAttribute("aria-hidden", "true");
@@ -435,9 +406,9 @@
     // Clone while the source is still visible, then hide the original: the
     // pill itself leaves the media card and is absent from it while the card
     // is open, exactly like GhostView.addGhost().
+    const to = targetBox();
     const ghost = createGhost(from);
     hideSource(true);
-    const to = targetBox();
     layer.classList.add("animating", "morphing");
     const cardAnim = card.animate([
       { transform: cardTransformFor(from, to) },
@@ -457,22 +428,6 @@
         easing: MOTION.emphasized,
         fill: "both",
       });
-      // The source label/icon leaves first so it never overlaps the card text
-      // while the pill surface itself keeps flying and fades slightly later.
-      // The card content underneath never fades separately: the whole card is
-      // already moving as one object.
-      const clone = ghost.querySelector(".volume-source-clone");
-      if (clone) {
-        for (const child of clone.children) {
-          animations.push(child.animate(
-            [{ opacity: 1 }, { opacity: 0 }],
-            { duration: MOTION.sourceLabelOutDuration, easing: MOTION.contentOut, fill: "both" },
-          ));
-        }
-      }
-      // The two component surfaces cross-dissolve over the full 500 ms; a
-      // short 90 ms label/icon hand-off keeps the old pill text from sitting
-      // on top of the incoming card content.
       const ghostFade = ghost.animate(
         [{ opacity: 1 }, { opacity: 0 }],
         { duration: MOTION.duration, easing: "linear", fill: "both" },
@@ -588,29 +543,11 @@
         easing: MOTION.emphasized,
         fill: "both",
       });
-      // Cross-dissolve the card surface into the source pill surface for the
-      // whole shrink, so the card never snaps to the pill colour only once it
-      // reaches the media card. The label/icon itself joins later (the AOSP
-      // contentAfterFadeIn window) to avoid two text layers crossing for long.
       const ghostFade = ghost.animate(
         [{ opacity: 0 }, { opacity: 1 }],
         { duration: MOTION.duration, easing: "linear", fill: "both" },
       );
       animations.push(ghostAnim, ghostFade);
-      const clone = ghost.querySelector(".volume-source-clone");
-      if (clone) {
-        for (const child of clone.children) {
-          animations.push(child.animate(
-            [{ opacity: 0 }, { opacity: 1 }],
-            {
-              duration: MOTION.contentInDuration,
-              delay: MOTION.contentInDelay,
-              easing: MOTION.contentIn,
-              fill: "both",
-            },
-          ));
-        }
-      }
     }
     const scrimAnim = scrim.animate(
       [{ opacity: 1 }, { opacity: 0 }],

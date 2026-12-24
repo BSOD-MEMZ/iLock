@@ -49,7 +49,6 @@
     toastsBody: $("#toasts-body"),
     unlockForm: $("#unlock-form"),
     unlockBackdrop: $("#unlock-backdrop"),
-    unlockInput: $("#unlock-input"),
     unlockSubmit: $("#unlock-submit"),
     unlockSubmitIcon: $("#unlock-submit-icon"),
     unlockSubmitLoader: $("#unlock-submit-loader"),
@@ -513,10 +512,7 @@
     }
     renderPinDotsStatic(newLen);
   }
-  function handleUnlockValueChange() {
-    let value = String(el.unlockInput.value || "").replace(/[^0-9]/g, "");
-    if (value.length > PIN_MAX_LENGTH) value = value.slice(0, PIN_MAX_LENGTH);
-    if (value !== el.unlockInput.value) el.unlockInput.value = value;
+  function setPinValue(value) {
     const prev = state.pinValue || "";
     state.pinValue = value;
     syncPinDots(prev, value);
@@ -525,8 +521,8 @@
       if (el.unlockMsg.dataset.requestState !== "sent") el.unlockMsg.textContent = "";
     }
   }
-  function focusUnlockInput() {
-    try { el.unlockInput.focus({ preventScroll: true }); } catch (e) { try { el.unlockInput.focus(); } catch (err) {} }
+  function focusPinDots() {
+    if (state.unlockFormOpen && !state.requestReasonOpen) el.pinDots.focus({ preventScroll: true });
   }
   function setUnlockMsg(text, kind) {
     el.unlockMsg.textContent = text || "";
@@ -559,18 +555,16 @@
       }
     }
     if (state.pinSlots.length > PIN_SLOT_COUNT) state.pinSlots.length = PIN_SLOT_COUNT;
-    el.unlockInput.value = "";
     state.pinValue = "";
     updatePinDotsAria(0);
     if (shake) shakeBouncer();
-    focusUnlockInput();
+    focusPinDots();
   }
   function resetUnlockFormContent() {
     state.pinShapes = shufflePinShapes();
     el.unlockMsg.textContent = "";
     el.unlockMsg.classList.remove("ok", "error");
     el.unlockMsg.dataset.requestState = "";
-    el.unlockInput.value = "";
     state.pinValue = "";
     setUnlockVerifying(false);
     renderPinDotsStatic(0);
@@ -638,7 +632,7 @@
       return;
     }
     applySecureKeyboard(secure, { reshuffle: secure });
-    focusUnlockInput();
+    focusPinDots();
   }
   function openUnlockForm() {
     if (!canUsePassword()) return;
@@ -657,7 +651,7 @@
     requestAnimationFrame(() => {
       if (state.unlockFormOpen) el.unlockForm.classList.add("open");
     });
-    setTimeout(focusUnlockInput, 40);
+    setTimeout(focusPinDots, 40);
   }
   function closeUnlockForm() {
     const wasOpen = state.unlockFormOpen;
@@ -670,7 +664,6 @@
       if (!wasOpen) el.unlockForm.classList.add("hidden");
     }
     el.root.classList.remove("bouncer-open", "unlock-dragging");
-    if (el.unlockInput) el.unlockInput.value = "";
     state.pinValue = "";
     state.requestPending = false;
     clearTimeout(state.requestTimer);
@@ -761,7 +754,7 @@
     const p = Math.min(1, Math.max(0, -(clientY - track.startY) / track.openDist));
     track.progress = p;
     if (el.lockLayout) {
-      el.lockLayout.style.transform = `translate3d(0, ${(-p * 18).toFixed(2)}px, 0) scale(${(1 - p * 0.012).toFixed(4)})`;
+      el.lockLayout.style.transform = `translate3d(0, ${Math.round(-p * 18)}px, 0)`;
       el.lockLayout.style.opacity = (1 - p * 0.78).toFixed(3);
     }
     if (el.unlockBackdrop) el.unlockBackdrop.style.opacity = Math.min(1, p * 1.12).toFixed(3);
@@ -795,7 +788,7 @@
     const contentOpacityFrom = el.bouncerContent.style.opacity || "0";
     const backdropFrom = el.unlockBackdrop.style.opacity || "0";
     const easing = shouldOpen ? MOTION.enter : MOTION.exit;
-    const lockTo = shouldOpen ? "translate3d(0, -18px, 0) scale(0.988)" : "translate3d(0, 0, 0) scale(1)";
+    const lockTo = shouldOpen ? "translate3d(0, -18px, 0)" : "translate3d(0, 0, 0) scale(1)";
     const lockOpacityTo = shouldOpen ? "0" : "1";
     const contentTo = shouldOpen ? "translate3d(0, 0, 0) scale(1)" : "translate3d(0, 190px, 0) scale(0.97)";
     const contentOpacityTo = shouldOpen ? "1" : "0";
@@ -831,7 +824,7 @@
         el.root.classList.add("bouncer-open");
         el.btnShowUnlock.classList.add("hidden");
         clearUnlockGestureVisuals();
-        setTimeout(focusUnlockInput, 30);
+        setTimeout(focusPinDots, 30);
       } else {
         clearUnlockGestureVisuals();
         closeUnlockForm();
@@ -901,7 +894,10 @@
     track.lastX = event.clientX;
     track.lastY = event.clientY;
     track.lastT = now;
-    updateUnlockDragVisual(track, event.clientY);
+    if (!track.frame) track.frame = requestAnimationFrame(() => {
+      track.frame = 0;
+      if (unlockGesture.track === track) updateUnlockDragVisual(track, track.lastY);
+    });
   }
   function handleUnlockPointerUp(event) {
     const track = unlockGesture.track;
@@ -910,6 +906,10 @@
     if (track.mode !== "dragging") {
       if (track.moved && track.fromFooter) unlockGesture.suppressClickUntil = performance.now() + 350;
       return;
+    }
+    if (track.frame) {
+      cancelAnimationFrame(track.frame);
+      updateUnlockDragVisual(track, track.lastY);
     }
     finishUnlockDrag(track, event.type === "pointercancel");
   }
@@ -921,18 +921,16 @@
     el.requestUnlockLabel.textContent = "请求解锁";
   }
   function addPinDigit(digit) {
-    const current = String(el.unlockInput.value || "");
+    const current = state.pinValue;
     if (current.length >= PIN_MAX_LENGTH) return;
-    el.unlockInput.value = current + digit;
-    handleUnlockValueChange();
-    focusUnlockInput();
+    setPinValue(current + digit);
+    focusPinDots();
   }
   function deletePinDigit() {
-    const current = String(el.unlockInput.value || "");
+    const current = state.pinValue;
     if (!current) return;
-    el.unlockInput.value = current.slice(0, -1);
-    handleUnlockValueChange();
-    focusUnlockInput();
+    setPinValue(current.slice(0, -1));
+    focusPinDots();
   }
   function setUnlockVerifying(on) {
     el.unlockSubmit.disabled = Boolean(on);
@@ -940,9 +938,9 @@
     if (el.unlockSubmitLoader) el.unlockSubmitLoader.classList.toggle("hidden", !on);
   }
   async function submitUnlock() {
-    if (!state.unlockFormOpen) return;
-    const pw = String(el.unlockInput.value || "");
-    if (!pw) { focusUnlockInput(); return; }
+    if (!state.unlockFormOpen || el.unlockSubmit.disabled) return;
+    const pw = state.pinValue;
+    if (!pw) { focusPinDots(); return; }
     setUnlockVerifying(true);
     setUnlockMsg("", "info");
     let res;
@@ -1018,7 +1016,7 @@
     state.requestReasonCloseTimer = setTimeout(() => {
       if (!state.requestReasonOpen && el.requestReasonDialog) el.requestReasonDialog.classList.add("hidden");
     }, 240);
-    if (state.unlockFormOpen) focusUnlockInput();
+    if (state.unlockFormOpen) focusPinDots();
   }
   function applyRequestSent(origin, res) {
     if (origin === "bouncer" && state.unlockFormOpen) {
@@ -1026,7 +1024,7 @@
       el.btnRequestUnlock.classList.add("sent");
       el.requestUnlockLabel.textContent = "已通知老师";
       setUnlockMsg(res.message || "已通知老师，请稍候", "ok");
-      focusUnlockInput();
+      focusPinDots();
       return;
     }
     el.btnShowUnlock.disabled = true;
@@ -1170,6 +1168,7 @@
         if (e.pointerType !== "touch") {
           try { item.setPointerCapture(e.pointerId); } catch (err) {}
         }
+        item.style.animation = "none"; // Do not replay entry when swiping ends.
         item.classList.add("swiping");
       }
       if (e.cancelable) e.preventDefault();
@@ -1336,14 +1335,35 @@
     bindNotificationInteractions(item, { id, wrap, expandable, dismiss });
     return item;
   }
+  // Keep untouched cards mounted, including during the agent's dismiss echo.
+  function syncCards(box, rows) {
+    const old = new Map(Array.from(box.children, node => [node.dataset.notifId, node]));
+    const live = new Set(rows.map(row => row.id));
+    for (const [id, node] of old) {
+      if (!live.has(id)) {
+        node.remove();
+        state.expandedNotifs.delete(id);
+      }
+    }
+    rows.forEach((row, index) => {
+      let node = old.get(row.id);
+      const key = JSON.stringify([row.source, row.title, row.body, row.time, row.level, row.avatar]);
+      if (!node || node._cardKey !== key) {
+        if (node) node.remove();
+        node = notifCard(row);
+        node._cardKey = key;
+      }
+      if (box.children[index] !== node) box.insertBefore(node, box.children[index] || null);
+    });
+    updateNotificationVisibility();
+  }
   function renderMessages() {
     const box = el.messagesBody;
-    box.innerHTML = "";
     const list = state.messages.filter((m) => !m.dismissed);
     const sorted = list.slice().sort((a, b) => (b.receivedAt || 0) - (a.receivedAt || 0));
-    for (const m of sorted) {
+    syncCards(box, sorted.map(m => {
       const id = "msg:" + m.id;
-      box.append(notifCard({
+      return {
         id,
         source: "老师消息",
         time: m.ts ? fmtClock(m.ts) : "",
@@ -1351,14 +1371,14 @@
         body: m.body || "",
         level: m.level || "info",
         dismiss: async () => {
-          m.dismissed = true;
+          const current = state.messages.find(message => message.id === m.id);
+          if (current) current.dismissed = true;
           state.expandedNotifs.delete(id);
-          try { await api.messages.dismiss(m.id); } catch (err) {}
           renderMessages();
+          try { await api.messages.dismiss(m.id); } catch (err) {}
         },
-      }));
-    }
-    updateNotificationVisibility();
+      };
+    }));
   }
   function fmtClock(iso) {
     const d = new Date(iso);
@@ -1369,11 +1389,10 @@
   // ------------------------------------------------------------ toasts
   function renderToasts() {
     const box = el.toastsBody;
-    box.innerHTML = "";
-    const list = state.toasts.slice(0, 20).filter((t) => !state.dismissedToasts.has("toast:" + t.id));
-    for (const t of list) {
+    const list = state.toasts.filter((t) => !state.dismissedToasts.has("toast:" + t.id)).slice(0, 20);
+    syncCards(box, list.map(t => {
       const id = "toast:" + t.id;
-      box.append(notifCard({
+      return {
         id,
         source: t.app || "系统通知",
         time: t.ts ? fmtClock(new Date(t.ts).toISOString()) : "",
@@ -1385,9 +1404,8 @@
           state.expandedNotifs.delete(id);
           renderToasts();
         },
-      }));
-    }
-    updateNotificationVisibility();
+      };
+    }));
   }
 
   // ------------------------------------------------------------ idle mode
@@ -1459,14 +1477,9 @@
   if (el.bouncerContent) {
     el.bouncerContent.addEventListener("click", (e) => {
       if (e.target && e.target.closest && e.target.closest("button")) return;
-      focusUnlockInput();
+      focusPinDots();
     });
   }
-  el.unlockInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); submitUnlock(); }
-    if (e.key === "Escape") { e.preventDefault(); closeUnlockForm(); }
-  });
-  el.unlockInput.addEventListener("input", handleUnlockValueChange);
   el.btnOpenSettings.addEventListener("click", () => api.settings.request());
   el.idleSettings.addEventListener("click", () => api.settings.request());
 
@@ -1536,7 +1549,6 @@
       return;
     }
     if (state.unlockFormOpen) {
-      if (target === el.unlockInput) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const onButton = target && target.closest && target.closest("button");
       if (onButton && (e.key === "Enter" || e.key === " ")) return;

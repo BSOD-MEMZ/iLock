@@ -1,7 +1,6 @@
 """Render the iLock app icon and publish it to the client/server UIs.
 
-The master artwork lives in tools/icons/icon.svg (Google app style: blue
-squircle, white Material Symbols Rounded lock, four-color Google keyhole).
+The master artwork lives in tools/icons/icon.svg (four-color lock with a white i).
 
 Requirements (development-time only):
     python -m pip install pillow resvg-py

@@ -267,9 +267,11 @@
       b.setAttribute("aria-label", wp.name);
       b.disabled = wallpaperDisabled;
       const img = document.createElement("img");
-      img.src = wp.image;
       img.alt = "";
       img.loading = "lazy";
+      img.decoding = "async";
+      img.addEventListener("error", () => { img.src = wp.image; }, { once: true });
+      img.src = `wallpapers/thumbs/${wp.id}.webp`;
       b.append(img);
       b.addEventListener("click", () => chooseWallpaper(id));
       grid.append(b);

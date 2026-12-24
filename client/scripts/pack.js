@@ -20,13 +20,13 @@ const PUBLISH = process.env.ILOCK_PACK_PUBLISH !== "0";
 const APP_DIR = path.join(OUT, "iLockClient-win32-x64");
 const ELECTRON_DIST = path.join(ROOT, "node_modules", "electron", "dist");
 
-function copyDir(src, dest) {
+function copyDir(src, dest, include = () => true) {
   fs.mkdirSync(dest, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
     const s = path.join(src, entry.name);
     const d = path.join(dest, entry.name);
-    if (entry.isDirectory()) copyDir(s, d);
-    else fs.copyFileSync(s, d);
+    if (entry.isDirectory()) copyDir(s, d, include);
+    else if (include(s)) fs.copyFileSync(s, d);
   }
 }
 
@@ -212,7 +212,25 @@ async function main() {
   fs.rmSync(stage, { recursive: true, force: true });
   fs.mkdirSync(stage, { recursive: true });
   fs.copyFileSync(path.join(ROOT, "package.json"), path.join(stage, "package.json"));
-  copyDir(path.join(ROOT, "src"), path.join(stage, "src"));
+  // Use installed CJK fonts on Windows. Keep the shared stylesheet import
+  // intact, without shipping the web edition's 100+ unicode-range slices.
+  const fonts = path.join("renderer", "vendor", "fonts");
+  const sourceFonts = path.join(ROOT, "src", fonts);
+  copyDir(path.join(ROOT, "src"), path.join(stage, "src"), (file) =>
+    path.dirname(file) !== sourceFonts || !/^noto-sans-sc-\d+\.woff2$/.test(path.basename(file)));
+  fs.writeFileSync(path.join(stage, "src", fonts, "noto-sans-sc.css"), `
+@font-face {
+  font-family: "Noto Sans SC";
+  src: local("Noto Sans SC"), local("Noto Sans CJK SC"), local("Microsoft YaHei UI"), local("Microsoft YaHei");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans SC";
+  font-weight: 700;
+  src: local("Noto Sans SC Bold"), local("Noto Sans CJK SC Bold"), local("Microsoft YaHei UI Bold"), local("Microsoft YaHei Bold");
+  font-display: swap;
+}
+`);
   const pkg = JSON.parse(fs.readFileSync(path.join(stage, "package.json"), "utf8"));
   delete pkg.devDependencies;
   delete pkg.scripts;

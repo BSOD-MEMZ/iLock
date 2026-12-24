@@ -367,7 +367,6 @@
     el.lockReason.textContent = reason;
 
     // next card
-    const parts = [];
     el.widgetNextIcon.innerHTML = iconHtml(L.locked ? "lock" : "schedule", 16);
     const body = el.nextBody;
     body.innerHTML = "";
@@ -1760,8 +1759,11 @@
       // Periodic refresh of relative times on the lock screen.
       state.tickTimer = setInterval(() => {
         updateClock();
-        if (state.lock.locked) { renderLockInfo(); renderNextCardTick(); }
-        if (!state.lock.locked) lockLayoutIdle();
+        const lock = state.lock;
+        if (!lock.locked) lockLayoutIdle();
+        else if (lock.scheduleEnd || (lock.override === "unlock" && lock.overrideUntil)) {
+          renderLockInfo();
+        }
       }, 1000);
     } catch (e) {
       console.error("init failed", e);
@@ -1770,12 +1772,6 @@
       // animate later single-column <-> split-shade changes.
       setTimeout(() => el.root.classList.add("layout-ready"), 180);
     }
-  }
-  let lastNextRender = 0;
-  function renderNextCardTick() {
-    if (Date.now() - lastNextRender < 1000) return;
-    lastNextRender = Date.now();
-    renderLockInfo();
   }
 
   observePrimaryFit();

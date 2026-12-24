@@ -136,7 +136,7 @@
     applyWindowScheme(theme);
     applyPreviewContent(effective);
   }
-  function applyPreviewContent(p) {
+  function updatePreviewTime(p) {
     const now = new Date();
     const parts = A.clockParts(now, p);
     const clock = $("#pv-clock");
@@ -169,6 +169,10 @@
       pvDate.style.display = p.widgets.date ? "" : "none";
       pvDate.textContent = A.formatDate(now);
     }
+    A.renderNextCard($("#pv-next"), lockState && lockState.locked ? lockState : null, { preview: true });
+  }
+  function applyPreviewContent(p) {
+    updatePreviewTime(p);
     const notice = $("#pv-notice");
     const customText = String(p.customText || "");
     notice.textContent = customText;
@@ -183,7 +187,6 @@
     const pvTop = $("#pv-top");
     if (pvTop) pvTop.classList.toggle("status-bottom", p.statusPosition === "bottom");
     renderPreviewWeather(p);
-    A.renderNextCard($("#pv-next"), lockState && lockState.locked ? lockState : null, { preview: true });
   }
   function renderPreviewWeather(p) {
     const box = $("#pv-weather");
@@ -972,7 +975,11 @@
     renderAll();
     renderHistory();
     if (!serverUrlList().length) showPanel("connection");
-    setInterval(() => applyPreview(), 1000);
+    const tickPreview = () => {
+      if (!document.hidden) updatePreviewTime(effectivePrefs());
+    };
+    document.addEventListener("visibilitychange", tickPreview);
+    setInterval(tickPreview, 1000);
   }
   init();
 })();

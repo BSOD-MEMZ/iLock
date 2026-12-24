@@ -87,7 +87,6 @@
       clock: true,
       date: true,
       lockInfo: true,
-      nextChange: true,
       messages: true,
       notifications: true,
       weather: true,

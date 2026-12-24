@@ -43,8 +43,6 @@
     clockTimeWrap: $("#clock-time"),
     lockReason: $("#widget-lock-info"),
     cards: $("#cards"),
-    widgetNext: $("#widget-next"),
-    nextBody: $("#next-body"),
     widgetMessages: $("#widget-messages"),
     messagesBody: $("#messages-body"),
     widgetNotifications: $("#widget-notifications"),
@@ -73,7 +71,6 @@
     idleBar: $("#idle-bar"),
     idleText: $("#idle-text"),
     idleSettings: $("#idle-settings"),
-    widgetNextIcon: $("#next-icon"),
     pinKeys: Array.from(document.querySelectorAll(".pin-key[data-digit]")),
     requestReasonDialog: $("#request-reason-dialog"),
     requestReasonBackdrop: $("#request-reason-backdrop"),
@@ -86,7 +83,7 @@
   };
 
   const state = {
-    lock: { locked: false, source: "none", nextChangeAt: null, nextLocked: null, override: null, overrideUntil: null, scheduleEnd: null, scheduleName: null, schoolName: "iLock 课堂", scheduleActive: false },
+    lock: { locked: false, source: "none", nextChangeAt: null, nextLocked: null, override: null, overrideUntil: null, scheduleEnd: null, scheduleName: null, scheduleActive: false },
     weather: null,
     rawPrefs: presets.normalizePrefs({}),
     prefs: presets.normalizePrefs({}),
@@ -142,7 +139,7 @@
     if (!main || typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(updatePrimaryFitState);
     observer.observe(main);
-    for (const node of main.querySelectorAll(".lock-primary, .lock-notifications, .clock-wrap, .lock-glance")) {
+    for (const node of main.querySelectorAll(".lock-primary, .lock-notifications, .clock-wrap")) {
       observer.observe(node);
     }
     updatePrimaryFitState();
@@ -216,7 +213,6 @@
     el.clockDate.classList.toggle("hidden", !p.widgets.date);
     el.clockTime.classList.toggle("hidden", !p.widgets.clock);
     el.lockReason.classList.toggle("hidden", !p.widgets.lockInfo);
-    el.widgetNext.classList.toggle("hidden", !p.widgets.nextChange);
     el.root.classList.toggle("status-bottom", p.statusPosition === "bottom");
     renderWeatherStatus();
     updateNotificationVisibility();
@@ -325,25 +321,6 @@
     applyPrefs(state.rawPrefs);
   }
 
-  function fmtFull(iso) {
-    if (!iso) return "";
-    const d = new Date(iso);
-    if (isNaN(d)) return "";
-    return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  }
-  function fmtRelativeFuture(iso) {
-    if (!iso) return "";
-    const ms = new Date(iso).getTime() - Date.now();
-    if (ms <= 0) return "即将";
-    const total = Math.floor(ms / 1000);
-    if (total < 60) return `${total} 秒后`;
-    const m = Math.floor(total / 60);
-    if (m < 60) return `${m} 分钟后`;
-    const h = Math.floor(m / 60), rm = m % 60;
-    if (h < 24) return rm ? `${h} 小时 ${rm} 分钟后` : `${h} 小时后`;
-    const d = Math.floor(h / 24);
-    return `${d} 天 ${h % 24} 小时后`;
-  }
   function fmtRemaining(iso) {
     if (!iso) return "";
     let sec = Math.floor((new Date(iso).getTime() - Date.now()) / 1000);
@@ -365,64 +342,6 @@
       else reason = "屏幕已锁定";
     }
     el.lockReason.textContent = reason;
-
-    // next card
-    el.widgetNextIcon.innerHTML = iconHtml(L.locked ? "lock" : "schedule", 16);
-    const body = el.nextBody;
-    body.innerHTML = "";
-    if (L.locked) {
-      const head = document.createElement("div");
-      head.className = "next-status locked";
-      head.innerHTML = '<span class="dot"></span>';
-      const txt = document.createElement("span");
-      if (L.source === "schedule") {
-        txt.textContent = L.scheduleName ? `「${L.scheduleName}」进行中` : "计划锁定中";
-      } else if (L.source === "manual") txt.textContent = "老师已锁定屏幕";
-      else txt.textContent = "屏幕已锁定";
-      head.append(txt);
-      body.append(head);
-      if (L.scheduleEnd) body.append(line("本次计划结束", `${fmtFull(L.scheduleEnd)}（${fmtRemaining(L.scheduleEnd)}）`));
-      if (L.override === "unlock" && L.overrideUntil) body.append(line("自由使用至", `${fmtFull(L.overrideUntil)}（${fmtRelativeFuture(L.overrideUntil)}）`));
-      if (L.override === "lock" && L.overrideUntil) body.append(line("手动锁定至", fmtFull(L.overrideUntil)));
-    } else {
-      const head = document.createElement("div");
-      head.className = "next-status";
-      head.innerHTML = '<span class="dot"></span>';
-      const txt = document.createElement("span");
-      txt.textContent = "当前可自由使用";
-      head.append(txt);
-      body.append(head);
-      if (L.override === "unlock" && L.overrideUntil) {
-        body.append(line("解锁至", `${fmtFull(L.overrideUntil)}（${fmtRelativeFuture(L.overrideUntil)}）`));
-      }
-      if (L.nextChangeAt && L.nextLocked) {
-        body.append(line("下次锁定", `${fmtFull(L.nextChangeAt)}（${fmtRelativeFuture(L.nextChangeAt)}）`));
-        const total = new Date(L.nextChangeAt).getTime() - Date.now();
-        if (total > 0) {
-          const bar = document.createElement("div");
-          bar.className = "next-progress";
-          const i = document.createElement("i");
-          bar.append(i);
-          body.append(bar);
-          // progress across the next 60 minutes is a rough visual hint
-          const pct = Math.max(2, Math.min(100, 100 - Math.min(3600000, total) / 36000));
-          setTimeout(() => { i.style.width = pct + "%"; }, 30);
-        }
-      } else {
-        const note = document.createElement("div");
-        note.className = "empty-note";
-        note.textContent = "当前没有启用的锁定计划。";
-        body.append(note);
-      }
-    }
-  }
-  function line(label, value) {
-    const div = document.createElement("div");
-    div.className = "next-line";
-    const l = document.createElement("span"); l.textContent = label; l.className = "next-label";
-    const v = document.createElement("b"); v.textContent = value;
-    div.append(l, v);
-    return div;
   }
 
   // ------------------------------------------------------------ unlock UI
@@ -1162,7 +1081,7 @@
   // ------------------------------------------------------------ notification helpers
   function collapsedNotifHeight() {
     const raw = getComputedStyle(document.documentElement).getPropertyValue("--notif-collapsed-height");
-    return parseFloat(raw) || 62;
+    return parseFloat(raw) || 20;
   }
 
   function toggleNotification(item, wrap, id) {
@@ -1349,14 +1268,18 @@
   }
 
   // ------------------------------------------------------------ messages
-  function notifCard({ id, source, time, title, body, level, iconText, iconName, dismiss }) {
+  function notifCard({ id, source, time, title, body, level, avatar, dismiss }) {
     const item = document.createElement("md-elevated-card");
     item.className = "notif-card " + (level || "info");
     item.dataset.notifId = id || "";
-    const ico = document.createElement("div");
-    ico.className = "notif-icon";
-    ico.setAttribute("aria-hidden", "true");
-    if (iconName) ico.innerHTML = iconHtml(iconName, 18); else ico.textContent = iconText || "";
+    if (avatar) {
+      const image = document.createElement("img");
+      image.className = "notif-avatar";
+      image.alt = "";
+      image.referrerPolicy = "no-referrer";
+      image.addEventListener("load", () => item.prepend(image), { once: true });
+      image.src = avatar;
+    }
     const content = document.createElement("div");
     content.className = "notif-content";
     const meta = document.createElement("div");
@@ -1364,7 +1287,6 @@
     const src = document.createElement("span");
     src.className = "notif-source";
     src.textContent = source;
-    meta.append(src);
     if (level === "important" || level === "urgent") {
       const lv = document.createElement("span");
       lv.className = "notif-lv";
@@ -1374,11 +1296,14 @@
     const tm = document.createElement("span");
     tm.className = "notif-time";
     tm.textContent = time || "";
-    meta.append(tm);
     const titleEl = document.createElement("div");
     titleEl.className = "notif-title";
-    titleEl.textContent = title || "";
-    content.append(meta, titleEl);
+    titleEl.textContent = title || source;
+    meta.prepend(titleEl);
+    if (time) meta.append(tm);
+    if (source && source !== titleEl.textContent) meta.append(src);
+    content.append(meta);
+    item.setAttribute("aria-label", [source, title, time, body].filter(Boolean).join("，"));
     let wrap = null;
     if (body) {
       wrap = document.createElement("div");
@@ -1404,9 +1329,9 @@
       exp.className = "notif-expand";
       exp.setAttribute("aria-hidden", "true");
       exp.innerHTML = iconHtml("expand_more", 20);
-      item.append(ico, content, exp);
+      item.append(content, exp);
     } else {
-      item.append(ico, content);
+      item.append(content);
     }
     bindNotificationInteractions(item, { id, wrap, expandable, dismiss });
     return item;
@@ -1425,7 +1350,6 @@
         title: m.title || "消息",
         body: m.body || "",
         level: m.level || "info",
-        iconName: "chat_bubble",
         dismiss: async () => {
           m.dismissed = true;
           state.expandedNotifs.delete(id);
@@ -1455,7 +1379,7 @@
         time: t.ts ? fmtClock(new Date(t.ts).toISOString()) : "",
         title: t.title || "",
         body: t.body || "",
-        iconText: (t.app || "通知").slice(0, 1),
+        avatar: t.avatar,
         dismiss: () => {
           state.dismissedToasts.add(id);
           state.expandedNotifs.delete(id);
@@ -1761,7 +1685,7 @@
         updateClock();
         const lock = state.lock;
         if (!lock.locked) lockLayoutIdle();
-        else if (lock.scheduleEnd || (lock.override === "unlock" && lock.overrideUntil)) {
+        else if (lock.source === "schedule" && lock.scheduleEnd) {
           renderLockInfo();
         }
       }, 1000);

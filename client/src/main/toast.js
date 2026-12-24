@@ -229,6 +229,7 @@ class ToastCapture {
           tag: String(row.tag || row.id || ""),
           title: parsed.title,
           body: parsed.body,
+          avatar: parsed.avatar,
           app: appLabelFromHandler(row.primaryId),
           ts,
           receivedAt: now,
@@ -268,7 +269,7 @@ class ToastCapture {
       const live = new Set(toasts.map((t) => t.id));
       for (const id of this.hiddenIds) if (!live.has(id)) this.hiddenIds.delete(id);
     }
-    const signature = visible.map((t) => `${t.id}:${t.ts}`).join("|");
+    const signature = visible.map((t) => `${t.id}:${t.ts}:${t.avatar || ""}`).join("|");
     this.items = visible;
     if (signature === this.lastSignature) return;
     this.lastSignature = signature;

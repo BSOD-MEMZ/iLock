@@ -167,50 +167,5 @@
     document.documentElement.style.setProperty("--accent", accent);
   }
 
-  /** Render the "next lock" card body. Shared by lock screen and preview. */
-  function renderNextCard(container, lock, opts = {}) {
-    container.innerHTML = "";
-    const locked = Boolean(lock && lock.locked);
-    const head = el("div", "next-status" + (locked && !opts.preview ? " locked" : ""));
-    head.append(el("span", "dot"));
-    let headline;
-    if (opts.preview) headline = "示例：晚自习";
-    else if (locked) {
-      if (lock.source === "schedule") headline = lock.scheduleName ? `「${lock.scheduleName}」进行中` : "计划锁定中";
-      else if (lock.source === "manual") headline = "老师已锁定屏幕";
-      else if (lock.source === "test") headline = "预览模式";
-      else headline = "屏幕已锁定";
-    } else {
-      if (lock && lock.override === "unlock" && lock.overrideUntil) headline = `自由使用中 · ${timeLeft(lock.overrideUntil)}`;
-      else headline = "当前可自由使用";
-    }
-    head.append(el("span", null, headline));
-    container.append(head);
-    const addLine = (label, value) => {
-      const div = el("div", "next-line");
-      const l = el("span", "next-label", label);
-      div.append(l, el("b", null, value));
-      container.append(div);
-    };
-    if (opts.preview) {
-      addLine("时间", "周一至周五 17:00 - 18:20");
-      addLine("下次锁定", "今天 17:00");
-      return;
-    }
-    if (!lock) return;
-    if (locked) {
-      if (lock.scheduleEnd) addLine("本次锁定结束", `${fullTime(lock.scheduleEnd)}（还剩 ${timeLeft(lock.scheduleEnd)}）`);
-      if (lock.override === "unlock" && lock.overrideUntil) addLine("自由使用至", `${fullTime(lock.overrideUntil)}（${relativeTime(lock.overrideUntil)}）`);
-      if (lock.override === "lock" && lock.overrideUntil) addLine("手动锁定至", fullTime(lock.overrideUntil));
-    } else {
-      if (lock.override === "unlock" && lock.overrideUntil) addLine("解锁至", `${fullTime(lock.overrideUntil)}（${relativeTime(lock.overrideUntil)}）`);
-      if (lock.nextChangeAt && lock.nextLocked) {
-        addLine("下次锁定", `${fullTime(lock.nextChangeAt)}（${relativeTime(lock.nextChangeAt)}）`);
-      } else if (!(lock.override === "unlock" && lock.overrideUntil)) {
-        container.append(el("div", "empty-note", "当前没有启用的锁定计划。"));
-      }
-    }
-  }
-
-  root.ILockAppearance = { formatTime, clockParts, formatDate, relativeTime, timeLeft, fullTime, el, applyWallpaper, renderNextCard, themeIsLight, resolveTheme, clearThemeCache };
+  root.ILockAppearance = { formatTime, clockParts, formatDate, relativeTime, timeLeft, fullTime, el, applyWallpaper, themeIsLight, resolveTheme, clearThemeCache };
 })(typeof window !== "undefined" ? window : globalThis);

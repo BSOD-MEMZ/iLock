@@ -83,6 +83,17 @@ test("SMTC fallbacks keep timeline presence and seek capability independent", ()
   assert.strictEqual(friendlyAppName("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "媒体播放器");
 });
 
+test("toast avatars require a circular sender image", () => {
+  const avatar = (attrs) => toastParser.parseToastXml(`<binding><text>Hi</text><image ${attrs}/></binding>`).avatar;
+  const sender = `placement='appLogoOverride' hint-crop="circle"`;
+  assert.equal(avatar(`${sender} src="file:///C:/Cache/me.png"`), "file:///C:/Cache/me.png");
+  assert.equal(avatar(`src="https://example.org/a?x=1&amp;y=2" ${sender}`), "https://example.org/a?x=1&y=2");
+  assert.equal(avatar('placement="hero" src="file:///C:/a.png"'), null);
+  assert.equal(avatar('placement="appLogoOverride" src="file:///C:/app.png"'), null);
+  assert.equal(avatar(`${sender} src="file://remote/share/a.png"`), null);
+  assert.equal(avatar(`${sender} src="javascript:void(0)"`), null);
+});
+
 test("toast xml parsing", () => {
   const xml = '<toast><visual><binding template="ToastGeneric"><text>老师通知</text><text>请交作业 &amp; 复习</text></binding></visual></toast>';
   const r = toastParser.parseToastXml(xml);

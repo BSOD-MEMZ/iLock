@@ -20,9 +20,28 @@ function stripTags(s) {
   return decodeEntities(String(s || "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
+// Only a circular appLogoOverride represents a sender, not a hero or app icon.
+function toastAvatar(xml) {
+  for (const [tag] of xml.matchAll(/<image\b[^>]*>/gi)) {
+    const attrs = Object.create(null);
+    for (const [, key, , value] of tag.matchAll(/\s([\w-]+)\s*=\s*(["'])(.*?)\2/gs)) {
+      attrs[key.toLowerCase()] = decodeEntities(value);
+    }
+    if (!/^appLogoOverride$/i.test(attrs.placement) || !/^circle$/i.test(attrs["hint-crop"])) continue;
+    const src = attrs.src || "";
+    if (/^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(src) && src.length <= 262144) return src;
+    try {
+      const url = new URL(src.replace(/^([a-z]:[\\/])/i, "file:///$1"));
+      if (url.protocol === "file:" && !url.host && /^\/[a-z]:\/.*\.(png|jpe?g|webp|gif)$/i.test(url.pathname)) return url.href;
+      if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+    } catch { /* Unsupported or missing image; leave the text flush left. */ }
+  }
+  return null;
+}
+
 /**
  * @param {string} xml
- * @returns {{title: string, body: string, hasVisual: boolean} | null}
+ * @returns {{title: string, body: string, hasVisual: boolean, avatar: string|null} | null}
  */
 function parseToastXml(xml) {
   if (!xml) return null;
@@ -43,7 +62,7 @@ function parseToastXml(xml) {
     if (idx > 0) { body = title.slice(idx + 1).trim(); title = title.slice(0, idx).trim(); }
   }
   if (body === title) body = "";
-  return { title: title.slice(0, 160), body: body.slice(0, 400), hasVisual: /<binding\b/i.test(text) };
+  return { avatar: toastAvatar(text), title: title.slice(0, 160), body: body.slice(0, 400), hasVisual: /<binding\b/i.test(text) };
 }
 
 const APP_LABELS = [

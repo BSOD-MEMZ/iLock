@@ -316,7 +316,7 @@ async function main() {
         assert(msg.data.locked === true, 'lock.locked');
         assert(msg.data.source === 'manual', 'lock.source');
         assert(msg.data.override === 'lock', 'lock.override');
-        assert(msg.data.schoolName === 'Test School', 'lock.schoolName');
+        assert(!('schoolName' in msg.data), 'legacy school name not forwarded');
         assert(msg.data.lockPersonalization === true, 'lock.lockPersonalization');
         assert(msg.data.globalWallpaper && msg.data.globalWallpaper.version === 'abc123',
           'lock.globalWallpaper');

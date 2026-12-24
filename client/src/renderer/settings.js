@@ -27,7 +27,6 @@
     clock: "大时钟",
     date: "日期与星期",
     lockInfo: "锁定原因提示",
-    nextChange: "锁定计划卡片",
     messages: "老师消息卡片",
     notifications: "系统通知卡片",
     weather: "天气",
@@ -169,7 +168,6 @@
       pvDate.style.display = p.widgets.date ? "" : "none";
       pvDate.textContent = A.formatDate(now);
     }
-    A.renderNextCard($("#pv-next"), lockState && lockState.locked ? lockState : null, { preview: true });
   }
   function applyPreviewContent(p) {
     updatePreviewTime(p);
@@ -178,8 +176,6 @@
     notice.textContent = customText;
     notice.style.display = customText ? "" : "none";
 
-    const nextCard = $("#pv-card-next");
-    if (nextCard) nextCard.style.display = p.widgets.nextChange ? "" : "none";
     const msgCard = $("#pv-card-msg");
     if (msgCard) msgCard.style.display = p.widgets.messages ? "" : "none";
     const sysCard = $("#pv-card-sys");

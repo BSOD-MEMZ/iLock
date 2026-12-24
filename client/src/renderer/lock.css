@@ -517,8 +517,8 @@ md-elevated-card.notif-card {
 .bouncer.dragging { opacity: 1; pointer-events: none; transition: none; }
 .bouncer.dragging .bouncer-content { transition: none; will-change: transform, opacity; }
 .bouncer.dragging .bouncer-backdrop { transition: none; will-change: opacity; }
-.bouncer-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .70); }
-body.light .bouncer-backdrop { background: rgba(255, 255, 255, .76); }
+.bouncer-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .54); }
+body.light .bouncer-backdrop { background: rgba(255, 255, 255, .56); }
 .bouncer-content {
   position: relative; z-index: 1; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 24px);
   overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -538,6 +538,7 @@ body.light .bouncer-backdrop { background: rgba(255, 255, 255, .76); }
 .bouncer-sub { min-height: 18px; margin: 0; color: var(--md-sys-color-on-surface-variant); font-size: 14px; line-height: 18px; }
 .bouncer-sub.ok { color: var(--md-sys-color-primary); }
 .bouncer-sub.error { color: var(--md-sys-color-error); }
+.pin-dots:focus { outline: none; }
 .pin-dots {
   width: 100%; max-width: 300px; height: 30px; flex: none; display: flex; align-items: center; justify-content: center;
   overflow-x: auto; overflow-y: hidden; margin-top: 2px; color: var(--md-sys-color-on-surface-variant);
@@ -599,9 +600,9 @@ body.light .bouncer-backdrop { background: rgba(255, 255, 255, .76); }
 }
 .request-reason.open { opacity: 1; pointer-events: auto; }
 .request-reason-backdrop {
-  position: absolute; inset: 0; background: rgba(0, 0, 0, .70);
+  position: absolute; inset: 0; background: rgba(0, 0, 0, .54);
 }
-body.light .request-reason-backdrop { background: rgba(255, 255, 255, .76); }
+body.light .request-reason-backdrop { background: rgba(255, 255, 255, .56); }
 .request-reason-sheet {
   position: relative; z-index: 1; width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
   overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 24px;
@@ -672,7 +673,7 @@ body.light .volume-scrim { background: rgba(0, 0, 0, .26); }
 .volume-card {
   position: relative; z-index: 2; width: min(472px, calc(100vw - 32px)); overflow: hidden;
   border-radius: 28px; background: var(--vol-dialog-bg); color: var(--vol-content);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, .24); text-align: left; transform-origin: center center;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .36); text-align: left; transform-origin: center center;
 }
 .volume-layer.animating .volume-card { will-change: transform; }
 .volume-content { display: flex; flex-direction: column; }

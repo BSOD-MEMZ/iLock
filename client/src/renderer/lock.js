@@ -754,7 +754,7 @@
     const p = Math.min(1, Math.max(0, -(clientY - track.startY) / track.openDist));
     track.progress = p;
     if (el.lockLayout) {
-      el.lockLayout.style.transform = `translate3d(0, ${Math.round(-p * 18)}px, 0)`;
+      el.lockLayout.style.transform = `translate3d(0, ${(-p * 18).toFixed(2)}px, 0) scale(${(1 - p * 0.012).toFixed(4)})`;
       el.lockLayout.style.opacity = (1 - p * 0.78).toFixed(3);
     }
     if (el.unlockBackdrop) el.unlockBackdrop.style.opacity = Math.min(1, p * 1.12).toFixed(3);
@@ -788,7 +788,7 @@
     const contentOpacityFrom = el.bouncerContent.style.opacity || "0";
     const backdropFrom = el.unlockBackdrop.style.opacity || "0";
     const easing = shouldOpen ? MOTION.enter : MOTION.exit;
-    const lockTo = shouldOpen ? "translate3d(0, -18px, 0)" : "translate3d(0, 0, 0) scale(1)";
+    const lockTo = shouldOpen ? "translate3d(0, -18px, 0) scale(0.988)" : "translate3d(0, 0, 0) scale(1)";
     const lockOpacityTo = shouldOpen ? "0" : "1";
     const contentTo = shouldOpen ? "translate3d(0, 0, 0) scale(1)" : "translate3d(0, 190px, 0) scale(0.97)";
     const contentOpacityTo = shouldOpen ? "1" : "0";

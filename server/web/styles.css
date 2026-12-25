@@ -11,23 +11,10 @@
   overflow: auto; padding: 32px; background: var(--md-sys-color-surface);
 }
 .login-shell {
-  width: min(1180px, 100%); display: grid;
-  grid-template-columns: minmax(0, 1.04fr) minmax(400px, 0.82fr);
-  align-items: center; gap: 28px;
+  width: min(460px, 100%); display: grid;
+  grid-template-columns: 1fr;
+  align-items: center;
 }
-.login-hero {
-  display: flex; flex-direction: column; justify-content: center; gap: 24px;
-  min-height: 560px; padding: clamp(32px, 4vw, 56px);
-  border-radius: var(--md-sys-shape-corner-extra-extra-large);
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
-}
-.login-kicker {
-  font-family: var(--m3e-font-plain); font-size: 14px; line-height: 20px;
-  font-weight: 500; letter-spacing: 0.1px;
-  color: var(--md-sys-color-primary);
-}
-.login-hero h2 { color: inherit; }
 md-elevated-card.login-card {
   display: flex; align-items: center;
   --md-elevated-card-container-color: var(--md-sys-color-surface-container-low);
@@ -627,10 +614,6 @@ md-dialog.modal .unlock-request-root { bottom: 96px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sidebar { width: 328px; }
   .bl-layout { grid-template-columns: 1fr; }
-}
-@media (max-width: 1024px) {
-  .login-shell { grid-template-columns: 1fr; width: min(460px, 100%); gap: 0; }
-  .login-hero { display: none; }
 }
 @media (max-width: 900px) {
   .commandbar { padding: 8px 12px; gap: 8px; }

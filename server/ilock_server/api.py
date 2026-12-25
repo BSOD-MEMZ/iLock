@@ -641,13 +641,14 @@ def create_app(
 
         The address the admin used comes first; the server's other LAN IPv4
         addresses are appended so a Wi-Fi or Ethernet address change does not
-        disconnect everyone. A configured public URL is used alone (the LAN
-        address may not be reachable from outside or may be behind a proxy).
+        disconnect everyone. A configured public URL is included as well, so
+        clients can keep using a reachable route if the server moves networks.
         """
         base = server_base_url(request).rstrip("/")
         urls = [base]
-        if str(cfg.get("public_server_url") or "").strip():
-            return urls
+        public = str(cfg.get("public_server_url") or "").strip().rstrip("/")
+        if public:
+            return [public]
         parsed = urlparse(base)
         if parsed.scheme != "http" or not parsed.hostname:
             return urls
@@ -676,13 +677,15 @@ def create_app(
 
     def enrollment_public(request: Request) -> dict[str, Any]:
         base = server_base_url(request)
+        install_url = base.rstrip("/") + "/install.ps1"
+        command = f"irm {install_url} -UseBasicParsing | iex"
         zip_path = downloads_dir / CLIENT_ZIP_NAME
         setup_path = downloads_dir / CLIENT_SETUP_NAME
         return {
             "serverUrl": base,
             "serverUrls": server_url_candidates(request),
             "installPs1Url": f"{base}/install.ps1",
-            "psCommand": f"irm {base}/install.ps1 -UseBasicParsing | iex",
+            "psCommand": command,
             "cmdCommand": build_install_cmd(base),
             "lanAddresses": local_ipv4_addresses(),
             "installerUrl": f"{base}/download/setup",
@@ -2175,14 +2178,16 @@ def create_app(
     # ------------------------------------------------------- install scripts
     @app.get("/install.ps1")
     async def install_ps1(request: Request):
-        base = server_base_url(request)
-        script = build_install_script(base, __version__, server_url_candidates(request))
+        candidates = server_url_candidates(request)
+        base = candidates[0] if candidates else server_base_url(request)
+        script = build_install_script(base, __version__, candidates)
         return PlainTextResponse(script, media_type="text/plain; charset=utf-8",
                                  headers={"Cache-Control": "no-store"})
 
     @app.get("/install.cmd")
     async def install_cmd(request: Request):
-        cmd = build_install_cmd(server_base_url(request))
+        candidates = server_url_candidates(request)
+        cmd = build_install_cmd(candidates[0] if candidates else server_base_url(request))
         content = "@echo off\r\n" + cmd + "\r\n"
         return PlainTextResponse(content, media_type="text/plain; charset=utf-8",
                                  headers={"Cache-Control": "no-store"})

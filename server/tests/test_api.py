@@ -930,6 +930,8 @@ def test_install_scripts(server):
     assert env["psCommand"].startswith("irm ") and env["cmdCommand"].startswith("powershell")
     assert env["serverUrl"] == server.base
     assert env["serverUrls"][0] == server.base
+    assert f"{server.base}/install.ps1" in env["psCommand"]
+    assert f"{server.base}/install.ps1" in ps.text
     assert all(u.startswith("http://") or u.startswith("https://") for u in env["serverUrls"])
     assert env["installerUrl"] == f"{server.base}/download/setup"
     assert env["installerAvailable"] is False
@@ -1436,6 +1438,22 @@ def test_install_script_registers_shortcuts_uninstall_entry_and_password_uninsta
     assert "Confirm-WithServer" in ps and "PasswordBox" in ps
     assert "Stop-Process" in ps and "Remove-Item -LiteralPath $installDir" in ps
     assert "param([string]$StateDir = '', [switch]$GateOnly)" in ps
+
+
+def test_install_urls_use_configured_public_address(server):
+    set_admin_password(server, "admin-pass")
+    public_url = "https://school.example.edu/ilock"
+    headers, _ = api_login(server)
+    saved = httpx.put(f"{server.base}/api/settings", headers=headers,
+                      json={"publicServerUrl": public_url})
+    assert saved.status_code == 200
+    enrollment = httpx.get(f"{server.base}/api/enrollment", headers=headers).json()
+    assert enrollment["serverUrl"] == public_url
+    assert enrollment["serverUrls"] == [public_url]
+    assert enrollment["psCommand"] == f"irm {public_url}/install.ps1 -UseBasicParsing | iex"
+    script = httpx.get(f"{server.base}/install.ps1").text
+    assert f"$server = '{public_url}'" in script
+    assert f"[string[]]$servers = @('{public_url}')" in script
 
 
 def _backup_png_data_url():

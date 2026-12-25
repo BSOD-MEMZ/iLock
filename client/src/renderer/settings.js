@@ -574,7 +574,7 @@
       ? "已连接"
       : serverUrlList().length
         ? (connError ? "连接异常" : (connState === "connecting" ? "连接中…" : "未连接"))
-        : "未配置服务器";
+        : (connError || "未配置服务器");
     const rows = [
       ["当前服务器", activeServerUrl() || "未配置"],
       ["连接状态", stateText],
@@ -593,11 +593,15 @@
     if (pill) pill.classList.toggle("on", connected);
     const text = $("#st-conn-text");
     if (text) {
-      text.textContent = connected
-        ? "已连接"
-        : serverUrlList().length
-          ? (connError ? "连接异常" : "连接中…")
-          : "未配置服务器";
+      let stateText = "未配置服务器";
+      if (connected) stateText = "已连接";
+      else if (serverUrlList().length) stateText = connError ? "连接异常" : "连接中…";
+      else if (connError) {
+        stateText = connError.includes("多个")
+          ? "发现多个服务器"
+          : (connError.includes("正在查找") ? "正在查找服务器" : "未发现服务器");
+      }
+      text.textContent = stateText;
     }
     const field = $("#conn-url");
     if (field && !connFieldDirty && document.activeElement !== field) {
@@ -625,7 +629,7 @@
     const rows = [
       ["客户端版本", info.version || "—"],
       ["服务器", activeServerUrl() || "未配置"],
-      ["连接状态", connected ? "已连接" : "未连接"],
+      ["连接状态", connected ? "已连接" : (connError || "未连接")],
       ["设备 ID", info.deviceId || "尚未登记"],
       ["当前锁定状态", lockState.locked ? (lockState.source === "schedule" ? "计划锁定中" : lockState.source === "manual" ? "老师手动锁定" : "已锁定") : "未锁定"],
       ["主机名", info.hostname || "—"],

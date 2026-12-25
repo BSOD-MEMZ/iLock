@@ -2610,7 +2610,7 @@
     const screenInterval = el("input", { class: "input", type: "number", min: "300", max: "10000", step: "100", value: s.screenIntervalMs || 1500 });
     const screenWidth = el("input", { class: "input", type: "number", min: "160", max: "640", step: "10", value: s.screenWidth || 480 });
     const screenQuality = el("input", { class: "input", type: "number", min: "20", max: "50", step: "1", value: s.screenQuality || 42 });
-    const publicUrl = el("input", { class: "input", type: "text", value: s.publicServerUrl || "", placeholder: "可留空" });
+    const publicUrl = el("input", { class: "input", type: "text", value: s.publicServerUrl || "", placeholder: `自动${s.serverUrl ? `：${s.serverUrl}` : ""}` });
 
     // The modal is grouped into tabs so the growing settings list does not
     // become one long undifferentiated column. Tabs are plain buttons so they
@@ -2739,7 +2739,7 @@
           el("label", { class: "field" }, el("span", {}, "时区"), tzSel),
           el("label", { class: "field" }, el("span", {}, "解锁时长（分钟）"), unlockDur),
           el("label", { class: "field" }, el("span", {}, "离线判定时间（秒）"), timeout),
-          el("label", { class: "field full" }, el("span", {}, "服务器对外地址"), publicUrl)
+          el("label", { class: "field full" }, el("span", {}, "学生端连接地址"), publicUrl)
         )
       ),
       lock: el("div", { class: "settings-panel" },

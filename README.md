@@ -124,8 +124,9 @@ py -3 -m venv .venv
 > 新安装的学生端会通过局域网 UDP 广播自动发现服务端（47800 端口，用 `/api/health` 的实例 ID 校验）并记住地址；服务端换 IP 后，同一份数据的学生机会在重连时重新发现。广播跨不过 VLAN / 客户端隔离时，可在学生端设置里手动填写地址，或用旧安装脚本把当前局域网地址写入 `serverUrls` 列表。教师机防火墙需允许 UDP 47800。离线期间学生端仍会按缓存计划按时锁屏。
 
 > 服务器 API 本身是明文 HTTP。如果学生机与服务器不在同一可信局域网，请在前面加一层
-> HTTPS 反向代理（例如 Caddy / nginx），并在管理面板「系统设置」里把「服务器对外地址」填成 https 地址，
-> 这样生成的安装脚本会自动使用 https/wss。
+> HTTPS 反向代理（例如 Caddy / nginx），并在管理面板「系统设置」里把「学生端连接地址」填成 https 地址，
+> 这样生成的安装脚本会自动使用 https/wss。留空时会自动使用服务端的主局域网地址（即使面板是通过
+> `127.0.0.1` 打开的）；换网络后也会随当前地址更新，无需重新配置。
 
 ### 2. 构建学生端安装包
 
@@ -225,7 +226,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
   - 解锁密码只允许 4~64 位 ASCII 数字（服务端 `PUT /api/unlock-password` 严格校验，旧的非数字密码无法再通过校验）
   - 离线判定时间（秒，默认 25，可设 20~300；不得短于学生端心跳口径，否则会把正常在线的学生机误判为离线）
   - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度（默认 480，最高 640）与 JPEG 质量（默认 42，最高 50）；学生端还会强制把每帧缩放到高度不超过 500px 再发送
-  - 学校名称、服务器对外地址
+  - 学生端连接地址（留空自动选择服务端的主局域网地址）
 - 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`policy.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。`state.json` 里的 `lastScheduleCache` 保存离线计划、`messageCache` 保存最近 50 条老师消息；`policy.json` 缓存最近一次服务端下发的全局壁纸/个性化策略，供离线启动时回退使用；`wallpapers/global-<version>.*` 是下载后的全局壁纸。
 - 全局壁纸文件保存在服务端 `server/data/global-wallpaper.*`，公开下载地址为 `/api/global-wallpaper`；管理员在「系统设置 → 锁屏与个性化」上传/移除。
 

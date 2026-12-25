@@ -173,33 +173,58 @@ GLOBAL_WALLPAPER_MAGIC = {
 
 
 # -------------------------------------------------------------------- helpers
+def _lan_ipv4(value: str) -> str | None:
+    try:
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    if (addr.version != 4 or addr.is_loopback or addr.is_link_local
+            or addr.is_unspecified or addr.is_multicast):
+        return None
+    return str(addr)
+
+
 def local_ipv4_addresses() -> list[str]:
-    ips: set[str] = set()
+    route_ip: str | None = None
+    others: set[str] = set()
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
+            # The default-route interface is the one most likely to share a
+            # network with the classroom PCs, so it is advertised first.
             s.connect(("10.255.255.255", 1))
-            ips.add(s.getsockname()[0])
+            route_ip = _lan_ipv4(s.getsockname()[0])
         finally:
             s.close()
     except Exception:
         pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
+            ip = _lan_ipv4(info[4][0])
+            if ip and ip != route_ip:
+                others.add(ip)
     except Exception:
         pass
-    out = []
-    for ip in ips:
-        try:
-            addr = ipaddress.ip_address(ip)
-        except ValueError:
-            continue
-        if addr.is_loopback or addr.is_link_local or addr.is_unspecified:
-            continue
-        out.append(ip)
-    out.sort()
+    out = [route_ip] if route_ip else []
+    out.extend(sorted(others))
     return out
+
+
+def primary_lan_ipv4() -> str | None:
+    ips = local_ipv4_addresses()
+    return ips[0] if ips else None
+
+
+def _is_loopback_host(host: str) -> bool:
+    host = (host or "").strip().strip("[]").lower()
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
 
 
 def mask_password(value: str) -> str:
@@ -633,7 +658,15 @@ def create_app(
         if public:
             return public.rstrip("/")
         if request is not None:
-            return str(request.base_url).rstrip("/")
+            base = str(request.base_url).rstrip("/")
+            # The panel's localhost shortcut is fine for the admin, but it is
+            # not an address any student machine can use. Advertise the main
+            # LAN address instead so install commands work without settings.
+            if request.url.scheme == "http" and _is_loopback_host(request.url.hostname or ""):
+                lan = primary_lan_ipv4()
+                if lan:
+                    return f"http://{lan}:{http_port}"
+            return base
         return "http://127.0.0.1:8000"
 
     def server_url_candidates(request: Request) -> list[str]:
@@ -641,8 +674,8 @@ def create_app(
 
         The address the admin used comes first; the server's other LAN IPv4
         addresses are appended so a Wi-Fi or Ethernet address change does not
-        disconnect everyone. A configured public URL is included as well, so
-        clients can keep using a reachable route if the server moves networks.
+        disconnect everyone. When the admin is on localhost, the primary LAN
+        address takes its place because students cannot reach localhost.
         """
         base = server_base_url(request).rstrip("/")
         urls = [base]
@@ -919,11 +952,11 @@ def create_app(
                 raw_settings["screenQuality"], "画面质量", 20, 50)
             screen_changed = True
         if "publicServerUrl" in raw_settings:
-            url = require_text(raw_settings["publicServerUrl"], "服务器对外地址", 200).strip().rstrip("/")
+            url = require_text(raw_settings["publicServerUrl"], "学生端连接地址", 200).strip().rstrip("/")
             if url:
                 parsed = urlparse(url)
                 if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                    raise HTTPException(status_code=400, detail="服务器对外地址应为 http(s)://主机:端口 形式")
+                    raise HTTPException(status_code=400, detail="学生端连接地址应为 http(s)://主机:端口 形式")
             updates["public_server_url"] = url
         if "webMonitorEnabled" in raw_settings:
             updates["web_monitor_enabled"] = require_bool(
@@ -1761,7 +1794,7 @@ def create_app(
             if url:
                 parsed = urlparse(url)
                 if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                    raise HTTPException(status_code=400, detail="服务器对外地址应为 http(s)://主机:端口 形式")
+                    raise HTTPException(status_code=400, detail="学生端连接地址应为 http(s)://主机:端口 形式")
             updates["public_server_url"] = url
             changed.append("publicServerUrl")
         for key, value in updates.items():

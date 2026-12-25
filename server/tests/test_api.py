@@ -14,6 +14,7 @@ import httpx
 import pytest
 import uvicorn
 
+from ilock_server import api as api_module
 from ilock_server.api import create_app
 from ilock_server.security import hash_password
 from ilock_server.timeutil import iso, utcnow
@@ -42,6 +43,11 @@ class LiveServer:
         self.base = f"http://127.0.0.1:{self.port}"
         self.ws_base = f"ws://127.0.0.1:{self.port}"
         self.tmp_path = tmp_path
+        # Tests connect over loopback. Hide the host's real LAN interfaces so
+        # generated URLs stay deterministic; tests for automatic LAN selection
+        # patch this explicitly.
+        self._real_local_ipv4 = api_module.local_ipv4_addresses
+        api_module.local_ipv4_addresses = lambda: []
         self.ws_clients: list = []
         (tmp_path / "web").mkdir(exist_ok=True)
         (tmp_path / "web" / "index.html").write_text("<html>ok</html>", encoding="utf-8")
@@ -80,6 +86,7 @@ class LiveServer:
                 pass
         self.server.should_exit = True
         self.thread.join(timeout=10)
+        api_module.local_ipv4_addresses = self._real_local_ipv4
 
     def close(self):
         self.stop()
@@ -1454,6 +1461,24 @@ def test_install_urls_use_configured_public_address(server):
     script = httpx.get(f"{server.base}/install.ps1").text
     assert f"$server = '{public_url}'" in script
     assert f"[string[]]$servers = @('{public_url}')" in script
+
+
+def test_local_panel_advertises_lan_address(server, monkeypatch):
+    monkeypatch.setattr(api_module, "local_ipv4_addresses",
+                        lambda: ["192.168.50.10", "10.0.0.5"])
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    base = f"http://192.168.50.10:{server.port}"
+    enrollment = httpx.get(f"{server.base}/api/enrollment", headers=headers).json()
+    assert enrollment["serverUrl"] == base
+    assert enrollment["serverUrls"][0] == base
+    assert enrollment["serverUrls"][1] == f"http://10.0.0.5:{server.port}"
+    assert enrollment["psCommand"] == f"irm {base}/install.ps1 -UseBasicParsing | iex"
+    state = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    assert state["settings"]["serverUrl"] == base
+    script = httpx.get(f"{server.base}/install.ps1").text
+    assert f"$server = '{base}'" in script
+    assert f"[string[]]$servers = @('{base}', 'http://10.0.0.5:{server.port}')" in script
 
 
 def _backup_png_data_url():

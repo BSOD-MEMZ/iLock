@@ -1,0 +1,1209 @@
+端,界面,文件,字符串,类型
+管理端Web,使用向导,server/web/app.js,iLock,标题
+管理端Web,使用向导,server/web/app.js,下一步,可访问性
+管理端Web,使用向导,server/web/app.js,下载安装程序,按钮
+管理端Web,使用向导,server/web/app.js,不要用 123456 或学生知道的数字。,提示
+管理端Web,使用向导,server/web/app.js,会弹出一个输入框。,提示
+管理端Web,使用向导,server/web/app.js,会打开新建计划的窗口。,提示
+管理端Web,使用向导,server/web/app.js,你现在可以开始管理学生机了。,提示
+管理端Web,使用向导,server/web/app.js,例如 17:00 到 18:20。,提示
+管理端Web,使用向导,server/web/app.js,例如名称填「晚自习」，星期选周一到周五。,提示
+管理端Web,使用向导,server/web/app.js,全部准备好了！,标题
+管理端Web,使用向导,server/web/app.js,关闭使用向导,可访问性
+管理端Web,使用向导,server/web/app.js,出现权限提示时点「是」。,提示
+管理端Web,使用向导,server/web/app.js,到了计划时间，学生机会自动锁屏，不用你一台台去点。,提示
+管理端Web,使用向导,server/web/app.js,勾选学生机，再点「新建消息」，就能发通知。,提示
+管理端Web,使用向导,server/web/app.js,去设备监控,按钮
+管理端Web,使用向导,server/web/app.js,在学生电脑上运行,标题
+管理端Web,使用向导,server/web/app.js,在每台学生电脑上运行一次，装好后会自动连接这台服务器。,提示
+管理端Web,使用向导,server/web/app.js,填名称，选星期,标题
+管理端Web,使用向导,server/web/app.js,填开始和结束时间,标题
+管理端Web,使用向导,server/web/app.js,学生申请解锁、退出程序、卸载程序，都会在这里提醒你。,提示
+管理端Web,使用向导,server/web/app.js,学生退出程序或卸载程序时，也必须输入这个密码，并且会在「通知」里提醒你。,提示
+管理端Web,使用向导,server/web/app.js,学生锁屏后，输入这个密码可以提前解锁。默认是 123456，请换成只有你知道的密码。,提示
+管理端Web,使用向导,server/web/app.js,完成,可访问性
+管理端Web,使用向导,server/web/app.js,平时怎么用,标题
+管理端Web,使用向导,server/web/app.js,开始吧！,其他
+管理端Web,使用向导,server/web/app.js,把下载好的 iLockSetup.exe 拷到学生电脑。,提示
+管理端Web,使用向导,server/web/app.js,换电脑了？导入旧电脑导出的文件，,提示
+管理端Web,使用向导,server/web/app.js,教学版,标签
+管理端Web,使用向导,server/web/app.js,欢迎使用,标题
+管理端Web,使用向导,server/web/app.js,没有旧数据，从零开始,按钮
+管理端Web,使用向导,server/web/app.js,点「保存」,标题
+管理端Web,使用向导,server/web/app.js,点「创建计划」,标题
+管理端Web,使用向导,server/web/app.js,点一台学生机，右边会出现实时画面。,提示
+管理端Web,使用向导,server/web/app.js,点下方「下载安装程序」,标题
+管理端Web,使用向导,server/web/app.js,点下方「新建锁屏计划」,标题
+管理端Web,使用向导,server/web/app.js,点下方「设置解锁密码」,标题
+管理端Web,使用向导,server/web/app.js,第 {…} 步，共 {…} 步,其他
+管理端Web,使用向导,server/web/app.js,等它出现在「监控」里,标题
+管理端Web,使用向导,server/web/app.js,计划会马上生效。,提示
+管理端Web,使用向导,server/web/app.js,记住三个地方就够了。,提示
+管理端Web,使用向导,server/web/app.js,账号、学生机及 IP、计划、消息、通知和设置都会恢复。,提示
+管理端Web,使用向导,server/web/app.js,跟着做完这几步，就能开始管理学生机了。,提示
+管理端Web,使用向导,server/web/app.js,输入 4~64 位纯数字,标题
+管理端Web,使用向导,server/web/app.js,选择文件并导入,按钮
+管理端Web,使用向导,server/web/app.js,首次运行会自动发现服务器并加入。,提示
+管理端Web,安装学生端,server/web/app.js,CMD,标签
+管理端Web,安装学生端,server/web/app.js,PowerShell,标签
+管理端Web,安装学生端,server/web/app.js,下载学生端压缩包,按钮
+管理端Web,安装学生端,server/web/app.js,下载学生端安装程序,按钮
+管理端Web,安装学生端,server/web/app.js,在学生电脑上运行：,提示
+管理端Web,安装学生端,server/web/app.js,在管理员 PowerShell 中执行：,提示
+管理端Web,安装学生端,server/web/app.js,复制,按钮
+管理端Web,安装学生端,server/web/app.js,复制 PowerShell 安装命令,可访问性
+管理端Web,安装学生端,server/web/app.js,复制 install.ps1 地址,按钮
+管理端Web,安装学生端,server/web/app.js,服务器尚未提供安装程序,按钮
+管理端Web,安装学生端,server/web/app.js,脚本安装,其他
+管理端Web,安装学生端,server/web/app.js,获取安装信息失败,错误
+管理端Web,安装学生端,server/web/app.js,（{…} MB）,其他
+管理端Web,定时任务,server/web/app.js,{…} 台指定设备,其他
+管理端Web,定时任务,server/web/app.js,下次变化,表头
+管理端Web,定时任务,server/web/app.js,仅指定设备,标签
+管理端Web,定时任务,server/web/app.js,例如：晚自习 / 放学后锁定,占位符
+管理端Web,定时任务,server/web/app.js,保存修改,按钮
+管理端Web,定时任务,server/web/app.js,停用,按钮
+管理端Web,定时任务,server/web/app.js,全部学生机,标签
+管理端Web,定时任务,server/web/app.js,全部设备,其他
+管理端Web,定时任务,server/web/app.js,创建计划,按钮
+管理端Web,定时任务,server/web/app.js,删除锁定计划,标题
+管理端Web,定时任务,server/web/app.js,启用,按钮
+管理端Web,定时任务,server/web/app.js,启用该计划,标签
+管理端Web,定时任务,server/web/app.js,周末,按钮
+管理端Web,定时任务,server/web/app.js,工作日,按钮
+管理端Web,定时任务,server/web/app.js,已停用,状态
+管理端Web,定时任务,server/web/app.js,已启用,状态
+管理端Web,定时任务,server/web/app.js,开始和结束时间不能相同,错误
+管理端Web,定时任务,server/web/app.js,开始时间,标签
+管理端Web,定时任务,server/web/app.js,当前没有登记的学生机,空状态
+管理端Web,定时任务,server/web/app.js,提示：如果计划的时间段跨越午夜（例如 22:00 - 06:00），星期指的是开始时间所在的那一天。,提示
+管理端Web,定时任务,server/web/app.js,新建计划,按钮
+管理端Web,定时任务,server/web/app.js,新建锁定计划,标题
+管理端Web,定时任务,server/web/app.js,时间段,表头
+管理端Web,定时任务,server/web/app.js,星期,表头
+管理端Web,定时任务,server/web/app.js,每天,按钮
+管理端Web,定时任务,server/web/app.js,生效中,状态
+管理端Web,定时任务,server/web/app.js,确定删除「{…}」吗？正在被该计划锁定的学生机将立即解除锁定（除非另有计划）。,提示
+管理端Web,定时任务,server/web/app.js,结束于 {…},其他
+管理端Web,定时任务,server/web/app.js,结束时间,标签
+管理端Web,定时任务,server/web/app.js,编辑,按钮
+管理端Web,定时任务,server/web/app.js,编辑锁定计划,标题
+管理端Web,定时任务,server/web/app.js,至,其他
+管理端Web,定时任务,server/web/app.js,计划名称,表头
+管理端Web,定时任务,server/web/app.js,计划已停用,提示
+管理端Web,定时任务,server/web/app.js,计划已创建,提示
+管理端Web,定时任务,server/web/app.js,计划已删除,提示
+管理端Web,定时任务,server/web/app.js,计划已启用,提示
+管理端Web,定时任务,server/web/app.js,计划已更新,提示
+管理端Web,定时任务,server/web/app.js,请填写开始和结束时间,错误
+管理端Web,定时任务,server/web/app.js,请填写计划名称,错误
+管理端Web,定时任务,server/web/app.js,请至少选择一天,错误
+管理端Web,定时任务,server/web/app.js,请选择至少一台设备,错误
+管理端Web,定时任务,server/web/app.js,还没有锁定计划,空状态
+管理端Web,定时任务,server/web/app.js,适用设备,表头
+管理端Web,定时任务,server/web/app.js,重复星期,标签
+管理端Web,定时任务,server/web/app.js,锁定时间,标签
+管理端Web,消息,server/web/app.js,上课期间请不要交头接耳，保持课堂安静。,提示
+管理端Web,消息,server/web/app.js,例如：请同学们保持安静,占位符
+管理端Web,消息,server/web/app.js,全体学生机,其他
+管理端Web,消息,server/web/app.js,全部学生机（当前 {…} 台）,标签
+管理端Web,消息,server/web/app.js,发送历史,标题
+管理端Web,消息,server/web/app.js,发送失败,错误
+管理端Web,消息,server/web/app.js,发送消息给学生机,标题
+管理端Web,消息,server/web/app.js,已送达 {…} 台在线学生机。,提示
+管理端Web,消息,server/web/app.js,已送达 {…} 台，{…} 台将在上线后收到。,提示
+管理端Web,消息,server/web/app.js,快速发送,标题
+管理端Web,消息,server/web/app.js,指定 {…} 台,其他
+管理端Web,消息,server/web/app.js,接收设备,标签
+管理端Web,消息,server/web/app.js,新建消息,按钮
+管理端Web,消息,server/web/app.js,普通,标签
+管理端Web,消息,server/web/app.js,消息内容（可选）,占位符
+管理端Web,消息,server/web/app.js,消息已发送,提示
+管理端Web,消息,server/web/app.js,消息标题,标签
+管理端Web,消息,server/web/app.js,紧急,标签
+管理端Web,消息,server/web/app.js,紧急通知,按钮
+管理端Web,消息,server/web/app.js,请保持课堂安静,按钮
+管理端Web,消息,server/web/app.js,请填写消息标题,错误
+管理端Web,消息,server/web/app.js,请立即停止当前操作，等待老师安排。,提示
+管理端Web,消息,server/web/app.js,请至少选择一台学生机,错误
+管理端Web,消息,server/web/app.js,课间休息即将结束，请同学们回到座位，准备上课。,提示
+管理端Web,消息,server/web/app.js,课间休息结束,按钮
+管理端Web,消息,server/web/app.js,还没有发送过消息。,空状态
+管理端Web,消息,server/web/app.js,送达 {…} 台,其他
+管理端Web,消息,server/web/app.js,重要,标签
+管理端Web,消息,server/web/app.js,重要程度,标签
+管理端Web,用户中心,server/web/app.js,两次输入不一致,错误
+管理端Web,用户中心,server/web/app.js,修改失败,错误
+管理端Web,用户中心,server/web/app.js,修改密码,按钮
+管理端Web,用户中心,server/web/app.js,其他设备上的登录已失效。,提示
+管理端Web,用户中心,server/web/app.js,再次输入新密码,标签
+管理端Web,用户中心,server/web/app.js,图片不能超过 8 MB,错误
+管理端Web,用户中心,server/web/app.js,处理图片失败,错误
+管理端Web,用户中心,server/web/app.js,头像处理失败,错误
+管理端Web,用户中心,server/web/app.js,密码已修改,提示
+管理端Web,用户中心,server/web/app.js,当前密码,标签
+管理端Web,用户中心,server/web/app.js,新密码太短,错误
+管理端Web,用户中心,server/web/app.js,新密码（至少 6 位）,标签
+管理端Web,用户中心,server/web/app.js,更换头像,按钮
+管理端Web,用户中心,server/web/app.js,未选择图片,错误
+管理端Web,用户中心,server/web/app.js,用户中心已更新,提示
+管理端Web,用户中心,server/web/app.js,用户名,标签
+管理端Web,用户中心,server/web/app.js,用户名不能为空,错误
+管理端Web,用户中心,server/web/app.js,移除头像,按钮
+管理端Web,用户中心,server/web/app.js,至少 6 位,提示
+管理端Web,用户中心,server/web/app.js,请填写完整,错误
+管理端Web,用户中心,server/web/app.js,请输入用户名,占位符
+管理端Web,用户中心,server/web/app.js,请选择 PNG / JPEG / WebP 图片,错误
+管理端Web,登录页,server/web/app.js,登录中…,按钮
+管理端Web,登录页,server/web/app.js,登录失败,错误
+管理端Web,登录页,server/web/app.js,登录已过期，请重新登录,错误
+管理端Web,登录页,server/web/app.js,请输入账号和密码,错误
+管理端Web,网站警报,server/web/app.js,{…} 条规则,其他
+管理端Web,网站警报,server/web/app.js,保存空白规则,标题
+管理端Web,网站警报,server/web/app.js,保存规则,按钮
+管理端Web,网站警报,server/web/app.js,共 {…} 条规则,提示
+管理端Web,网站警报,server/web/app.js,删除该规则,可访问性
+管理端Web,网站警报,server/web/app.js,启用网站访问监测,可访问性
+管理端Web,网站警报,server/web/app.js,已从草稿移除,提示
+管理端Web,网站警报,server/web/app.js,已保存,提示
+管理端Web,网站警报,server/web/app.js,无效，已忽略,状态
+管理端Web,网站警报,server/web/app.js,暂无规则,空状态
+管理端Web,网站警报,server/web/app.js,最多支持 500 条规则,提示
+管理端Web,网站警报,server/web/app.js,有 {…} 条无法识别，将被忽略：{…},提示
+管理端Web,网站警报,server/web/app.js,"每行一个域名，例如：
+bilibili.com
+www.douyin.com",占位符
+管理端Web,网站警报,server/web/app.js,点击「保存规则」后生效。,提示
+管理端Web,网站警报,server/web/app.js,继续保存,按钮
+管理端Web,网站警报,server/web/app.js,规则列表为空，保存后将不会有任何网站触发警报。确定继续吗？,提示
+管理端Web,网站警报,server/web/app.js,规则列表已清空。,提示
+管理端Web,网站警报,server/web/app.js,规则已保存,提示
+管理端Web,网站警报,server/web/app.js,规则过多,错误
+管理端Web,网站警报,server/web/app.js,解析预览,标题
+管理端Web,网站警报,server/web/app.js,，{…} 条无效,其他
+管理端Web,解锁申请,server/web/app.js,{…} 已解锁。,提示
+管理端Web,解锁申请,server/web/app.js,{…}：未填写理由,提示
+管理端Web,解锁申请,server/web/app.js,· 还有 {…} 个请求,其他
+管理端Web,解锁申请,server/web/app.js,允许,按钮
+管理端Web,解锁申请,server/web/app.js,允许解锁,按钮
+管理端Web,解锁申请,server/web/app.js,学生请求解锁,提示
+管理端Web,解锁申请,server/web/app.js,审批失败,错误
+管理端Web,解锁申请,server/web/app.js,已允许解锁,提示
+管理端Web,解锁申请,server/web/app.js,已拒绝解锁,提示
+管理端Web,解锁申请,server/web/app.js,拒绝,按钮
+管理端Web,解锁申请,server/web/app.js,时间,标签
+管理端Web,解锁申请,server/web/app.js,未填写理由,其他
+管理端Web,解锁申请,server/web/app.js,查看详情,按钮
+管理端Web,解锁申请,server/web/app.js,理由,标签
+管理端Web,解锁申请,server/web/app.js,结果,标签
+管理端Web,设备侧栏,server/web/app.js,IP 地址,标签
+管理端Web,设备侧栏,server/web/app.js,Windows 用户,标签
+管理端Web,设备侧栏,server/web/app.js,下次锁定计划开始,状态
+管理端Web,设备侧栏,server/web/app.js,下次锁定：{…},其他
+管理端Web,设备侧栏,server/web/app.js,主机名,标签
+管理端Web,设备侧栏,server/web/app.js,其他操作,标题
+管理端Web,设备侧栏,server/web/app.js,删除设备记录,按钮
+管理端Web,设备侧栏,server/web/app.js,卸载中,状态
+管理端Web,设备侧栏,server/web/app.js,客户端版本,标签
+管理端Web,设备侧栏,server/web/app.js,已禁用,状态
+管理端Web,设备侧栏,server/web/app.js,已锁定,状态
+管理端Web,设备侧栏,server/web/app.js,当前未锁定,状态
+管理端Web,设备侧栏,server/web/app.js,恢复启用设备,按钮
+管理端Web,设备侧栏,server/web/app.js,手动解锁至：{…},其他
+管理端Web,设备侧栏,server/web/app.js,手动锁定中,状态
+管理端Web,设备侧栏,server/web/app.js,手动锁定至：{…},其他
+管理端Web,设备侧栏,server/web/app.js,操作系统,标签
+管理端Web,设备侧栏,server/web/app.js,收起右侧栏,可访问性
+管理端Web,设备侧栏,server/web/app.js,显示器,标签
+管理端Web,设备侧栏,server/web/app.js,最后在线,标签
+管理端Web,设备侧栏,server/web/app.js,未锁定,状态
+管理端Web,设备侧栏,server/web/app.js,本机 IP,标签
+管理端Web,设备侧栏,server/web/app.js,本次上线,标签
+管理端Web,设备侧栏,server/web/app.js,正在获取实时画面…,其他
+管理端Web,设备侧栏,server/web/app.js,没有启用的锁定计划,空状态
+管理端Web,设备侧栏,server/web/app.js,登录用户,标签
+管理端Web,设备侧栏,server/web/app.js,禁用设备,按钮
+管理端Web,设备侧栏,server/web/app.js,等待{…},状态
+管理端Web,设备侧栏,server/web/app.js,计划结束：{…}（{…}）,其他
+管理端Web,设备侧栏,server/web/app.js,计划锁定中,状态
+管理端Web,设备侧栏,server/web/app.js,设备 ID,标签
+管理端Web,设备侧栏,server/web/app.js,设备型号,标签
+管理端Web,设备侧栏,server/web/app.js,设备属性,标题
+管理端Web,设备侧栏,server/web/app.js,设备详情,按钮
+管理端Web,设备侧栏,server/web/app.js,选择一台学生机,空状态
+管理端Web,设备侧栏,server/web/app.js,重命名设备,按钮
+管理端Web,设备侧栏,server/web/app.js,锁屏上报,标签
+管理端Web,设备侧栏,server/web/app.js,首次接入,标签
+管理端Web,设备弹窗,server/web/app.js,下次状态变化,标签
+管理端Web,设备弹窗,server/web/app.js,临时解锁时长（分钟）,标签
+管理端Web,设备弹窗,server/web/app.js,为「{…}」解除当前锁定。该操作立即生效，并会覆盖锁屏计划。,提示
+管理端Web,设备弹窗,server/web/app.js,删除,按钮
+管理端Web,设备弹窗,server/web/app.js,名称不能为空,错误
+管理端Web,设备弹窗,server/web/app.js,名称已更新,提示
+管理端Web,设备弹窗,server/web/app.js,将删除「{…}」的登记记录并断开连接。客户端如果仍安装着，重新连接后可能会以新设备身份再次出现。,提示
+管理端Web,设备弹窗,server/web/app.js,已删除设备记录,提示
+管理端Web,设备弹窗,server/web/app.js,当前锁定,标签
+管理端Web,设备弹窗,server/web/app.js,恢复「{…}」的连接权限。如果客户端正在运行，可能需要重启学生端。,提示
+管理端Web,设备弹窗,server/web/app.js,恢复启用,按钮
+管理端Web,设备弹窗,server/web/app.js,手动解锁学生机,标题
+管理端Web,设备弹窗,server/web/app.js,时长不合法,错误
+管理端Web,设备弹窗,server/web/app.js,状态,标签
+管理端Web,设备弹窗,server/web/app.js,留空 = 直到下次计划锁定,占位符
+管理端Web,设备弹窗,server/web/app.js,禁用,按钮
+管理端Web,设备弹窗,server/web/app.js,禁用后「{…}」将被强制断开，重新启动客户端也无法连接服务器，直到你恢复启用。,提示
+管理端Web,设备弹窗,server/web/app.js,解锁失败,错误
+管理端Web,设备弹窗,server/web/app.js,计划锁定（{…}）,状态
+管理端Web,设备弹窗,server/web/app.js,设备名称,标签
+管理端Web,设备弹窗,server/web/app.js,设备已恢复,提示
+管理端Web,设备弹窗,server/web/app.js,设备已禁用,提示
+管理端Web,设备弹窗,server/web/app.js,请输入 1~10080 之间的分钟数,提示
+管理端Web,设备监控,server/web/app.js,{…} 的实时画面,可访问性
+管理端Web,设备监控,server/web/app.js,全体消息,按钮
+管理端Web,设备监控,server/web/app.js,全选,按钮
+管理端Web,设备监控,server/web/app.js,全选所有学生机,可访问性
+管理端Web,设备监控,server/web/app.js,全部,标签
+管理端Web,设备监控,server/web/app.js,共 {…} 台学生机。,提示
+管理端Web,设备监控,server/web/app.js,关机,可访问性
+管理端Web,设备监控,server/web/app.js,刷新,按钮
+管理端Web,设备监控,server/web/app.js,刷新失败,错误
+管理端Web,设备监控,server/web/app.js,卸载,按钮
+管理端Web,设备监控,server/web/app.js,卸载学生端,按钮
+管理端Web,设备监控,server/web/app.js,发消息,按钮
+管理端Web,设备监控,server/web/app.js,取消选择,按钮
+管理端Web,设备监控,server/web/app.js,向全部学生机发送消息,可访问性
+管理端Web,设备监控,server/web/app.js,在线,状态
+管理端Web,设备监控,server/web/app.js,在线设备,标签
+管理端Web,设备监控,server/web/app.js,实时画面,标签
+管理端Web,设备监控,server/web/app.js,实时画面已开启,提示
+管理端Web,设备监控,server/web/app.js,实时画面未开启,状态
+管理端Web,设备监控,server/web/app.js,已刷新,提示
+管理端Web,设备监控,server/web/app.js,已发送{…}指令,提示
+管理端Web,设备监控,server/web/app.js,已选择 {…} 台学生机,其他
+管理端Web,设备监控,server/web/app.js,指令发送失败,错误
+管理端Web,设备监控,server/web/app.js,搜索名称 / IP / 主机名…,占位符
+管理端Web,设备监控,server/web/app.js,最后在线 {…},状态
+管理端Web,设备监控,server/web/app.js,有学生机上线后可再次开启实时画面。,提示
+管理端Web,设备监控,server/web/app.js,未知 IP,状态
+管理端Web,设备监控,server/web/app.js,未读提醒,标签
+管理端Web,设备监控,server/web/app.js,正在请求 {…} 台在线学生机的画面（仅在此管理页面打开时采集）。,提示
+管理端Web,设备监控,server/web/app.js,正在重新连接服务器，连接后会自动恢复画面。,提示
+管理端Web,设备监控,server/web/app.js,没有匹配的设备,空状态
+管理端Web,设备监控,server/web/app.js,没有在线学生机,提示
+管理端Web,设备监控,server/web/app.js,点击「安装学生端」接入第一台设备,空状态
+管理端Web,设备监控,server/web/app.js,确定{…},按钮
+管理端Web,设备监控,server/web/app.js,确定要卸载 {…} 上的 iLock 学生端吗？客户端、开机启动、快捷方式和本机数据都会被删除，设备需要重新安装后才能恢复管理。,提示
+管理端Web,设备监控,server/web/app.js,确定要让 {…} {…}吗？未保存的工作将会丢失。,提示
+管理端Web,设备监控,server/web/app.js,离线设备不会执行。,提示
+管理端Web,设备监控,server/web/app.js,空闲,状态
+管理端Web,设备监控,server/web/app.js,等 {…} 台,其他
+管理端Web,设备监控,server/web/app.js,等待画面…,其他
+管理端Web,设备监控,server/web/app.js,解锁,按钮
+管理端Web,设备监控,server/web/app.js,解锁屏幕,可访问性
+管理端Web,设备监控,server/web/app.js,计划锁定,状态
+管理端Web,设备监控,server/web/app.js,设备总数,标签
+管理端Web,设备监控,server/web/app.js,设备状态已重新同步,提示
+管理端Web,设备监控,server/web/app.js,设备离线,状态
+管理端Web,设备监控,server/web/app.js,还没有学生机接入,空状态
+管理端Web,设备监控,server/web/app.js,远程{…},标题
+管理端Web,设备监控,server/web/app.js,远程卸载学生端,标题
+管理端Web,设备监控,server/web/app.js,连接未就绪,提示
+管理端Web,设备监控,server/web/app.js,选择 {…},可访问性
+管理端Web,设备监控,server/web/app.js,部分{…}指令未发出,提示
+管理端Web,设备监控,server/web/app.js,重启,可访问性
+管理端Web,设备监控,server/web/app.js,锁定,按钮
+管理端Web,设备监控,server/web/app.js,锁定中,状态
+管理端Web,设备监控,server/web/app.js,锁定屏幕,可访问性
+管理端Web,设置,server/web/app.js,4~64 位纯数字，留空则关闭密码解锁,占位符
+管理端Web,设置,server/web/app.js,JPEG 质量（20~50）,标签
+管理端Web,设置,server/web/app.js,{…} 个管理员账号,其他
+管理端Web,设置,server/web/app.js,{…} 个锁屏计划,其他
+管理端Web,设置,server/web/app.js,{…} 台学生机,其他
+管理端Web,设置,server/web/app.js,{…} 条消息,其他
+管理端Web,设置,server/web/app.js,{…} 条网站警报规则,其他
+管理端Web,设置,server/web/app.js,{…} 条通知,其他
+管理端Web,设置,server/web/app.js,{…} 项系统设置,其他
+管理端Web,设置,server/web/app.js,上传全局壁纸,按钮
+管理端Web,设置,server/web/app.js,上传失败,错误
+管理端Web,设置,server/web/app.js,不支持的图片格式,错误
+管理端Web,设置,server/web/app.js,保存设置,按钮
+管理端Web,设置,server/web/app.js,修改 / 关闭学生解锁密码,标题
+管理端Web,设置,server/web/app.js,全局壁纸不能超过 8 MB,提示
+管理端Web,设置,server/web/app.js,全局壁纸已更新,提示
+管理端Web,设置,server/web/app.js,全局壁纸已移除,提示
+管理端Web,设置,server/web/app.js,全局锁屏壁纸,标题
+管理端Web,设置,server/web/app.js,共处理 {…} 台学生机。,提示
+管理端Web,设置,server/web/app.js,刷新间隔（毫秒）,标签
+管理端Web,设置,server/web/app.js,加载设置失败,错误
+管理端Web,设置,server/web/app.js,可留空,占位符
+管理端Web,设置,server/web/app.js,图片过大,错误
+管理端Web,设置,server/web/app.js,基础,标签
+管理端Web,设置,server/web/app.js,学校 / 系统名称,标签
+管理端Web,设置,server/web/app.js,密码格式不符,错误
+管理端Web,设置,server/web/app.js,导入会覆盖当前系统设置、锁屏计划和网站警报规则，并替换全局壁纸。学生解锁密码和管理员账号不受影响。确定继续吗？,提示
+管理端Web,设置,server/web/app.js,导入后请使用文件中的管理员账号和密码登录。,提示
+管理端Web,设置,server/web/app.js,导入并覆盖,按钮
+管理端Web,设置,server/web/app.js,导入用户数据,标题
+管理端Web,设置,server/web/app.js,导入管理员配置,标题
+管理端Web,设置,server/web/app.js,导出失败,错误
+管理端Web,设置,server/web/app.js,导出用户数据,按钮
+管理端Web,设置,server/web/app.js,将清除所有学生机的手动锁定/解锁状态，并立即按当前锁屏计划重新计算锁定。确定继续吗？,提示
+管理端Web,设置,server/web/app.js,将用该文件覆盖当前全部数据：管理员账号、学生机及 IP、锁屏计划、消息、通知、系统设置和全局壁纸。,提示
+管理端Web,设置,server/web/app.js,已保存到浏览器下载目录。文件包含管理员凭据和学生机密钥，请妥善保管。,提示
+管理端Web,设置,server/web/app.js,已关闭密码解锁,提示
+管理端Web,设置,server/web/app.js,已恢复锁屏计划,提示
+管理端Web,设置,server/web/app.js,已更新：{…} 项,提示
+管理端Web,设置,server/web/app.js,恢复全部锁屏计划,按钮
+管理端Web,设置,server/web/app.js,数据已导入，请手动刷新页面。,提示
+管理端Web,设置,server/web/app.js,文件包含 {…} 个管理员账号、{…} 台学生机、{…} 个锁屏计划、{…} 条消息、{…} 条通知。,提示
+管理端Web,设置,server/web/app.js,文件包含敏感凭据，请妥善保管。确定继续吗？,提示
+管理端Web,设置,server/web/app.js,文件过大,错误
+管理端Web,设置,server/web/app.js,无法处理图片,错误
+管理端Web,设置,server/web/app.js,无法解析图片,错误
+管理端Web,设置,server/web/app.js,无法识别的用户数据文件,错误
+管理端Web,设置,server/web/app.js,时区,标签
+管理端Web,设置,server/web/app.js,服务器对外地址,标签
+管理端Web,设置,server/web/app.js,未设置,空状态
+管理端Web,设置,server/web/app.js,正在上传…,状态
+管理端Web,设置,server/web/app.js,正在移除…,状态
+管理端Web,设置,server/web/app.js,没有需要更新的项目,提示
+管理端Web,设置,server/web/app.js,浅色,标签
+管理端Web,设置,server/web/app.js,深色,标签
+管理端Web,设置,server/web/app.js,用户数据已导入,提示
+管理端Web,设置,server/web/app.js,用户数据已导出,提示
+管理端Web,设置,server/web/app.js,用户数据文件不能超过 128 MB。,提示
+管理端Web,设置,server/web/app.js,用户数据文件格式无效,错误
+管理端Web,设置,server/web/app.js,离线判定时间（秒）,标签
+管理端Web,设置,server/web/app.js,移除全局壁纸,按钮
+管理端Web,设置,server/web/app.js,移除失败,错误
+管理端Web,设置,server/web/app.js,管理员配置已导入,提示
+管理端Web,设置,server/web/app.js,管理面板主题,标签
+管理端Web,设置,server/web/app.js,缩略图宽度（160~640）,标签
+管理端Web,设置,server/web/app.js,解锁密码只能为 4~64 位纯数字,提示
+管理端Web,设置,server/web/app.js,解锁密码已设置,提示
+管理端Web,设置,server/web/app.js,解锁时长（分钟）,标签
+管理端Web,设置,server/web/app.js,设置学生解锁密码,按钮
+管理端Web,设置,server/web/app.js,设置已保存,提示
+管理端Web,设置,server/web/app.js,请确认文件没有被其他程序占用。,提示
+管理端Web,设置,server/web/app.js,请选择 PNG / JPEG / WebP / GIF 图片,提示
+管理端Web,设置,server/web/app.js,请选择从 iLock 导出的 JSON 文件。,提示
+管理端Web,设置,server/web/app.js,请选择从 iLock「系统设置 → 用户数据」导出的文件。,提示
+管理端Web,设置,server/web/app.js,读取图片失败,错误
+管理端Web,设置,server/web/app.js,读取用户数据文件失败,错误
+管理端Web,设置,server/web/app.js,跟随系统,标签
+管理端Web,设置,server/web/app.js,锁定学生个性化功能,可访问性
+管理端Web,设置,server/web/app.js,锁屏与个性化,标签
+管理端Web,设置,server/web/app.js,锁屏寄语,标签
+管理端Web,设置,server/web/app.js,面板刷新失败,错误
+管理端Web,通用,server/web/app.js,({…}) 学生请求解锁 · iLock,其他
+管理端Web,通用,server/web/app.js,iLock 提醒,提示
+管理端Web,通用,server/web/app.js,{…} 分钟 {…} 秒,其他
+管理端Web,通用,server/web/app.js,{…} 分钟前,其他
+管理端Web,通用,server/web/app.js,{…} 分钟后,其他
+管理端Web,通用,server/web/app.js,{…} 天后,其他
+管理端Web,通用,server/web/app.js,{…} 小时 {…} 分钟,其他
+管理端Web,通用,server/web/app.js,{…} 小时 {…} 分钟后,其他
+管理端Web,通用,server/web/app.js,{…} 小时前,其他
+管理端Web,通用,server/web/app.js,{…} 执行了高危操作。,提示
+管理端Web,通用,server/web/app.js,{…} 秒,其他
+管理端Web,通用,server/web/app.js,{…} 秒后,其他
+管理端Web,通用,server/web/app.js,{…}月{…}日,其他
+管理端Web,通用,server/web/app.js,—,其他
+管理端Web,通用,server/web/app.js,一,标签
+管理端Web,通用,server/web/app.js,三,标签
+管理端Web,通用,server/web/app.js,二,标签
+管理端Web,通用,server/web/app.js,五,标签
+管理端Web,通用,server/web/app.js,今天 {…},其他
+管理端Web,通用,server/web/app.js,保存失败,错误
+管理端Web,通用,server/web/app.js,六,标签
+管理端Web,通用,server/web/app.js,刚刚,其他
+管理端Web,通用,server/web/app.js,加载中,可访问性
+管理端Web,通用,server/web/app.js,加载失败,错误
+管理端Web,通用,server/web/app.js,即将,其他
+管理端Web,通用,server/web/app.js,四,标签
+管理端Web,通用,server/web/app.js,复制失败,错误
+管理端Web,通用,server/web/app.js,学生机,标签
+管理端Web,通用,server/web/app.js,已复制,提示
+管理端Web,通用,server/web/app.js,已复制到剪贴板,提示
+管理端Web,通用,server/web/app.js,操作失败,错误
+管理端Web,通用,server/web/app.js,无法获取面板状态，请稍后重试,错误
+管理端Web,通用,server/web/app.js,日,标签
+管理端Web,通用,server/web/app.js,未登录,错误
+管理端Web,通用,server/web/app.js,请手动选择文本复制,提示
+管理端Web,通用,server/web/app.js,请求失败（{…}）,错误
+管理端Web,通用,server/web/app.js,请稍后重试,提示
+管理端Web,通用弹窗,server/web/app.js,保存,按钮
+管理端Web,通用弹窗,server/web/app.js,关闭,按钮
+管理端Web,通用弹窗,server/web/app.js,取消,按钮
+管理端Web,通用弹窗,server/web/app.js,确定,按钮
+管理端Web,通知,server/web/app.js,{…}年{…}月{…}日,其他
+管理端Web,通知,server/web/app.js,上线,状态
+管理端Web,通知,server/web/app.js,仅提醒,标签
+管理端Web,通知,server/web/app.js,今天,其他
+管理端Web,通知,server/web/app.js,全部标为已读,按钮
+管理端Web,通知,server/web/app.js,加载更多,按钮
+管理端Web,通知,server/web/app.js,加载通知失败,错误
+管理端Web,通知,server/web/app.js,卸载程序,状态
+管理端Web,通知,server/web/app.js,发送消息,状态
+管理端Web,通知,server/web/app.js,密码解锁,状态
+管理端Web,通知,server/web/app.js,已允许,状态
+管理端Web,通知,server/web/app.js,已全部标为已读,提示
+管理端Web,通知,server/web/app.js,已拒绝,状态
+管理端Web,通知,server/web/app.js,已过期,状态
+管理端Web,通知,server/web/app.js,恢复计划,状态
+管理端Web,通知,server/web/app.js,意外退出,状态
+管理端Web,通知,server/web/app.js,手动解锁,状态
+管理端Web,通知,server/web/app.js,手动锁定,状态
+管理端Web,通知,server/web/app.js,打开记录中的网址,按钮
+管理端Web,通知,server/web/app.js,指令失败,状态
+管理端Web,通知,server/web/app.js,指令结果,状态
+管理端Web,通知,server/web/app.js,昨天,其他
+管理端Web,通知,server/web/app.js,暂时没有通知,空状态
+管理端Web,通知,server/web/app.js,未知时间,其他
+管理端Web,通知,server/web/app.js,未读,状态
+管理端Web,通知,server/web/app.js,查看设备：{…},按钮
+管理端Web,通知,server/web/app.js,标为已读,按钮
+管理端Web,通知,server/web/app.js,用户数据,状态
+管理端Web,通知,server/web/app.js,离线,状态
+管理端Web,通知,server/web/app.js,管理员密码,状态
+管理端Web,通知,server/web/app.js,解锁密码,状态
+管理端Web,通知,server/web/app.js,解锁申请,状态
+管理端Web,通知,server/web/app.js,解锁相关,标签
+管理端Web,通知,server/web/app.js,设备上下线,标签
+管理端Web,通知,server/web/app.js,设备删除,状态
+管理端Web,通知,server/web/app.js,设备启用,状态
+管理端Web,通知,server/web/app.js,设备禁用,状态
+管理端Web,通知,server/web/app.js,远程关机,状态
+管理端Web,通知,server/web/app.js,远程卸载,状态
+管理端Web,通知,server/web/app.js,远程重启,状态
+管理端Web,通知,server/web/app.js,退出程序,状态
+管理端Web,通知,server/web/app.js,锁屏异常,状态
+管理端Web,通知,server/web/app.js,锁屏计划,状态
+管理端Web,顶栏,server/web/app.js,关闭桌面通知,可访问性
+管理端Web,顶栏,server/web/app.js,切换到浅色模式,可访问性
+管理端Web,顶栏,server/web/app.js,无法使用桌面通知,提示
+管理端Web,顶栏,server/web/app.js,未开启桌面通知,提示
+管理端Web,顶栏,server/web/app.js,桌面通知已关闭,提示
+管理端Web,顶栏,server/web/app.js,桌面通知已开启,提示
+管理端Web,顶栏,server/web/app.js,桌面通知已被浏览器禁用,提示
+管理端Web,顶栏,server/web/app.js,桌面通知需要 HTTPS 或 localhost,提示
+管理端Web,顶栏,server/web/app.js,请在浏览器的站点设置中允许通知。,提示
+管理端Web,顶栏,server/web/app.js,请通过 HTTPS 或 localhost 打开管理面板。,提示
+管理端Web,导航,server/web/index.html,主导航,可访问性
+管理端Web,导航,server/web/index.html,消息,可访问性
+管理端Web,导航,server/web/index.html,监控,标签
+管理端Web,导航,server/web/index.html,网站警报,可访问性
+管理端Web,导航,server/web/index.html,警报,标签
+管理端Web,导航,server/web/index.html,计划,标签
+管理端Web,导航,server/web/index.html,设备监控,可访问性
+管理端Web,导航,server/web/index.html,通知,标签
+管理端Web,导航,server/web/index.html,锁定计划,可访问性
+管理端Web,登录页,server/web/index.html,密码,标签
+管理端Web,登录页,server/web/index.html,欢迎回来,标题
+管理端Web,登录页,server/web/index.html,登录管理面板,按钮
+管理端Web,登录页,server/web/index.html,管理员账号,标签
+管理端Web,登录页,server/web/index.html,管理控制台,标签
+管理端Web,登录页,server/web/index.html,请输入密码,占位符
+管理端Web,登录页,server/web/index.html,请输入管理员账号,占位符
+管理端Web,登录页,server/web/index.html,首次启动时，初始账号和密码会显示在服务端控制台中。,提示
+管理端Web,通用,server/web/index.html,iLock · 教室一体机管理系统,标题
+管理端Web,顶栏,server/web/index.html,iLock 管理控制台,其他
+管理端Web,顶栏,server/web/index.html,使用向导,其他
+管理端Web,顶栏,server/web/index.html,修改登录密码,其他
+管理端Web,顶栏,server/web/index.html,切换到深色模式,可访问性
+管理端Web,顶栏,server/web/index.html,安装学生端,按钮
+管理端Web,顶栏,server/web/index.html,开启桌面通知,可访问性
+管理端Web,顶栏,server/web/index.html,教室一体机管理系统,其他
+管理端Web,顶栏,server/web/index.html,用户中心,其他
+管理端Web,顶栏,server/web/index.html,系统设置,按钮
+管理端Web,顶栏,server/web/index.html,退出登录,其他
+管理端Web,顶栏,server/web/index.html,通知中心,可访问性
+管理端Web,通用弹窗,server/web/m3e-time-picker.js,{…} 分,可访问性（vendor）
+管理端Web,通用弹窗,server/web/m3e-time-picker.js,{…} 时,可访问性（vendor）
+管理端Web,通用弹窗,server/web/m3e-time-picker.js,打开时间拨盘,可访问性（vendor）
+管理端Web,通用弹窗,server/web/m3e-time-picker.js,时间拨盘,可访问性（vendor）
+管理端Web,通用弹窗,server/web/m3e-time-picker.js,选择分钟,可访问性（vendor）
+管理端Web,通用弹窗,server/web/m3e-time-picker.js,选择小时,可访问性（vendor）
+管理端Web,通用弹窗,server/web/m3e-time-picker.js,选择时间,标题（vendor）
+学生端,锁屏,client/src/main/smtc.js,Firefox,其他
+学生端,锁屏,client/src/main/smtc.js,Google Chrome,其他
+学生端,锁屏,client/src/main/smtc.js,Microsoft Edge,其他
+学生端,锁屏,client/src/main/smtc.js,MusicBee,其他
+学生端,锁屏,client/src/main/smtc.js,PotPlayer,其他
+学生端,锁屏,client/src/main/smtc.js,QQ,其他
+学生端,锁屏,client/src/main/smtc.js,QQ音乐,其他
+学生端,锁屏,client/src/main/smtc.js,Spotify,其他
+学生端,锁屏,client/src/main/smtc.js,VLC,其他
+学生端,锁屏,client/src/main/smtc.js,foobar2000,其他
+学生端,锁屏,client/src/main/smtc.js,哔哩哔哩,其他
+学生端,锁屏,client/src/main/smtc.js,媒体播放器,其他
+学生端,锁屏,client/src/main/smtc.js,微信,其他
+学生端,锁屏,client/src/main/smtc.js,网易云音乐,其他
+学生端,锁屏,client/src/main/smtc.js,酷我音乐,其他
+学生端,锁屏,client/src/main/smtc.js,酷狗音乐,其他
+学生端,设置,client/src/main/ui.js,不支持的图片格式,错误
+学生端,设置,client/src/main/ui.js,图片,标签
+学生端,设置,client/src/main/ui.js,图片过大（最大 20 MB）,错误
+学生端,设置,client/src/main/ui.js,操作失败,错误
+学生端,设置,client/src/main/ui.js,文件不存在,错误
+学生端,设置,client/src/main/ui.js,选择壁纸图片,标题
+学生端,设置,client/src/main/ui.js,重连失败,错误
+学生端,设置,client/src/main/ui.js,验证失败,错误
+学生端,通用,client/src/main/ui.js,启动失败：{…},错误
+学生端,通用,client/src/main/ui.js,无法连接到 iLock 后台服务。请重新启动 iLock。,错误
+学生端,锁屏,client/src/main/ui.js,iLock 后台服务尚未就绪,错误
+学生端,锁屏,client/src/main/ui.js,iLock 后台服务已断开,错误
+学生端,锁屏,client/src/main/ui.js,后台服务响应超时,错误
+学生端,锁屏,client/src/main/ui.js,无法连接 iLock 后台服务,错误
+学生端,锁屏,client/src/main/ui.js,解锁失败,错误
+学生端,设置,client/src/main/weather.js,城市查询失败（{…}）,错误
+学生端,设置,client/src/renderer/appearance.js,今天 17:00,其他
+学生端,设置,client/src/renderer/appearance.js,周一至周五 17:00 - 18:20,其他
+学生端,设置,client/src/renderer/appearance.js,示例：晚自习,其他
+学生端,锁屏,client/src/renderer/appearance.js,{…} 分钟前,状态
+学生端,锁屏,client/src/renderer/appearance.js,{…} 天前,状态
+学生端,锁屏,client/src/renderer/appearance.js,{…} 天后,状态
+学生端,锁屏,client/src/renderer/appearance.js,{…} 小时 {…} 分钟前,状态
+学生端,锁屏,client/src/renderer/appearance.js,{…} 小时前,状态
+学生端,锁屏,client/src/renderer/appearance.js,{…} 月 {…} 日,其他
+学生端,锁屏,client/src/renderer/appearance.js,{…} 秒前,状态
+学生端,锁屏,client/src/renderer/appearance.js,{…}（还剩 {…}）,其他
+学生端,锁屏,client/src/renderer/appearance.js,今天,其他
+学生端,锁屏,client/src/renderer/appearance.js,时间,标签
+学生端,锁屏,client/src/renderer/appearance.js,本次锁定结束,标签
+学生端,锁屏,client/src/renderer/appearance.js,自由使用中 · {…},状态
+学生端,锁屏,client/src/renderer/appearance.js,预览模式,状态
+学生端,确认层,client/src/renderer/confirm.html,iLock 学生端,标签
+学生端,确认层,client/src/renderer/confirm.html,关闭,可访问性
+学生端,确认层,client/src/renderer/confirm.html,当前锁屏密码,标签
+学生端,确认层,client/src/renderer/confirm.html,退出 iLock,标题
+学生端,确认层,client/src/renderer/confirm.html,退出后，这台学生机将不再受老师控制，锁屏计划也会停止。,提示
+学生端,确认层,client/src/renderer/confirm.html,退出程序,按钮
+学生端,确认层,client/src/renderer/confirm.js,正在退出…,状态
+学生端,确认层,client/src/renderer/confirm.js,请输入当前锁屏密码,错误
+学生端,确认层,client/src/renderer/confirm.js,退出未完成，请稍后重试,错误
+学生端,确认层,client/src/renderer/confirm.js,锁屏密码为 4~64 位数字,错误
+学生端,确认层,client/src/renderer/confirm.js,验证成功，正在退出 iLock…,状态
+学生端,锁屏,client/src/renderer/lock.html,iLock,标题
+学生端,锁屏,client/src/renderer/lock.html,iLock 学生端运行中,状态
+学生端,锁屏,client/src/renderer/lock.html,删除,可访问性
+学生端,锁屏,client/src/renderer/lock.html,发送申请,按钮
+学生端,锁屏,client/src/renderer/lock.html,取消,按钮
+学生端,锁屏,client/src/renderer/lock.html,回个消息,按钮
+学生端,锁屏,client/src/renderer/lock.html,媒体,标题
+学生端,锁屏,client/src/renderer/lock.html,媒体切换,可访问性
+学生端,锁屏,client/src/renderer/lock.html,安全键盘,标签
+学生端,锁屏,client/src/renderer/lock.html,完成,按钮
+学生端,锁屏,client/src/renderer/lock.html,对下答案,按钮
+学生端,锁屏,client/src/renderer/lock.html,已输入 0 位,可访问性
+学生端,锁屏,client/src/renderer/lock.html,常用理由,可访问性
+学生端,锁屏,client/src/renderer/lock.html,当前时间,可访问性
+学生端,锁屏,client/src/renderer/lock.html,打开设置,可访问性
+学生端,锁屏,client/src/renderer/lock.html,放个课件,按钮
+学生端,锁屏,client/src/renderer/lock.html,数字解锁密码,可访问性
+学生端,锁屏,client/src/renderer/lock.html,数字键盘,可访问性
+学生端,锁屏,client/src/renderer/lock.html,时间与课堂信息,可访问性
+学生端,锁屏,client/src/renderer/lock.html,正在关机…,状态
+学生端,锁屏,client/src/renderer/lock.html,正在执行电源操作,可访问性
+学生端,锁屏,client/src/renderer/lock.html,正在播放,可访问性
+学生端,锁屏,client/src/renderer/lock.html,系统通知,可访问性
+学生端,锁屏,client/src/renderer/lock.html,网络已连接,可访问性
+学生端,锁屏,client/src/renderer/lock.html,网络连接,可访问性
+学生端,锁屏,client/src/renderer/lock.html,老师消息,可访问性
+学生端,锁屏,client/src/renderer/lock.html,解锁,可访问性
+学生端,锁屏,client/src/renderer/lock.html,解锁理由,标签
+学生端,锁屏,client/src/renderer/lock.html,设置,按钮
+学生端,锁屏,client/src/renderer/lock.html,请求解锁,按钮
+学生端,锁屏,client/src/renderer/lock.html,课堂信息,可访问性
+学生端,锁屏,client/src/renderer/lock.html,输入密码,可访问性
+学生端,锁屏,client/src/renderer/lock.html,输入密码解锁,按钮
+学生端,锁屏,client/src/renderer/lock.html,还没下课,按钮
+学生端,锁屏,client/src/renderer/lock.html,这台电脑,标签
+学生端,锁屏,client/src/renderer/lock.html,通知,可访问性
+学生端,锁屏,client/src/renderer/lock.html,锁定计划,标题
+学生端,锁屏,client/src/renderer/lock.html,音量,可访问性
+学生端,锁屏,client/src/renderer/lock.html,音量与输出,可访问性
+学生端,锁屏,client/src/renderer/lock.js,AM,其他
+学生端,锁屏,client/src/renderer/lock.js,PM,其他
+学生端,锁屏,client/src/renderer/lock.js,Wi-Fi 信号 {…}/4,状态
+学生端,锁屏,client/src/renderer/lock.js,{…} 分 {…} 秒,状态
+学生端,锁屏,client/src/renderer/lock.js,{…} 分钟后,状态
+学生端,锁屏,client/src/renderer/lock.js,{…} 天 {…} 小时后,状态
+学生端,锁屏,client/src/renderer/lock.js,{…} 小时 {…} 分钟,状态
+学生端,锁屏,client/src/renderer/lock.js,{…} 小时 {…} 分钟后,状态
+学生端,锁屏,client/src/renderer/lock.js,{…} 小时后,状态
+学生端,锁屏,client/src/renderer/lock.js,{…} 秒,状态
+学生端,锁屏,client/src/renderer/lock.js,{…} 秒后,状态
+学生端,锁屏,client/src/renderer/lock.js,{…}月{…}日 {…},其他
+学生端,锁屏,client/src/renderer/lock.js,「{…}」进行中,状态
+学生端,锁屏,client/src/renderer/lock.js,下次锁定,标签
+学生端,锁屏,client/src/renderer/lock.js,以太网已连接,状态
+学生端,锁屏,client/src/renderer/lock.js,剩余 {…},标签
+学生端,锁屏,client/src/renderer/lock.js,即将,状态
+学生端,锁屏,client/src/renderer/lock.js,密码不正确,错误
+学生端,锁屏,client/src/renderer/lock.js,屏幕已锁定,状态
+学生端,锁屏,client/src/renderer/lock.js,屏幕已锁定 · 可向老师申请解锁,提示
+学生端,锁屏,client/src/renderer/lock.js,已请求解锁,状态
+学生端,锁屏,client/src/renderer/lock.js,已输入 {…} 位密码,可访问性
+学生端,锁屏,client/src/renderer/lock.js,已通知老师,状态
+学生端,锁屏,client/src/renderer/lock.js,已通知老师，请稍候,提示
+学生端,锁屏,client/src/renderer/lock.js,当前可自由使用,状态
+学生端,锁屏,client/src/renderer/lock.js,当前客户端不支持请求解锁,错误
+学生端,锁屏,client/src/renderer/lock.js,当前时间 {…},可访问性
+学生端,锁屏,client/src/renderer/lock.js,当前没有启用的锁定计划。,空状态
+学生端,锁屏,client/src/renderer/lock.js,手动锁定至,标签
+学生端,锁屏,client/src/renderer/lock.js,星期一,其他
+学生端,锁屏,client/src/renderer/lock.js,星期三,其他
+学生端,锁屏,client/src/renderer/lock.js,星期二,其他
+学生端,锁屏,client/src/renderer/lock.js,星期五,其他
+学生端,锁屏,client/src/renderer/lock.js,星期六,其他
+学生端,锁屏,client/src/renderer/lock.js,星期四,其他
+学生端,锁屏,client/src/renderer/lock.js,星期日,其他
+学生端,锁屏,client/src/renderer/lock.js,本次计划结束,标签
+学生端,锁屏,client/src/renderer/lock.js,正在发送…,状态
+学生端,锁屏,client/src/renderer/lock.js,正在发送申请，请稍候,提示
+学生端,锁屏,client/src/renderer/lock.js,正在重启…,状态
+学生端,锁屏,client/src/renderer/lock.js,测试锁定模式,状态
+学生端,锁屏,client/src/renderer/lock.js,消息,其他
+学生端,锁屏,client/src/renderer/lock.js,紧急,标签
+学生端,锁屏,client/src/renderer/lock.js,老师已锁定屏幕,状态
+学生端,锁屏,client/src/renderer/lock.js,老师暂未允许解锁,提示
+学生端,锁屏,client/src/renderer/lock.js,自由使用至,标签
+学生端,锁屏,client/src/renderer/lock.js,解锁至,标签
+学生端,锁屏,client/src/renderer/lock.js,计划锁定,状态
+学生端,锁屏,client/src/renderer/lock.js,计划锁定中,状态
+学生端,锁屏,client/src/renderer/lock.js,请求发送失败，请稍后再试,错误
+学生端,锁屏,client/src/renderer/lock.js,请求失败,错误
+学生端,锁屏,client/src/renderer/lock.js,重要,标签
+学生端,锁屏,client/src/renderer/media.js,上一首,可访问性
+学生端,锁屏,client/src/renderer/media.js,下一首,可访问性
+学生端,锁屏,client/src/renderer/media.js,切换到：{…},可访问性
+学生端,锁屏,client/src/renderer/media.js,媒体 {…},可访问性
+学生端,锁屏,client/src/renderer/media.js,播放,可访问性
+学生端,锁屏,client/src/renderer/media.js,播放进度,可访问性
+学生端,锁屏,client/src/renderer/media.js,暂停,可访问性
+学生端,锁屏,client/src/renderer/media.js,正在播放：{…},可访问性
+学生端,锁屏,client/src/renderer/media.js,正在播放：{…}，{…},可访问性
+学生端,锁屏,client/src/renderer/media.js,隐藏媒体卡片,可访问性
+学生端,消息,client/src/renderer/message.html,iLock 消息,标题
+学生端,设置,client/src/renderer/settings.html,17:00 班会,其他
+学生端,设置,client/src/renderer/settings.html,24 小时制,标签
+学生端,设置,client/src/renderer/settings.html,https://... 或 file:///...,占位符
+学生端,设置,client/src/renderer/settings.html,iLock 学生端设置,标题
+学生端,设置,client/src/renderer/settings.html,iLock 设置,标题
+学生端,设置,client/src/renderer/settings.html,上课时间，请专注课堂,提示
+学生端,设置,client/src/renderer/settings.html,主题,可访问性
+学生端,设置,client/src/renderer/settings.html,主题与质感,标题
+学生端,设置,client/src/renderer/settings.html,例如：专注当下，不负时光,占位符
+学生端,设置,client/src/renderer/settings.html,保存并重连,按钮
+学生端,设置,client/src/renderer/settings.html,关闭计算机,按钮
+学生端,设置,client/src/renderer/settings.html,右上,按钮
+学生端,设置,client/src/renderer/settings.html,右下,按钮
+学生端,设置,client/src/renderer/settings.html,地点：本班教室，请提前整理桌面。,其他
+学生端,设置,client/src/renderer/settings.html,城市,标签
+学生端,设置,client/src/renderer/settings.html,城市候选,可访问性
+学生端,设置,client/src/renderer/settings.html,壁纸,标题
+学生端,设置,client/src/renderer/settings.html,壁纸压暗,标签
+学生端,设置,client/src/renderer/settings.html,壁纸虚化,标签
+学生端,设置,client/src/renderer/settings.html,外观,标签
+学生端,设置,client/src/renderer/settings.html,天气,标题
+学生端,设置,client/src/renderer/settings.html,尽量保持锁屏焦点,标签
+学生端,设置,client/src/renderer/settings.html,应用地址,按钮
+学生端,设置,client/src/renderer/settings.html,恢复默认,按钮
+学生端,设置,client/src/renderer/settings.html,搜索,按钮
+学生端,设置,client/src/renderer/settings.html,搜索城市,可访问性
+学生端,设置,client/src/renderer/settings.html,日历 · 09:40,其他
+学生端,设置,client/src/renderer/settings.html,时钟,标题
+学生端,设置,client/src/renderer/settings.html,显示在锁屏上的组件,标题
+学生端,设置,client/src/renderer/settings.html,显示秒数,标签
+学生端,设置,client/src/renderer/settings.html,最近系统通知,标题
+学生端,设置,client/src/renderer/settings.html,最近老师消息,标题
+学生端,设置,client/src/renderer/settings.html,服务器地址,标题
+学生端,设置,client/src/renderer/settings.html,每行一个，按顺序尝试,占位符
+学生端,设置,client/src/renderer/settings.html,浅色,按钮
+学生端,设置,client/src/renderer/settings.html,深色,按钮
+学生端,设置,client/src/renderer/settings.html,状态,标签
+学生端,设置,client/src/renderer/settings.html,状态栏,标题
+学生端,设置,client/src/renderer/settings.html,状态栏图标位置,可访问性
+学生端,设置,client/src/renderer/settings.html,窗口行为,标题
+学生端,设置,client/src/renderer/settings.html,立即重连,按钮
+学生端,设置,client/src/renderer/settings.html,管理员未开启学生密码解锁。,提示
+学生端,设置,client/src/renderer/settings.html,组件,标签
+学生端,设置,client/src/renderer/settings.html,老师消息 · 09:41,其他
+学生端,设置,client/src/renderer/settings.html,自定义图片地址,标签
+学生端,设置,client/src/renderer/settings.html,自定义文字,标题
+学生端,设置,client/src/renderer/settings.html,自定义短句,可访问性
+学生端,设置,client/src/renderer/settings.html,行为,标签
+学生端,设置,client/src/renderer/settings.html,设备快捷操作,标题
+学生端,设置,client/src/renderer/settings.html,设置分区,可访问性
+学生端,设置,client/src/renderer/settings.html,请保持课堂安静,其他
+学生端,设置,client/src/renderer/settings.html,课间休息即将结束，请回到座位。,其他
+学生端,设置,client/src/renderer/settings.html,跟随壁纸,按钮
+学生端,设置,client/src/renderer/settings.html,输入城市名称,占位符
+学生端,设置,client/src/renderer/settings.html,运行状态,标题
+学生端,设置,client/src/renderer/settings.html,连接,标签
+学生端,设置,client/src/renderer/settings.html,连接中…,状态
+学生端,设置,client/src/renderer/settings.html,连接信息,标题
+学生端,设置,client/src/renderer/settings.html,选择本地图片…,按钮
+学生端,设置,client/src/renderer/settings.html,重启计算机,按钮
+学生端,设置,client/src/renderer/settings.html,锁定界面置顶显示,标签
+学生端,设置,client/src/renderer/settings.html,锁屏密码,标签
+学生端,设置,client/src/renderer/settings.html,验证,按钮
+学生端,设置,client/src/renderer/settings.js,个性化设置已由管理员锁定,提示
+学生端,设置,client/src/renderer/settings.js,主机名,标签
+学生端,设置,client/src/renderer/settings.js,保存服务器地址失败,错误
+学生端,设置,client/src/renderer/settings.js,全局壁纸,可访问性
+学生端,设置,client/src/renderer/settings.js,城市查询失败,错误
+学生端,设置,client/src/renderer/settings.js,壁纸由管理员设置,提示
+学生端,设置,client/src/renderer/settings.js,大时钟,标签
+学生端,设置,client/src/renderer/settings.js,天气服务尚未就绪,错误
+学生端,设置,client/src/renderer/settings.js,安装版,状态
+学生端,设置,client/src/renderer/settings.js,客户端版本,标签
+学生端,设置,client/src/renderer/settings.js,尚未登记,状态
+学生端,设置,client/src/renderer/settings.js,屏幕当前处于锁定状态。请回到锁屏界面，通过「输入密码解锁」解除锁定。,提示
+学生端,设置,client/src/renderer/settings.js,已保存，正在连接服务器…,状态
+学生端,设置,client/src/renderer/settings.js,已连接,状态
+学生端,设置,client/src/renderer/settings.js,已锁定,状态
+学生端,设置,client/src/renderer/settings.js,开发模式,状态
+学生端,设置,client/src/renderer/settings.js,当前服务器,标签
+学生端,设置,client/src/renderer/settings.js,当前锁定状态,标签
+学生端,设置,client/src/renderer/settings.js,无法验证锁屏密码,错误
+学生端,设置,client/src/renderer/settings.js,日期与星期,标签
+学生端,设置,client/src/renderer/settings.js,普通,标签
+学生端,设置,client/src/renderer/settings.js,暂无系统通知,空状态
+学生端,设置,client/src/renderer/settings.js,暂无老师消息,空状态
+学生端,设置,client/src/renderer/settings.js,最近错误,标签
+学生端,设置,client/src/renderer/settings.js,服务器,标签
+学生端,设置,client/src/renderer/settings.js,服务器地址已保存，正在重连；但安装目录中的 bootstrap.json 未能写入，重启后可能仍使用安装脚本下发的地址。,错误
+学生端,设置,client/src/renderer/settings.js,服务器地址有改动，请点击「保存并重连」,错误
+学生端,设置,client/src/renderer/settings.js,未找到匹配的城市,错误
+学生端,设置,client/src/renderer/settings.js,未连接,状态
+学生端,设置,client/src/renderer/settings.js,未配置,状态
+学生端,设置,client/src/renderer/settings.js,未配置服务器,状态
+学生端,设置,client/src/renderer/settings.js,未锁定,状态
+学生端,设置,client/src/renderer/settings.js,正在保存并重连…,状态
+学生端,设置,client/src/renderer/settings.js,正在尝试重新连接…,状态
+学生端,设置,client/src/renderer/settings.js,正在连接服务器…,状态
+学生端,设置,client/src/renderer/settings.js,正在重连…,状态
+学生端,设置,client/src/renderer/settings.js,确定恢复所有外观设置为默认值吗？,提示
+学生端,设置,client/src/renderer/settings.js,确定要关闭计算机吗？,提示
+学生端,设置,client/src/renderer/settings.js,确定要重启计算机吗？,提示
+学生端,设置,client/src/renderer/settings.js,管理员已开启学生密码解锁，锁定后可在锁屏界面输入密码提前解锁，解锁时长约 {…} 分钟。,提示
+学生端,设置,client/src/renderer/settings.js,管理员已锁定个性化设置,可访问性
+学生端,设置,client/src/renderer/settings.js,管理员未开启学生密码解锁；锁定后需要老师手动解锁。,提示
+学生端,设置,client/src/renderer/settings.js,系统通知卡片,标签
+学生端,设置,client/src/renderer/settings.js,老师手动锁定,状态
+学生端,设置,client/src/renderer/settings.js,老师消息卡片,标签
+学生端,设置,client/src/renderer/settings.js,自定义图片,标签
+学生端,设置,client/src/renderer/settings.js,设备 ID,标签
+学生端,设置,client/src/renderer/settings.js,请先填写并保存服务器地址,错误
+学生端,设置,client/src/renderer/settings.js,请输入以 http(s):// 或 file:/// 开头的图片地址，或使用「选择本地图片」。,错误
+学生端,设置,client/src/renderer/settings.js,请输入以 http:// 或 https:// 开头、且不含空格的服务器地址,错误
+学生端,设置,client/src/renderer/settings.js,请输入城市,错误
+学生端,设置,client/src/renderer/settings.js,请输入锁屏密码,错误
+学生端,设置,client/src/renderer/settings.js,运行环境,标签
+学生端,设置,client/src/renderer/settings.js,连接异常,状态
+学生端,设置,client/src/renderer/settings.js,连接状态,标签
+学生端,设置,client/src/renderer/settings.js,重连失败，请检查服务器地址,错误
+学生端,设置,client/src/renderer/settings.js,锁定原因提示,标签
+学生端,设置,client/src/renderer/settings.js,锁定计划卡片,标签
+学生端,设置,client/src/renderer/settings.js,锁屏寄语,标签
+学生端,设置,client/src/renderer/settings.js,验证失败，请稍后再试,错误
+学生端,锁屏,client/src/renderer/volume.js,已静音,状态
+学生端,锁屏,client/src/renderer/volume.js,音量 {…}%,可访问性
+学生端,锁屏,client/src/renderer/volume.js,音量不可用,可访问性
+学生端,设置,client/src/shared/presets.js,初雪,可访问性
+学生端,设置,client/src/shared/presets.js,星愿,可访问性
+学生端,设置,client/src/shared/presets.js,舞台,可访问性
+学生端,设置,client/src/shared/presets.js,花信,可访问性
+学生端,设置,client/src/shared/presets.js,银杏钟楼,可访问性
+学生端,锁屏,client/src/shared/presets.js,株洲,其他
+学生端,锁屏,client/src/shared/toastParser.js,ClassIsland,其他
+学生端,锁屏,client/src/shared/toastParser.js,TIM,其他
+学生端,锁屏,client/src/shared/toastParser.js,Windows 安全中心,其他
+学生端,锁屏,client/src/shared/toastParser.js,Windows 更新,其他
+学生端,锁屏,client/src/shared/toastParser.js,剪映,其他
+学生端,锁屏,client/src/shared/toastParser.js,腾讯会议,其他
+学生端,锁屏,client/src/shared/toastParser.js,邮件,其他
+学生端,锁屏,client/src/shared/toastParser.js,钉钉,其他
+学生端,锁屏,client/src/shared/toastParser.js,飞书,其他
+学生端,锁屏,client/src/shared/weather.js,冻毛毛雨,状态
+学生端,锁屏,client/src/shared/weather.js,冻雨,状态
+学生端,锁屏,client/src/shared/weather.js,大部晴朗,状态
+学生端,锁屏,client/src/shared/weather.js,天气未知,状态
+学生端,锁屏,client/src/shared/weather.js,局部多云,状态
+学生端,锁屏,client/src/shared/weather.js,晴,状态
+学生端,锁屏,client/src/shared/weather.js,毛毛雨,状态
+学生端,锁屏,client/src/shared/weather.js,阴,状态
+学生端,锁屏,client/src/shared/weather.js,阵雨,状态
+学生端,锁屏,client/src/shared/weather.js,阵雪,状态
+学生端,锁屏,client/src/shared/weather.js,雨,状态
+学生端,锁屏,client/src/shared/weather.js,雪,状态
+学生端,锁屏,client/src/shared/weather.js,雷暴,状态
+学生端,锁屏,client/src/shared/weather.js,雷暴伴冰雹,状态
+学生端,锁屏,client/src/shared/weather.js,雾,状态
+服务端,OTA,server/ilock_server/api.py,更新包不存在,OTA提示
+服务端,OTA,server/ilock_server/api.py,更新通道格式无效,OTA提示
+服务端,OTA,server/ilock_server/api.py,检查间隔需在 1~1440 分钟之间,OTA提示
+服务端,事件,server/ilock_server/api.py,events 格式无效,错误提示
+服务端,事件,server/ilock_server/api.py,{count} 个{label},事件文案
+服务端,事件,server/ilock_server/api.py,{count} 项系统设置,事件文案
+服务端,事件,server/ilock_server/api.py,{name} 已被管理员禁用（客户端将无法连接）。,事件文案
+服务端,事件,server/ilock_server/api.py,{name} 已被管理员重新启用。,事件文案
+服务端,事件,server/ilock_server/api.py,不支持的审批操作,错误提示
+服务端,事件,server/ilock_server/api.py,全局壁纸已更新,事件文案
+服务端,事件,server/ilock_server/api.py,全局壁纸已移除,事件文案
+服务端,事件,server/ilock_server/api.py,学生机,事件文案
+服务端,事件,server/ilock_server/api.py,学生机已恢复启用,事件文案
+服务端,事件,server/ilock_server/api.py,学生机已被禁用,事件文案
+服务端,事件,server/ilock_server/api.py,学生机记录已删除,事件文案
+服务端,事件,server/ilock_server/api.py,学生解锁密码已更新,事件文案
+服务端,事件,server/ilock_server/api.py,已导入用户数据,事件文案
+服务端,事件,server/ilock_server/api.py,已恢复全部设备的锁屏计划,事件文案
+服务端,事件,server/ilock_server/api.py,更新项：{changed},事件文案
+服务端,事件,server/ilock_server/api.py,消息,事件文案
+服务端,事件,server/ilock_server/api.py,第 {index} 条通知 data 格式无效,错误提示
+服务端,事件,server/ilock_server/api.py,第 {index} 条通知时间不能为空,错误提示
+服务端,事件,server/ilock_server/api.py,第 {index} 条通知格式无效,错误提示
+服务端,事件,server/ilock_server/api.py,第 {index} 条通知类型不能为空,错误提示
+服务端,事件,server/ilock_server/api.py,第 {index} 条通知级别无效,错误提示
+服务端,事件,server/ilock_server/api.py,管理员 {username} 修改了登录密码。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员 {username} 导入了用户数据：{summary}。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员 {username} 更新了用户中心资料。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员 {username} 移除了全局锁屏壁纸，学生端恢复各自的壁纸设置。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员 {username} 设置了全局锁屏壁纸（{size} KB）。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员删除了设备 {name} 的记录。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员密码已修改,事件文案
+服务端,事件,server/ilock_server/api.py,管理员已关闭学生密码解锁功能。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员已设置学生解锁密码（纯数字）。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员清除了 {count} 台设备的手动锁定/解锁状态。,事件文案
+服务端,事件,server/ilock_server/api.py,管理员账号,事件文案
+服务端,事件,server/ilock_server/api.py,管理员资料已更新,事件文案
+服务端,事件,server/ilock_server/api.py,系统设置已更新,事件文案
+服务端,事件,server/ilock_server/api.py,网站警报规则,事件文案
+服务端,事件,server/ilock_server/api.py,网站警报规则已更新,事件文案
+服务端,事件,server/ilock_server/api.py,网站访问监测已{启用/停用}，共 {count} 条规则。,事件文案
+服务端,事件,server/ilock_server/api.py,解锁申请不存在,错误提示
+服务端,事件,server/ilock_server/api.py,设备记录不存在,错误提示
+服务端,事件,server/ilock_server/api.py,该申请已处理,错误提示
+服务端,事件,server/ilock_server/api.py,该申请已过期,错误提示
+服务端,事件,server/ilock_server/api.py,该申请正在处理中,错误提示
+服务端,事件,server/ilock_server/api.py,通知 ID 重复：{event_id},错误提示
+服务端,事件,server/ilock_server/api.py,通知记录,事件文案
+服务端,事件,server/ilock_server/api.py,通知记录数量过多（最多 200000 条）,错误提示
+服务端,事件,server/ilock_server/api.py,锁屏计划,事件文案
+服务端,其他,server/ilock_server/api.py,iLock 教室一体机管理系统,其他
+服务端,学生端,server/ilock_server/api.py,iLock 学生端,其他
+服务端,学生端,server/ilock_server/api.py,iLock 教室学生端,其他
+服务端,学生端,server/ilock_server/api.py,下载学生端安装包失败：服务器未提供安装包,错误提示
+服务端,学生端,server/ilock_server/api.py,卸载指令无效,错误提示
+服务端,学生端,server/ilock_server/api.py,安装包内容不完整（缺少 $agentName）,错误提示
+服务端,学生端,server/ilock_server/api.py,安装包内容不完整（缺少 $exeName）,错误提示
+服务端,学生端,server/ilock_server/api.py,安装包内容不完整（缺少 $uiExeName）,错误提示
+服务端,学生端,server/ilock_server/api.py,安装包版本与服务器不一致,错误提示
+服务端,学生端,server/ilock_server/api.py,更新授权无效,OTA提示
+服务端,学生端,server/ilock_server/api.py,设备凭据无效,错误提示
+服务端,学生端,server/ilock_server/api.py,设备已被管理员禁用,错误提示
+服务端,学生端,server/ilock_server/api.py,设备记录已被管理员删除,其他
+服务端,学生端,server/ilock_server/api.py,该设备已被管理员禁用,其他
+服务端,定时任务,server/ilock_server/api.py,schedules 格式无效,错误提示
+服务端,定时任务,server/ilock_server/api.py,已修改锁屏计划,事件文案
+服务端,定时任务,server/ilock_server/api.py,已创建锁屏计划,事件文案
+服务端,定时任务,server/ilock_server/api.py,已删除锁屏计划,事件文案
+服务端,定时任务,server/ilock_server/api.py,时间格式应为 HH:MM，且开始与结束时间不能相同,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个计划 ID 重复,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个计划 deviceIds 应为文本,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个计划 deviceIds 格式无效,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个计划 enabled 应为布尔值,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个计划名称不能为空,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个计划时间无效（HH:MM，开始与结束不能相同）,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个计划未选择星期,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个计划绑定设备过多,错误提示
+服务端,定时任务,server/ilock_server/api.py,第 {index} 个锁屏计划格式无效,错误提示
+服务端,定时任务,server/ilock_server/api.py,计划「{name}」已创建。,事件文案
+服务端,定时任务,server/ilock_server/api.py,计划「{name}」已删除。,事件文案
+服务端,定时任务,server/ilock_server/api.py,计划「{name}」已更新。,事件文案
+服务端,定时任务,server/ilock_server/api.py,计划不存在,错误提示
+服务端,定时任务,server/ilock_server/api.py,计划名称不能为空,错误提示
+服务端,定时任务,server/ilock_server/api.py,请至少选择一天,错误提示
+服务端,定时任务,server/ilock_server/api.py,锁屏计划最多 200 个,错误提示
+服务端,控制台,server/ilock_server/api.py,初始密码：{password},控制台banner
+服务端,控制台,server/ilock_server/api.py,已创建初始管理员账号：{username},控制台banner
+服务端,控制台,server/ilock_server/api.py,请登录管理面板后在「设置」中立即修改密码。,控制台banner
+服务端,消息,server/ilock_server/api.py,messageDeliveries 必须与 messages 一起导入,错误提示
+服务端,消息,server/ilock_server/api.py,messageDeliveries 格式无效,错误提示
+服务端,消息,server/ilock_server/api.py,消息 ID 重复：{message_id},错误提示
+服务端,消息,server/ilock_server/api.py,消息投递记录数量过多（最多 200000 条）,错误提示
+服务端,消息,server/ilock_server/api.py,消息数量过多（最多 100000 条）,错误提示
+服务端,消息,server/ilock_server/api.py,消息标题不能为空,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条投递记录引用了不存在的学生机,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条投递记录引用了不存在的消息,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条投递记录格式无效,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条投递记录设备 ID 不能为空,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条投递记录重复,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条消息时间不能为空,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条消息标题不能为空,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条消息格式无效,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条消息目标设备格式无效,错误提示
+服务端,消息,server/ilock_server/api.py,第 {index} 条消息级别无效,错误提示
+服务端,登录,server/ilock_server/api.py,原密码不正确,错误提示
+服务端,登录,server/ilock_server/api.py,头像图片过大，请换一张更小的图片,错误提示
+服务端,登录,server/ilock_server/api.py,头像格式无效,错误提示
+服务端,登录,server/ilock_server/api.py,尝试次数过多，请 10 分钟后再试,错误提示
+服务端,登录,server/ilock_server/api.py,未登录或登录已过期,错误提示
+服务端,登录,server/ilock_server/api.py,用户名不能为空,错误提示
+服务端,登录,server/ilock_server/api.py,用户名不能超过 32 个字符,错误提示
+服务端,登录,server/ilock_server/api.py,用户名或密码错误,错误提示
+服务端,登录,server/ilock_server/api.py,管理员不存在,错误提示
+服务端,登录,server/ilock_server/api.py,该用户名已被使用,错误提示
+服务端,设备管理,server/ilock_server/api.py,不支持的指令,错误提示
+服务端,设备管理,server/ilock_server/api.py,未选择设备,错误提示
+服务端,设备管理,server/ilock_server/api.py,解锁时长不合法,错误提示
+服务端,设备管理,server/ilock_server/api.py,设备不存在,错误提示
+服务端,设备管理,server/ilock_server/api.py,设备名称不能为空,错误提示
+服务端,设置,server/ilock_server/api.py,WebP 文件无效,错误提示
+服务端,设置,server/ilock_server/api.py,blocklist 格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,devices 格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,globalWallpaper 格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,messages 格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,settings 格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,{label} 不能超过 {max_len} 个字符,错误提示
+服务端,设置,server/ilock_server/api.py,{label} 应为布尔值,错误提示
+服务端,设置,server/ilock_server/api.py,{label} 应为整数,错误提示
+服务端,设置,server/ilock_server/api.py,{label} 应为文本,错误提示
+服务端,设置,server/ilock_server/api.py,{label} 需在 {lo}~{hi} 之间,错误提示
+服务端,设置,server/ilock_server/api.py,{label}格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,上传大小限制（字节）,错误提示
+服务端,设置,server/ilock_server/api.py,不支持的用户数据版本,错误提示
+服务端,设置,server/ilock_server/api.py,不是 iLock 用户数据文件,错误提示
+服务端,设置,server/ilock_server/api.py,仅支持 PNG / JPEG / WebP / GIF 图片的 data URL,错误提示
+服务端,设置,server/ilock_server/api.py,全局壁纸.{ext},其他
+服务端,设置,server/ilock_server/api.py,全局壁纸不能超过 8 MB,错误提示
+服务端,设置,server/ilock_server/api.py,全局壁纸内容与格式不一致,错误提示
+服务端,设置,server/ilock_server/api.py,全局壁纸名称,错误提示
+服务端,设置,server/ilock_server/api.py,全局壁纸数据无效,错误提示
+服务端,设置,server/ilock_server/api.py,全局壁纸格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,图片内容与声明的格式不一致,错误提示
+服务端,设置,server/ilock_server/api.py,图片数据为空,错误提示
+服务端,设置,server/ilock_server/api.py,图片数据无效,错误提示
+服务端,设置,server/ilock_server/api.py,学校 / 系统名称,错误提示
+服务端,设置,server/ilock_server/api.py,学生机 ID 重复：{device_id},错误提示
+服务端,设置,server/ilock_server/api.py,学生机数量过多（最多 10000 台）,错误提示
+服务端,设置,server/ilock_server/api.py,学生解锁密码哈希,错误提示
+服务端,设置,server/ilock_server/api.py,学生解锁密码哈希无效,错误提示
+服务端,设置,server/ilock_server/api.py,导入失败，现有用户数据未被修改,错误提示
+服务端,设置,server/ilock_server/api.py,时区,错误提示
+服务端,设置,server/ilock_server/api.py,时区无效,错误提示
+服务端,设置,server/ilock_server/api.py,服务器实例 ID,错误提示
+服务端,设置,server/ilock_server/api.py,服务器实例 ID 格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,服务器对外地址,错误提示
+服务端,设置,server/ilock_server/api.py,服务器对外地址应为 http(s)://主机:端口 形式,错误提示
+服务端,设置,server/ilock_server/api.py,服务器尚未提供学生端安装包,错误提示
+服务端,设置,server/ilock_server/api.py,服务器尚未提供学生端安装程序,错误提示
+服务端,设置,server/ilock_server/api.py,服务器尚未设置全局壁纸,错误提示
+服务端,设置,server/ilock_server/api.py,用户数据必须包含至少一个管理员账号,错误提示
+服务端,设置,server/ilock_server/api.py,用户数据文件不完整（缺少 {missing[0]}）,错误提示
+服务端,设置,server/ilock_server/api.py,用户数据文件格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,画面刷新间隔需在 300~10000 毫秒之间,错误提示
+服务端,设置,server/ilock_server/api.py,画面刷新间隔（毫秒）,错误提示
+服务端,设置,server/ilock_server/api.py,画面质量,错误提示
+服务端,设置,server/ilock_server/api.py,画面质量需在 20~50 之间,错误提示
+服务端,设置,server/ilock_server/api.py,离线判定时间需在 20~300 秒之间,错误提示
+服务端,设置,server/ilock_server/api.py,离线判定时间（秒）,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个管理员创建时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个管理员头像,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个管理员密码哈希,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个管理员密码哈希无效,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个管理员用户名,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个管理员用户名不能为空,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个管理员账号格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个计划 ID,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个计划创建时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个计划名称,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个计划开始时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个计划更新时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 个计划结束时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机 ID,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机 ID 不能为空,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机 IP,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机 info 格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机主机名,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机创建时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机名称,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机名称不能为空,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机密钥哈希,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机密钥哈希无效,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机最后在线时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机本机 IP,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机本机 IP 列表格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机机器 ID,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机版本,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机用户名,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机禁用状态,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机系统信息,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机覆盖到期时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机覆盖状态,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机覆盖状态无效,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机覆盖设置时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 台学生机首次发现时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条投递记录消息 ID,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条投递记录确认时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条投递记录设备 ID,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条投递记录送达时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条消息 ID,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条消息时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条消息标题,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条消息正文,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条消息目标设备,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条消息送达数,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条通知 ID,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条通知已读状态,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条通知提醒状态,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条通知时间,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条通知标题,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条通知正文,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条通知类型,错误提示
+服务端,设置,server/ilock_server/api.py,第 {index} 条通知设备 ID,错误提示
+服务端,设置,server/ilock_server/api.py,管理员用户名重复：{username},错误提示
+服务端,设置,server/ilock_server/api.py,管理员登录有效期（天）,错误提示
+服务端,设置,server/ilock_server/api.py,管理员账号数量过多（最多 50 个）,错误提示
+服务端,设置,server/ilock_server/api.py,缩略图宽度,错误提示
+服务端,设置,server/ilock_server/api.py,缩略图宽度需在 160~640 之间,错误提示
+服务端,设置,server/ilock_server/api.py,网站警报 enabled 应为布尔值,错误提示
+服务端,设置,server/ilock_server/api.py,网站警报规则应为文本,错误提示
+服务端,设置,server/ilock_server/api.py,网站警报规则更新时间,错误提示
+服务端,设置,server/ilock_server/api.py,网站警报规则格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,网站访问监测,错误提示
+服务端,设置,server/ilock_server/api.py,规则数量过多（最多 500 条）,错误提示
+服务端,设置,server/ilock_server/api.py,解锁密码只能为 4~64 位纯数字,错误提示
+服务端,设置,server/ilock_server/api.py,解锁时长需在 1~1440 分钟之间,错误提示
+服务端,设置,server/ilock_server/api.py,解锁时长（分钟）,错误提示
+服务端,设置,server/ilock_server/api.py,配置文件格式无效,错误提示
+服务端,设置,server/ilock_server/api.py,锁定学生个性化功能,错误提示
+服务端,设置,server/ilock_server/api.py,锁屏寄语,错误提示
+服务端,学生端,server/ilock_server/config.py,上课时间，请专注课堂,消息文案
+服务端,设置,server/ilock_server/config.py,iLock 课堂,其他
+服务端,OTA,server/ilock_server/ota.py,{target} SHA-256 无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,{target} 分卷 SHA-256 无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,{target} 分卷信息无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,{target} 分卷大小之和不匹配,OTA提示
+服务端,OTA,server/ilock_server/ota.py,{target} 分卷大小无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,{target} 文件大小无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,{target} 版本号无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,下载更新文件失败,OTA提示
+服务端,OTA,server/ilock_server/ota.py,下载更新文件失败（HTTP {code}）,OTA提示
+服务端,OTA,server/ilock_server/ota.py,不支持的更新清单版本,OTA提示
+服务端,OTA,server/ilock_server/ota.py,尚未设置更新清单地址,OTA提示
+服务端,OTA,server/ilock_server/ota.py,尚未配置更新发布公钥,OTA提示
+服务端,OTA,server/ilock_server/ota.py,当前服务端不是由版本启动器运行，无法自动切换,OTA提示
+服务端,OTA,server/ilock_server/ota.py,拉取更新清单失败（HTTP {code}）,OTA提示
+服务端,OTA,server/ilock_server/ota.py,无法连接更新清单地址,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新分卷大小与清单不一致,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新包不是服务端包,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新发布公钥应为 Ed25519 公钥（Base64 或十六进制）,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新地址发生了不受信任的跳转,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新地址发生了跨站跳转,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新地址无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新文件 SHA-256 校验失败,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新文件地址无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新文件大小与清单不一致,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新文件必须与更新清单来自同一站点,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单不是有效的 JSON,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单中没有该文件,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单发布时间必须包含时区,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单发布时间格式无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单地址不能包含片段,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单地址不能包含用户名或密码,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单地址应以 https:// 开头,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单地址必须使用 HTTPS,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单未变化,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单格式无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单版本低于已检查到的版本,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单签名校验失败,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单签名格式无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单缺少 {target} 发布信息,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单缺少发布时间,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单缺少文件地址,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单缺少签名,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单过大,OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新清单通道不是 {channel},OTA提示
+服务端,OTA,server/ilock_server/ota.py,更新目标无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包不是有效的 ZIP 文件,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包不能包含加密条目,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包不能包含符号链接,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包包含重复条目,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包包含非法路径,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包条目数量无效,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包版本与清单不一致,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包缓存不存在,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包缺少 release.json,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包缺少有效的发布信息,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包缺少服务入口,OTA提示
+服务端,OTA,server/ilock_server/ota.py,服务端更新包解压后过大,OTA提示
+服务端,OTA,server/ilock_server/ota.py,正在下载更新文件，请稍后重试,OTA提示
+服务端,OTA,server/ilock_server/ota.py,正在检查更新，请稍后重试,OTA提示
+服务端,OTA,server/ilock_server/ota.py,没有可下载的新版本,OTA提示
+服务端,OTA,server/ilock_server/ota.py,没有可应用的服务端新版本,OTA提示
+服务端,OTA,server/ilock_server/ota.py,版本号无效：{value},OTA提示
+服务端,OTA,server/ilock_server/ota.py,解压服务端更新包失败：{error},OTA提示
+服务端,OTA,server/ilock_server/ota.py,该服务端版本已经激活,OTA提示
+服务端,OTA,server/ilock_server/ota.py,请先下载服务端更新包,OTA提示
+服务端,OTA,server/ilock_server/ota.py,请先检查更新,OTA提示
+服务端,事件,server/ilock_server/runtime.py,DNS 缓存,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 与服务器断开连接，请检查网络或设备状态。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 使用当前锁屏密码确认卸载 iLock 学生端；卸载后将不再受控，请确认是否本人操作。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 使用当前锁屏密码退出了 iLock 学生端；设备将离线，锁屏计划暂时失效。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 在锁屏界面请求解锁。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 在锁屏界面请求解锁：{reason},事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 已执行「{action}」。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 已被{锁定/解锁}（操作人：{actor}）。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 应在锁定中，但客户端报告锁屏未生效，请检查。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 应已解锁，但客户端仍报告处于锁定状态。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 执行「{action}」失败：{error/未知错误},事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 报告意外退出了锁定状态，已解除锁定；下一次锁屏计划开始时会恢复锁定。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 按管理员的指令{关机/重启/卸载/离线}。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 访问了 {host}（命中规则 {matched}，来源：{source}）。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name} 通过学生解锁密码解除了锁定，{minutes} 分钟后恢复（若届时处于计划时段）。,事件文案
+服务端,事件,server/ilock_server/runtime.py,{name}（{ip/未知 IP}）已连接到服务器。,事件文案
+服务端,事件,server/ilock_server/runtime.py,「{title}」已发送给 {delivered} 台在线学生机，另有 {queued} 台将在上线后收到（操作人：{actor}）。,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机已{关机/重启/卸载/离线},事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机已上线,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机已使用密码解锁,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机已执行指令,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机已离线,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机意外退出锁定,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机指令执行失败,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机未处于锁定状态,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机正在卸载 iLock,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机访问了受限网站,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机退出了 iLock,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生机锁定状态异常,事件文案
+服务端,事件,server/ilock_server/runtime.py,学生请求解锁,事件文案
+服务端,事件,server/ilock_server/runtime.py,已发送远程卸载指令,事件文案
+服务端,事件,server/ilock_server/runtime.py,已向学生发送消息,事件文案
+服务端,事件,server/ilock_server/runtime.py,已向学生机发送{关机/重启}指令,事件文案
+服务端,事件,server/ilock_server/runtime.py,新学生机已加入,事件文案
+服务端,事件,server/ilock_server/runtime.py,未知 IP,事件文案
+服务端,事件,server/ilock_server/runtime.py,未知错误,事件文案
+服务端,事件,server/ilock_server/runtime.py,浏览器历史记录,事件文案
+服务端,事件,server/ilock_server/runtime.py,窗口标题,事件文案
+服务端,事件,server/ilock_server/runtime.py,管理员要求 {name} {关机/重启}（操作人：{actor}）。,事件文案
+服务端,事件,server/ilock_server/runtime.py,管理员要求 {name} 卸载 iLock 学生端（操作人：{actor}）。,事件文案
+服务端,事件,server/ilock_server/runtime.py,管理员解锁了学生机,事件文案
+服务端,事件,server/ilock_server/runtime.py,管理员锁定了学生机,事件文案
+服务端,学生端,server/ilock_server/runtime.py,不支持的操作,错误提示
+服务端,学生端,server/ilock_server/runtime.py,卸载指令已使用,错误提示
+服务端,学生端,server/ilock_server/runtime.py,卸载指令无效或已过期,错误提示
+服务端,学生端,server/ilock_server/runtime.py,密码不正确,错误提示
+服务端,学生端,server/ilock_server/runtime.py,尝试过于频繁，请稍后再试,错误提示
+服务端,学生端,server/ilock_server/runtime.py,已向老师发送过申请，请稍候,错误提示
+服务端,学生端,server/ilock_server/runtime.py,已通知老师，请稍候,通知
+服务端,学生端,server/ilock_server/runtime.py,更新授权无效或已过期,OTA提示
+服务端,学生端,server/ilock_server/runtime.py,更新版本不匹配,OTA提示
+服务端,学生端,server/ilock_server/runtime.py,管理员尚未设置学生解锁密码,错误提示
+服务端,学生端,server/ilock_server/runtime.py,设备当前未处于锁定状态,错误提示
+服务端,学生端,server/ilock_server/runtime.py,设备未登记,错误提示
+服务端,设备管理,server/ilock_server/runtime.py,发送失败,错误提示
+服务端,设备管理,server/ilock_server/runtime.py,学生机-{…},其他
+服务端,设备管理,server/ilock_server/runtime.py,客户端不支持远程卸载，请先更新学生端,错误提示
+服务端,设备管理,server/ilock_server/runtime.py,设备离线,错误提示

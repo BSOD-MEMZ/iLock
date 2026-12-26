@@ -121,7 +121,7 @@ $link = @(
 ) + $objects + @(
   '-o', $exe,
   '-lwinhttp', '-lws2_32', '-liphlpapi', '-lshell32', '-luser32', '-lgdiplus', '-lgdi32',
-  '-lole32', '-loleaut32', '-luuid', '-ladvapi32', '-lbcrypt'
+  '-lole32', '-loleaut32', '-luuid', '-ladvapi32', '-lbcrypt', '-lcrypt32'
 )
 & $cxx @link
 if ($LASTEXITCODE -ne 0) { throw 'Link failed' }

@@ -29,7 +29,7 @@ from .lock_state import (
     payload_for_client,
     relevant_schedules,
 )
-from .security import hash_token, new_device_secret, new_token, safe_compare, verify_password
+from .security import hash_token, new_device_secret, new_token, offline_unlock_verifier, safe_compare, verify_password
 from .timeutil import get_zone, iso, iso_opt, parse_iso, utcnow
 
 log = logging.getLogger("ilock.runtime")
@@ -220,6 +220,7 @@ class Runtime:
             "lockPersonalization": bool(self.cfg.get("lock_personalization", False)),
             "globalWallpaper": global_wallpaper,
             "unlockEnabled": bool(self.cfg.get("unlock_password_hash", "")),
+            "offlineUnlock": offline_unlock_verifier(self.cfg.get("unlock_password_hash", "")),
             "unlockDurationMinutes": int(self.cfg.get("unlock_duration_minutes", 15) or 15),
             "serverTime": iso(self.now()),
         }
@@ -814,7 +815,11 @@ class Runtime:
             return
         t = msg.get("type")
         if t == "heartbeat":
-            # last_seen was refreshed by the WS loop.
+            # Repair a missed configuration push without sending the verifier on every ping.
+            if "offlineSalt" in msg:
+                verifier = offline_unlock_verifier(self.cfg.get("unlock_password_hash", ""))
+                if msg["offlineSalt"] != (verifier or {}).get("salt", ""):
+                    await self._send(conn, {"type": "config", "config": self.client_config()})
             return
         if t == "state":
             await self._handle_state_report(conn, msg)

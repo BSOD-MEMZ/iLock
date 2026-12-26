@@ -1024,6 +1024,7 @@ function registerIpc() {
       : (Array.isArray(state.conn.serverUrls) ? state.conn.serverUrls : []),
     connectedServerUrl: state.conn.connectedServerUrl || state.info.connectedServerUrl || "",
     connected: Boolean(state.conn.connected || state.info.connected),
+    everConnected: state.info.everConnected,
     deviceId: state.info.deviceId || "",
     hostname: state.info.hostname || os.hostname(),
     username: state.info.username || system.getUsername(),

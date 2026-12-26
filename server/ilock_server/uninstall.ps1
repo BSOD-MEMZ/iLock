@@ -47,19 +47,19 @@ if ($isMachine -and -not (Test-IsAdmin)) {
 
 if ([string]::IsNullOrWhiteSpace($originalStateDir)) { $originalStateDir = $env:APPDATA }
 $statePath = Join-Path $originalStateDir 'iLockClient\state.json'
-if (-not (Test-Path -LiteralPath $statePath)) {
-    [System.Windows.MessageBox]::Show('找不到学生端数据，无法验证锁屏密码。请先启动一次 iLock 学生端并连接服务器。', $appName, 'OK', 'Warning') | Out-Null
-    exit 1
-}
-try {
+$deviceState = $null
+if (Test-Path -LiteralPath $statePath) {
     $deviceState = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-} catch {
-    $deviceState = $null
+    if ($null -eq $deviceState -or $deviceState -isnot [pscustomobject]) { exit 1 }
 }
-if ($null -eq $deviceState -or -not $deviceState.deviceId -or -not $deviceState.deviceSecret) {
-    [System.Windows.MessageBox]::Show('学生端尚未完成注册，无法验证锁屏密码。请先连接服务器后再卸载。', $appName, 'OK', 'Warning') | Out-Null
+if ($null -eq $deviceState -and (Test-Path -LiteralPath (Join-Path $originalStateDir 'iLockClient\device.json'))) {
+    [System.Windows.MessageBox]::Show('学生端数据缺失，请先启动学生端恢复连接。', $appName, 'OK', 'Warning') | Out-Null
     exit 1
 }
+$fresh = $null -eq $deviceState -or ($deviceState.everConnected -is [bool] -and
+    -not $deviceState.everConnected -and -not $deviceState.deviceId -and -not $deviceState.deviceSecret -and
+    -not $deviceState.lastScheduleCache -and -not $deviceState.offlineUnlock)
+if (-not $fresh) {
 $script:DeviceId = [string]$deviceState.deviceId
 $script:DeviceSecret = [string]$deviceState.deviceSecret
 
@@ -78,9 +78,32 @@ if (Test-Path -LiteralPath $bootstrapPath) {
         }
     } catch { }
 }
-if ($script:ServerCandidates.Count -eq 0) {
-    [System.Windows.MessageBox]::Show('找不到服务器地址，无法验证锁屏密码。', $appName, 'OK', 'Warning') | Out-Null
-    exit 1
+function Convert-HexBytes([string]$hex) {
+    if (!$hex -or $hex.Length -gt 8192 -or $hex -notmatch '^(?:[0-9a-f]{2})+$') { throw '离线数据无效' }
+    $bytes = New-Object byte[] ($hex.Length / 2)
+    for ($i = 0; $i -lt $bytes.Length; $i++) { $bytes[$i] = [Convert]::ToByte($hex.Substring(2*$i, 2), 16) }
+    return ,$bytes
+}
+$script:failures = [Collections.Generic.Queue[datetime]]::new()
+function Confirm-Offline([string]$password) {
+    if (!$deviceState.offlineUnlock) { throw '尚未同步离线密码，请连接服务器。' }
+    $now = [datetime]::UtcNow
+    while ($script:failures.Count -and $script:failures.Peek() -le $now.AddMinutes(-1)) { [void]$script:failures.Dequeue() }
+    if ($script:failures.Count -ge 8) { throw '尝试过于频繁，请稍后再试' }
+    Add-Type -AssemblyName System.Security
+    $blob = Convert-HexBytes $deviceState.offlineUnlock
+    $raw = [Security.Cryptography.ProtectedData]::Unprotect($blob, $null, 'CurrentUser')
+    $v = [Text.Encoding]::UTF8.GetString($raw) | ConvertFrom-Json
+    $salt = Convert-HexBytes $v.salt
+    $expected = Convert-HexBytes $v.digest
+    if ($salt.Length -ne 16 -or $expected.Length -ne 32 -or $v.iterations -lt 1 -or $v.iterations -gt 2000000) { throw '离线数据无效' }
+    $kdf = [Security.Cryptography.Rfc2898DeriveBytes]::new($password, $salt, [int]$v.iterations, [Security.Cryptography.HashAlgorithmName]::SHA256)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $actual = $sha.ComputeHash($kdf.GetBytes(32)) } finally { $kdf.Dispose(); $sha.Dispose() }
+    $diff = 0
+    for ($i = 0; $i -lt 32; $i++) { $diff = $diff -bor ($actual[$i] -bxor $expected[$i]) }
+    if ($diff) { $script:failures.Enqueue($now); throw '密码不正确' }
+    return $true
 }
 
 function Get-HttpErrorMessage($err) {
@@ -119,17 +142,19 @@ function Confirm-WithServer([string]$password) {
     } | ConvertTo-Json -Compress
     $lastError = '无法连接服务器，请检查网络后重试。'
     foreach ($base in $script:ServerCandidates) {
+        if (!$script:DeviceId -or !$script:DeviceSecret) { break }
         try {
-            $result = Invoke-RestMethod -Uri ($base + '/api/client/action') -Method Post -ContentType 'application/json' -Body $payload -TimeoutSec 10 -ErrorAction Stop
+            $result = Invoke-RestMethod -Uri ($base + '/api/client/action') -Method Post -ContentType 'application/json' -Body $payload -TimeoutSec 3 -MaximumRedirection 0 -ErrorAction Stop
             if ($result -and $result.ok) { return $true }
-            $lastError = '服务器未确认卸载请求，请稍后重试。'
+            throw $lastError
         } catch {
+            if ($_.Exception.Message -eq $lastError) { throw }
             $detail = Get-HttpErrorMessage $_
             if ($detail) { throw $detail }
-            $lastError = '无法连接服务器，请检查网络后重试。'
+            continue
         }
     }
-    throw $lastError
+    return Confirm-Offline $password
 }
 
 [xml]$xaml = @"
@@ -228,6 +253,7 @@ try {
 if (-not $accepted) {
     if ($GateOnly) { exit 1 }
     exit 0
+}
 }
 if ($GateOnly) { exit 0 }
 

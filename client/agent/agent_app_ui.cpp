@@ -156,6 +156,10 @@ void AgentApp::OpenSettings() {
 void AgentApp::OpenExitConfirm() {
   if (quitting_) return;
   CancelUiExitTimers();
+  if (!everConnected_) {
+    RequestQuit(false);
+    return;
+  }
   pendingExitConfirm_ = true;
   if (uiReady_) {
     SendUi(nlohmann::json{{"type", "open"}, {"target", "exit-confirm"}});
@@ -515,11 +519,23 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
   const nlohmann::json params =
       (msg.contains("params") && msg["params"].is_object()) ? msg["params"] : nlohmann::json::object();
 
-  if (method == "unlock.attempt") {
-    if (!IsConnectedNow()) {
-      SendUnlockRpcFailure(id, "无法连接服务器，请稍后再试");
-      return;
+  if (!IsConnectedNow() && (method == "unlock.attempt" || method == "unlock.verify" ||
+      (method == "security.confirm" && ju::String(params, "action", "") == "exit"))) {
+    if ((everConnected_ || method == "unlock.attempt") && !AuthorizeOffline(id, params)) return;
+    nlohmann::json result{{"ok", true}};
+    if (method == "unlock.attempt") {
+      const auto until = NowMs() + 60000LL * std::clamp(serverConfig_.unlockDurationMinutes, 1, 1440);
+      state_["offlinePasswordUntil"] = until;
+      SaveState();
+      UpdateLockState();
+      result["unlockUntil"] = IsoFromMs(until);
+    } else if (method == "security.confirm") {
+      SetTimer(hwnd_, TIMER_EXIT_AFTER_CONFIRM, 350, nullptr);
     }
+    SendRpcOk(id, result);
+    return;
+  }
+  if (method == "unlock.attempt") {
     if (pendingUnlock_.active) {
       SendUnlockRpcFailure(id, "正在验证中，请稍候");
       return;
@@ -544,10 +560,6 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
     return;
   }
   if (method == "unlock.verify") {
-    if (!IsConnectedNow()) {
-      SendUnlockRpcFailure(id, "无法连接服务器，请稍后再试");
-      return;
-    }
     if (pendingVerify_.active) {
       SendUnlockRpcFailure(id, "正在验证中，请稍候");
       return;
@@ -667,10 +679,6 @@ void AgentApp::HandleUiRpc(const nlohmann::json& msg) {
     const std::string action = ju::String(params, "action", "");
     if (action != "exit") {
       SendUnlockRpcFailure(id, "不支持的操作");
-      return;
-    }
-    if (!IsConnectedNow()) {
-      SendUnlockRpcFailure(id, "无法连接服务器，请稍后再试");
       return;
     }
     if (pendingAction_.active) {

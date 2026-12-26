@@ -496,7 +496,7 @@
     return info.serverUrl || serverUrlList()[0] || "";
   }
   function connectionGated() {
-    return serverUrlList().length > 0 && !connVerified;
+    return (info.everConnected ?? (serverUrlList().length > 0)) && !connVerified;
   }
   function renderConnectionGate() {
     const gate = $("#conn-gate");
@@ -909,6 +909,10 @@
   api.connection.onState((cs) => {
     connected = Boolean(cs.connected);
     info.connected = connected;
+    if (cs.everConnected === true && !info.everConnected) {
+      info.everConnected = true;
+      resetConnectionGate();
+    }
     if (cs.state) connState = cs.state;
     connError = cs.error || null;
     if (cs.serverUrl) info.serverUrl = cs.serverUrl;

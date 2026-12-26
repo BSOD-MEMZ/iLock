@@ -7,6 +7,7 @@
 #include "json_util.h"
 #include "log.h"
 #include "resource.h"
+#include "offline_unlock.h"
 #include "schedule.h"
 #include "self_uninstall.h"
 #include "util.h"
@@ -234,6 +235,9 @@ void AgentApp::LoadScheduleCache() {
   }
   const std::string tz = ju::String(cache, "timezone", "");
   if (!tz.empty()) serverConfig_.timezone = tz;
+  serverConfig_.unlockEnabled = !StateString("offlineUnlock").empty();
+  serverConfig_.unlockDurationMinutes = static_cast<int>(std::clamp(ju::Number(cache, "unlockDurationMinutes", 15), 1.0, 1440.0));
+  serverConfig_.unlockPinLength = static_cast<int>(std::clamp(ju::Number(cache, "unlockPinLength", 6), 1.0, 12.0));
 }
 
 void AgentApp::LoadLocalUnlock() {
@@ -447,7 +451,17 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   state_ = nlohmann::json::object();
   {
     nlohmann::json loaded;
-    if (Config::ReadJsonFile(paths_.stateFile, loaded) && loaded.is_object()) state_ = std::move(loaded);
+    if (Config::ReadJsonFile(paths_.stateFile, loaded) && loaded.is_object()) {
+      state_ = std::move(loaded);
+      everConnected_ = ju::Bool(state_, "everConnected", false) || !StateString("deviceId").empty() ||
+                       !StateString("deviceSecret").empty() || (state_.contains("lastScheduleCache") && state_["lastScheduleCache"].is_object());
+    } else {
+      // A corrupt state file is not a fresh installation.
+      std::error_code ec;
+      everConnected_ = std::filesystem::exists(paths_.stateFile, ec) || ec ||
+                       std::filesystem::exists(paths_.dataDir / L"device.json", ec) || ec;
+    }
+    state_["everConnected"] = everConnected_;
   }
 
   {
@@ -612,6 +626,7 @@ nlohmann::json AgentApp::BuildInfoJson() {
   info["serverUrls"] = UrlListToJson(serverUrls_);
   info["connectedServerUrl"] = ActiveServerUrl();
   info["connected"] = IsConnectedNow();
+  info["everConnected"] = everConnected_;
   info["deviceId"] = StateString("deviceId");
   info["hostname"] = host_.hostname;
   info["username"] = host_.username;
@@ -623,6 +638,7 @@ nlohmann::json AgentApp::BuildInfoJson() {
 nlohmann::json AgentApp::BuildConnJson() {
   nlohmann::json conn = nlohmann::json::object();
   conn["state"] = ConnStateName();
+  conn["everConnected"] = everConnected_;
   conn["connected"] = IsConnectedNow();
   conn["serverUrl"] = serverUrl_;
   conn["serverUrls"] = UrlListToJson(serverUrls_);
@@ -677,6 +693,23 @@ std::string AgentApp::ConnStateName() const {
     default:
       return "disconnected";
   }
+}
+
+bool AgentApp::AuthorizeOffline(const nlohmann::json& id, const nlohmann::json& params) {
+  const auto now = GetTickCount64();
+  while (!offlineFailures_.empty() && now - offlineFailures_.front() >= 60000) offlineFailures_.pop_front();
+  const auto encrypted = StateString("offlineUnlock");
+  if (encrypted.empty()) {
+    SendUnlockRpcFailure(id, "无法连接服务器，请稍后再试");
+  } else if (offlineFailures_.size() >= 8) {
+    SendUnlockRpcFailure(id, "尝试过于频繁，请稍后再试");
+  } else if (!offline_unlock::Verify(encrypted, ju::String(params, "password", ""))) {
+    offlineFailures_.push_back(now);
+    SendUnlockRpcFailure(id, "密码不正确");
+  } else {
+    return true;
+  }
+  return false;
 }
 
 bool AgentApp::IsConnectedNow() const {
@@ -896,6 +929,11 @@ bool AgentApp::ConfigureServer(const std::vector<std::string>& rawServerUrls, nl
 
 void AgentApp::HandleWelcome(const nlohmann::json& msg) {
   const std::string oldDeviceId = StateString("deviceId");
+  const bool firstWelcome = !everConnected_;
+  everConnected_ = true;
+  state_["everConnected"] = true;
+  state_.erase("offlineUnlock");
+  state_.erase("offlinePasswordUntil");
   bool changed = false;
   if (msg.contains("deviceId") && msg["deviceId"].is_string()) {
     const std::string id = msg["deviceId"].get<std::string>();
@@ -918,9 +956,10 @@ void AgentApp::HandleWelcome(const nlohmann::json& msg) {
       changed = true;
     }
   }
-  if (changed) SaveState();
+  if (firstWelcome || changed || !msg.contains("config") || !msg["config"].is_object()) SaveState();
   UpdateHelloStore();
-  if (oldDeviceId != StateString("deviceId")) PushInfo();
+  if (firstWelcome || oldDeviceId != StateString("deviceId")) PushInfo();
+  if (firstWelcome) PushConn();
 
   if (msg.contains("config") && msg["config"].is_object()) ApplyServerConfig(msg["config"], false);
   if (msg.contains("state") && msg["state"].is_object()) ApplyServerLockState(msg["state"], false);
@@ -981,6 +1020,13 @@ void AgentApp::ApplyServerConfig(const nlohmann::json& cfg, bool updateLock) {
   nlohmann::json cache = nlohmann::json::object();
   cache["schedules"] = serverConfig_.schedules;
   cache["timezone"] = serverConfig_.timezone;
+  cache["unlockDurationMinutes"] = serverConfig_.unlockDurationMinutes;
+  cache["unlockPinLength"] = serverConfig_.unlockPinLength;
+  state_.erase("offlineUnlock");
+  if (serverConfig_.unlockEnabled && cfg.contains("offlineUnlock")) {
+    state_["offlineUnlock"] = offline_unlock::Protect(cfg["offlineUnlock"]);
+    if (!StateString("offlineUnlock").empty()) cache["offlineSalt"] = ju::String(cfg["offlineUnlock"], "salt", "");
+  }
   cache["savedAt"] = NowMs();
   state_["lastScheduleCache"] = cache;
   SaveState();
@@ -1069,6 +1115,8 @@ void AgentApp::HandleServerMessage(const nlohmann::json& msg) {
       nlohmann::json heartbeat = nlohmann::json::object();
       heartbeat["type"] = "heartbeat";
       heartbeat["ts"] = NowMs();
+      heartbeat["offlineSalt"] = StateString("offlineUnlock").empty() ? std::string() :
+          ju::String(state_["lastScheduleCache"], "offlineSalt", "");
       connection_->send(heartbeat);
     }
   } else if (type == "timeout") {
@@ -1330,6 +1378,11 @@ AgentApp::LockState AgentApp::ComputeLockState(int64_t now) {
     return s;
   };
 
+  const auto offlineUntil = ju::Number(state_, "offlinePasswordUntil", 0);
+  if (!IsConnectedNow() && offlineUntil > now && offlineUntil <= now + 86400000) {
+    return fromLocal(schedule::ComputeLocalState(serverConfig_.schedules, "unlock",
+                                                 IsoFromMs(static_cast<int64_t>(offlineUntil)), now, tz));
+  }
   if (LocalUnlockActive(now)) {
     return fromLocal(schedule::ComputeLocalState(serverConfig_.schedules, "unlock",
                                                  localUnlock_.overrideUntil, now, tz));

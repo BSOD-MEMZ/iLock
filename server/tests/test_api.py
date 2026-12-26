@@ -975,6 +975,33 @@ def test_rate_limit_unlock_attempts(server):
     assert res["ok"] is False and "频繁" in res["error"]
 
 
+def test_offline_unlock_sync(server):
+    import hashlib
+
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    dev = _enroll(server, machine_id="OFFLINE-PASSWORD")
+    initial = dev.welcome["config"]["offlineUnlock"]
+    assert initial and dev.welcome["config"]["unlockEnabled"]
+    dev.ws.send({"type": "heartbeat", "offlineSalt": ""})
+    assert dev.ws.recv_until(lambda m: m["type"] == "config")["config"]["offlineUnlock"] == initial
+    for password in ("0246", "13579", ""):
+        response = httpx.put(f"{server.base}/api/unlock-password", headers=headers, json={"password": password})
+        assert response.status_code == 200
+        config = dev.ws.recv_until(lambda m: m["type"] == "config")["config"]
+        verifier = config["offlineUnlock"]
+        assert config["unlockEnabled"] == bool(password)
+        if not password:
+            assert verifier is None
+            continue
+        key = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(verifier["salt"]), verifier["iterations"])
+        assert verifier["digest"] == hashlib.sha256(key).hexdigest()
+        assert "pbkdf2_sha256$" not in str(config)
+        assert verifier["digest"] not in httpx.get(f"{server.base}/api/state", headers=headers).text
+        fresh = _enroll(server, machine_id=f"FRESH-{password}")
+        assert fresh.welcome["config"]["offlineUnlock"] == verifier
+
+
 def test_unlock_verify_is_read_only(server):
     set_admin_password(server, "admin-pass")
     headers, _ = api_login(server)

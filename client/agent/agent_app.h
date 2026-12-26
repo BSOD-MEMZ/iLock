@@ -150,6 +150,9 @@ class AgentApp {
   bool ConfigureServer(const std::vector<std::string>& serverUrls, nlohmann::json& result,
                        std::string& error);
   bool IsConnectedNow() const;
+  bool everConnected_ = false;
+  std::deque<ULONGLONG> offlineFailures_;
+  bool AuthorizeOffline(const nlohmann::json& id, const nlohmann::json& params);
   std::string ConnStateName() const;
   std::string ActiveServerUrl() const;
   void HandleWelcome(const nlohmann::json& msg);

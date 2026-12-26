@@ -35,6 +35,22 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+def offline_unlock_verifier(stored: str) -> dict | None:
+    """Device-only verifier; never send the stored PBKDF2 key itself."""
+    try:
+        algo, rounds, salt, key = stored.split("$")
+        iterations = int(rounds)
+        salt_bytes = base64.b64decode(salt, validate=True)
+        derived = base64.b64decode(key, validate=True)
+        if (algo != "pbkdf2_sha256" or not 1 <= iterations <= 2_000_000
+                or len(salt_bytes) != 16 or len(derived) != 32):
+            return None
+        return {"iterations": iterations, "salt": salt_bytes.hex(),
+                "digest": hashlib.sha256(derived).hexdigest()}
+    except (ValueError, AttributeError):
+        return None
+
+
 def new_token(nbytes: int = 32) -> str:
     return secrets.token_urlsafe(nbytes)
 

@@ -215,6 +215,7 @@ async function main() {
     const env = {
       ...process.env,
       APPDATA: temp,
+      ILOCK_DISCOVERY: '0',
       ILOCK_SERVER_URL: `http://127.0.0.1:${port}`,
       ILOCK_UI_EXE: path.join(temp, 'missing-ui-for-test.exe'),
     };
@@ -356,25 +357,25 @@ async function main() {
     // Wait for the automatic reconnect and restore the welcome.
     const conn2 = await waitConnection(2, 6000);
     await waitServer((e) => e.conn === conn2 && e.msg.type === 'hello', 5000, 'reconnect hello');
-    conn2.sendJson(welcomeFor('verify-device', ''));
+    const welcome = welcomeFor('verify-device', '');
+    const crypto = require('node:crypto');
+    const salt = crypto.randomBytes(16);
+    const key = crypto.pbkdf2Sync('0246', salt, 260000, 32, 'sha256');
+    const digest = crypto.createHash('sha256').update(key).digest('hex');
+    welcome.config.offlineUnlock = { salt: salt.toString('hex'), iterations: 260000, digest };
+    conn2.sendJson(welcome);
     await ui.waitFor((m) => m.type === 'conn' && m.data && m.data.connected === true, 4000,
       'reconnected conn event');
     await sleep(200);
 
-    // 5. Offline agent: the RPC fails without reaching any server.
+    // 5. Offline checks must not create lock events or store the verifier in clear text.
     await server.close();
     await ui.waitFor((m) => m.type === 'conn' && m.data && m.data.connected === false, 5000,
       'disconnected conn event after server close');
-    {
-      const verifyBefore = serverLog.filter((e) => e.msg.type === 'unlock:verify').length;
-      const reply = await rpc(ui, 207, 'unlock.verify', { password: '2468' });
-      assert(reply.ok === false, 'offline envelope: ' + JSON.stringify(reply));
-      assert(reply.error === '无法连接服务器，请稍后再试', 'offline error: ' + JSON.stringify(reply));
-      assert(reply.result && reply.result.ok === false && reply.result.error === '无法连接服务器，请稍后再试',
-        'offline result shape');
-      assert(serverLog.filter((e) => e.msg.type === 'unlock:verify').length === verifyBefore,
-        'offline verify must not reach the server');
-    }
+    assert(readState().everConnected && readState().offlineUnlock, 'missing protected cache');
+    assert(!JSON.stringify(readState()).includes(digest), 'plaintext verifier on disk');
+    assert(!(await rpc(ui, 207, 'unlock.verify', { password: '2468' })).ok, 'wrong PIN');
+    assert((await rpc(ui, 208, 'unlock.verify', { password: '0246' })).ok, 'correct PIN');
 
     // Global invariants: only verify requests (no unlock attempts/requests or
     // lock changes) and no local unlock was created.
@@ -395,18 +396,20 @@ async function main() {
       'localUnlock must stay null');
     assert(!Object.prototype.hasOwnProperty.call(finalState, 'enrollmentKey'), 'no enrollmentKey in state');
 
-    // Clean shutdown: the agent is unlocked; the closed server must not block exit.
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-      '-File', path.join(__dirname, 'wm_close_agent.ps1')], { timeout: 8000, stdio: 'ignore' });
+    assert(!(await rpc(ui, 209, 'unlock.attempt', { password: '1111' })).ok, 'wrong unlock PIN');
+    assert((await rpc(ui, 210, 'unlock.attempt', { password: '0246' })).ok, 'offline unlock');
+    assert(readState().offlinePasswordUntil > Date.now(), 'missing unlock expiry');
+    assert(!(await rpc(ui, 211, 'security.confirm', { action: 'exit', password: '1234' })).ok, 'wrong exit PIN');
+    assert((await rpc(ui, 212, 'security.confirm', { action: 'exit', password: '0246' })).ok, 'offline exit');
     await sleep(300);
     if (agent.exitCode === null) {
       await Promise.race([new Promise((resolve) => agent.once('exit', resolve)), sleep(6000)]);
     }
-    assert(agent.exitCode === 0, `agent did not exit cleanly after WM_CLOSE (exitCode=${agent.exitCode})`);
+    assert(agent.exitCode === 0, `agent did not exit cleanly after offline confirmation (exitCode=${agent.exitCode})`);
     agent = null;
 
     console.log('PASS unlock_verify: read-only verify ok/error passthrough, 8s timeout, reconnect after ' +
-      'disconnect, offline error; no lock events, unlock requests or local unlock');
+      'disconnect, offline verification, unlock and exit');
   } catch (err) {
     failed = true;
     console.error('FAIL unlock_verify:', err && err.stack ? err.stack : err);

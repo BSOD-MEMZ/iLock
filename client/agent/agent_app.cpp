@@ -300,14 +300,16 @@ void AgentApp::StopNetworkWatcher() {
   networkWatcher_ = nullptr;
 }
 
-void AgentApp::StartDiscovery() {
+void AgentApp::StartDiscovery(bool sweep) {
   if (!discoveryEnabled_ || quitting_ || hwnd_ == nullptr || discoveryBusy_) return;
   if (discoveryThread_.joinable()) discoveryThread_.join();
   discoveryBusy_ = true;
   discoveryStop_.store(false);
-  Log::Info("discovery: probing LAN");
-  discoveryThread_ = std::thread([this]() {
-    std::vector<Discovery::Server> servers = Discovery::Discover(1200, &discoveryStop_);
+  Log::Info(sweep ? "discovery: probing LAN (with local sweep fallback)" : "discovery: probing LAN");
+  const std::string knownServerId = StateString("serverId");
+  discoveryThread_ = std::thread([this, sweep, knownServerId]() {
+    std::vector<Discovery::Server> servers =
+        Discovery::Discover(1200, &discoveryStop_, sweep, knownServerId);
     auto* message = new std::vector<Discovery::Server>(std::move(servers));
     if (!PostMessageW(hwnd_, WM_APP_DISCOVERY_RESULT, 0, reinterpret_cast<LPARAM>(message))) {
       delete message;
@@ -536,7 +538,9 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
     connError_ = discoveryEnabled_ ? "正在查找服务器…" : "尚未配置服务器地址";
     // A fresh install has no stored address. Discover the teacher's server
     // before showing the settings window, so the normal first run is silent.
-    if (discoveryEnabled_) StartDiscovery();
+    // A local unicast sweep is allowed here because some LANs filter the
+    // broadcast probe while still passing direct traffic.
+    if (discoveryEnabled_) StartDiscovery(true);
   } else {
     connState_ = Connection::State::Connecting;
     connError_.clear();
@@ -1740,7 +1744,9 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       KillTimer(hwnd_, TIMER_NETWORK_RECONNECT);
       if (connState_ != Connection::State::Connected) {
         if (!serverUrls_.empty()) ReconnectConnection();
-        StartDiscovery();
+        // The interface set just changed, so it may now be on a different LAN
+        // that filters broadcast; allow a local sweep this time.
+        StartDiscovery(true);
       }
       break;
     case TIMER_DISCOVERY_RETRY:

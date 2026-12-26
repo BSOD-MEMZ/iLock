@@ -177,7 +177,7 @@ class AgentApp {
 
   void StartNetworkWatcher();
   void StopNetworkWatcher();
-  void StartDiscovery();
+  void StartDiscovery(bool sweep = false);
   void StopDiscovery();
   void OnDiscoveryResult(std::vector<Discovery::Server>* servers);
   void ApplyDiscoveredServer(const Discovery::Server& server);

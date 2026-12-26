@@ -56,8 +56,12 @@ supplies `serverUrl` and/or an ordered `serverUrls` list (plus optional
 automatically and no installation key is needed. When no address is configured
 (or the known addresses keep failing), the agent probes the LAN over UDP 47800
 and verifies the announced address with `/api/health`'s instance id; the
-freshly installed client therefore needs no server IP at all. See
-[PROTOCOL.md](PROTOCOL.md#lan-discovery). Development overrides:
+freshly installed client therefore needs no server IP at all. The deployment's
+fixed server address (currently `10.0.68.207`) is tried direct-first; if it
+does not answer, broadcast runs. If the broadcast gets no reply, the initial
+discovery and adapter-change discovery also sweep the active private IPv4
+subnets directly (prefix lengths of `/20` or longer, capped at 4096 addresses). See [PROTOCOL.md](PROTOCOL.md#lan-discovery). Development
+overrides:
 `ILOCK_SERVER_URL`, `ILOCK_UI_EXE` (UI executable instead of
 `<agent dir>\iLockClient.exe`) and `ILOCK_DISCOVERY=0` (disable LAN discovery;
 with no server URL the settings window opens immediately). `ILOCK_ENROLLMENT_KEY`

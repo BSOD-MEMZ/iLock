@@ -300,14 +300,24 @@ agent probes the LAN every 20 s (and immediately when adapters come up):
 {"type":"ilock.discover","version":1,"nonce":"<uuid>"}
 ```
 
-It sends this to UDP 47800 on every active adapter's directed broadcast address
-and to 255.255.255.255, then collects replies for about 1.2 s. A server answers
-unicast with:
+Before broadcasting, the agent probes the deployment's fixed server address
+(currently `10.0.68.207`) directly. A reply whose `serverId` matches the stored
+value, or any valid server for a fresh client, is health-checked and used
+immediately. Otherwise it sends the probe to UDP 47800 on every active
+adapter's directed broadcast address and to 255.255.255.255, then collects
+replies for about 1.2 s. A server answers unicast with:
 
 ```json
 {"type":"ilock.discover","version":1,"nonce":"<same>","serverId":"<instance id>",
  "name":"iLock 课堂","urls":["http://192.168.1.10:8000"]}
 ```
+
+If no reply arrives and the caller allows it (fresh install and adapter changes),
+the agent repeats the request directly to every host in its active private IPv4
+subnets. The sweep only covers prefix lengths of `/20` or longer (subnets of at
+most 4096 addresses) and still requires a matching reply. This reaches servers on LANs
+that drop the broadcast but pass unicast. The 20 s retry loop uses broadcast
+only.
 
 For every URL the agent performs `GET /api/health` and requires `ok=true` plus
 `instanceId == serverId`; the reachable URL is moved to the front. Replies are

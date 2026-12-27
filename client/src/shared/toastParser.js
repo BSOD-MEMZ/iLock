@@ -20,6 +20,22 @@ function stripTags(s) {
   return decodeEntities(String(s || "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
+function localImageUrl(src) {
+  if (/^file:/i.test(src)) {
+    const url = new URL(src);
+    if (!url.host && /^\/[a-z]:\//i.test(decodeURIComponent(url.pathname))) return url.href;
+    return null;
+  }
+  // QQ and several other desktop apps put the avatar's absolute Windows path
+  // in appLogoOverride. Their cache files are commonly extensionless, so never
+  // require an image suffix; Chromium sniffs the decoded bytes instead.
+  const raw = src.replace(/^\\\\\?\\/, "");
+  if (!/^[a-z]:[\\/]/i.test(raw)) return null;
+  const drive = raw.slice(0, 2).toUpperCase();
+  const rest = raw.slice(2).replace(/\\/g, "/").split("/").map(encodeURIComponent).join("/");
+  return new URL(`file:///${drive}${rest}`).href;
+}
+
 // Only a circular appLogoOverride represents a sender, not a hero or app icon.
 function toastAvatar(xml) {
   for (const [tag] of xml.matchAll(/<image\b[^>]*>/gi)) {
@@ -28,12 +44,17 @@ function toastAvatar(xml) {
       attrs[key.toLowerCase()] = decodeEntities(value);
     }
     if (!/^appLogoOverride$/i.test(attrs.placement) || !/^circle$/i.test(attrs["hint-crop"])) continue;
-    const src = attrs.src || "";
+    const src = String(attrs.src || "").trim();
+    if (!src) continue;
     if (/^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(src) && src.length <= 262144) return src;
     try {
-      const url = new URL(src.replace(/^([a-z]:[\\/])/i, "file:///$1"));
-      if (url.protocol === "file:" && !url.host && /^\/[a-z]:\/.*\.(png|jpe?g|webp|gif)$/i.test(url.pathname)) return url.href;
-      if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+      if (/^https:/i.test(src)) {
+        const url = new URL(src);
+        if (!url.username && !url.password) return url.href;
+        continue;
+      }
+      const file = localImageUrl(src);
+      if (file) return file;
     } catch { /* Unsupported or missing image; leave the text flush left. */ }
   }
   return null;

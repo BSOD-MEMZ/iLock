@@ -87,10 +87,19 @@ test("toast avatars require a circular sender image", () => {
   const avatar = (attrs) => toastParser.parseToastXml(`<binding><text>Hi</text><image ${attrs}/></binding>`).avatar;
   const sender = `placement='appLogoOverride' hint-crop="circle"`;
   assert.equal(avatar(`${sender} src="file:///C:/Cache/me.png"`), "file:///C:/Cache/me.png");
+  assert.equal(avatar(`${sender} src="file:///C:/Cache/me"`), "file:///C:/Cache/me");
+  // QQ writes the sender avatar as an absolute Windows path with no extension.
+  assert.equal(
+    avatar(`${sender} src="C:\\Users\\Miku\\Documents\\Tencent Files\\2692386819\\avatar\\s_ed26c24ec9a080c1f848d3ca6da94608"`),
+    "file:///C:/Users/Miku/Documents/Tencent%20Files/2692386819/avatar/s_ed26c24ec9a080c1f848d3ca6da94608",
+  );
+  assert.equal(avatar(`${sender} src="C:/Cache/avatar"`), "file:///C:/Cache/avatar");
   assert.equal(avatar(`src="https://example.org/a?x=1&amp;y=2" ${sender}`), "https://example.org/a?x=1&y=2");
   assert.equal(avatar('placement="hero" src="file:///C:/a.png"'), null);
   assert.equal(avatar('placement="appLogoOverride" src="file:///C:/app.png"'), null);
   assert.equal(avatar(`${sender} src="file://remote/share/a.png"`), null);
+  assert.equal(avatar(`${sender} src="\\\\server\\share\\a.png"`), null);
+  assert.equal(avatar(`${sender} src=""`), null);
   assert.equal(avatar(`${sender} src="javascript:void(0)"`), null);
 });
 

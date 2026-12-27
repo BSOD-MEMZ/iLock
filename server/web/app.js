@@ -2909,11 +2909,24 @@
   }
 
   function openAboutModal() {
+    const version = (state.settings && state.settings.version) ? String(state.settings.version) : "—";
     openModal({
       title: "关于", width: "narrow",
       body: el("div", { class: "about-body" },
-        el("p", {}, "株洲市南方中学信息拓展社 2026"),
-        el("a", { href: "https://itex.zznfzx.com", target: "_blank", rel: "noopener noreferrer" }, "itex.zznfzx.com")),
+        el("div", { class: "about-hero" },
+          el("img", { class: "about-mark", src: "icon.svg", alt: "", width: "112", height: "112" }),
+          el("div", { class: "about-heading" },
+            el("span", { class: "about-wordmark" }, "iLock"),
+            el("span", { class: "about-tagline" }, "教室一体机管理系统"))),
+        el("div", { class: "about-meta" },
+          el("div", { class: "about-version" },
+            el("span", { class: "about-label" }, "版本"),
+            el("span", { class: "about-value" }, version)),
+          el("div", { class: "about-credit" }, "株洲市南方中学信息拓展社 2026")),
+        el("a", {
+          class: "about-site", href: "https://itex.zznfzx.com",
+          target: "_blank", rel: "noopener noreferrer",
+        }, icon("globe", 18), "itex.zznfzx.com")),
       footer: [el("button", { class: "btn ghost", onclick: () => closeModal() }, "关闭")],
     });
   }

@@ -327,6 +327,27 @@ async function admin(browser) {
 
   await page.locator('#btn-profile').click();
   await page.waitForTimeout(250);
+  await page.locator('#menu-about').click();
+  await page.waitForTimeout(450);
+  await page.screenshot({ path: resolve(shots, 'admin-about.png') });
+  console.log('wrote admin-about');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.locator('#btn-theme').click();
+  await page.waitForTimeout(250);
+  await page.locator('#btn-profile').click();
+  await page.waitForTimeout(250);
+  await page.locator('#menu-about').click();
+  await page.waitForTimeout(450);
+  await page.screenshot({ path: resolve(shots, 'admin-about-light.png') });
+  console.log('wrote admin-about-light');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.locator('#btn-theme').click();
+  await page.waitForTimeout(250);
+
+  await page.locator('#btn-profile').click();
+  await page.waitForTimeout(250);
   await page.locator('#menu-welcome').click();
   await page.waitForTimeout(850);
   await page.screenshot({ path: resolve(shots, 'admin-welcome.png') });

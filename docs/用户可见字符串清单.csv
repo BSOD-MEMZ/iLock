@@ -44,6 +44,13 @@
 管理端Web,使用向导,server/web/app.js,输入 4~64 位纯数字,标题
 管理端Web,使用向导,server/web/app.js,选择文件并导入,按钮
 管理端Web,使用向导,server/web/app.js,首次运行会自动发现服务器并加入。,提示
+管理端Web,关于,server/web/app.js,iLock,其他
+管理端Web,关于,server/web/app.js,itex.zznfzx.com,其他
+管理端Web,关于,server/web/app.js,关于,标题
+管理端Web,关于,server/web/app.js,关闭,按钮
+管理端Web,关于,server/web/app.js,教室一体机管理系统,其他
+管理端Web,关于,server/web/app.js,株洲市南方中学信息拓展社 2026,其他
+管理端Web,关于,server/web/app.js,版本,标签
 管理端Web,安装学生端,server/web/app.js,CMD,标签
 管理端Web,安装学生端,server/web/app.js,PowerShell,标签
 管理端Web,安装学生端,server/web/app.js,下载学生端压缩包,按钮
@@ -509,6 +516,7 @@ www.douyin.com",占位符
 管理端Web,顶栏,server/web/index.html,iLock 管理控制台,其他
 管理端Web,顶栏,server/web/index.html,使用向导,其他
 管理端Web,顶栏,server/web/index.html,修改登录密码,其他
+管理端Web,顶栏,server/web/index.html,关于,其他
 管理端Web,顶栏,server/web/index.html,切换到深色模式,可访问性
 管理端Web,顶栏,server/web/index.html,安装学生端,按钮
 管理端Web,顶栏,server/web/index.html,开启桌面通知,可访问性

@@ -391,8 +391,48 @@ md-dialog.modal.narrow { width: 460px; }
 .dialog-title { flex: 1; min-width: 0; color: var(--md-sys-color-on-surface); }
 .modal-body { min-width: 0; }
 .modal-body p { margin: 0 0 12px; color: var(--md-sys-color-on-surface-variant); font-size: 14px; line-height: 20px; letter-spacing: 0.25px; }
-.about-body a { color: var(--md-sys-color-primary); font-size: 14px; line-height: 20px; text-decoration: none; }
-.about-body a:hover { text-decoration: underline; }
+.about-body { display: flex; flex-direction: column; gap: 18px; }
+.about-hero {
+  position: relative; display: flex; align-items: center; gap: 20px; overflow: hidden;
+  min-height: 168px; padding: 24px 26px;
+  border-radius: var(--md-sys-shape-corner-extra-large-increased);
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+.about-hero::after {
+  content: ""; position: absolute; right: -68px; bottom: -106px;
+  width: 228px; height: 228px; border-radius: 50%;
+  background: var(--md-sys-color-tertiary-container);
+}
+.about-mark {
+  position: relative; z-index: 1; flex: none; display: block; width: 112px; height: 112px;
+  transform: rotate(-4deg);
+  filter: drop-shadow(0 10px 16px color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent));
+}
+.about-heading { position: relative; z-index: 1; display: flex; flex-direction: column; min-width: 0; }
+.about-wordmark {
+  font-family: var(--m3e-font-brand); font-size: 48px; line-height: 52px;
+  font-weight: 500; letter-spacing: -1.2px;
+}
+.about-tagline { margin-top: 4px; font-size: 15px; line-height: 22px; font-weight: 500; opacity: .82; }
+.about-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px 20px; flex-wrap: wrap; }
+.about-version { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.about-label { color: var(--md-sys-color-on-surface-variant); font-size: 12px; line-height: 16px; font-weight: 500; }
+.about-value { font-family: var(--m3e-font-brand); font-size: 24px; line-height: 28px; font-weight: 500; }
+.about-credit { flex: 1 1 200px; padding-top: 4px; color: var(--md-sys-color-on-surface-variant); font-size: 13px; line-height: 20px; text-align: right; }
+.about-site {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 6px;
+  color: var(--md-sys-color-primary); font-size: 14px; line-height: 20px; font-weight: 500; text-decoration: none;
+}
+.about-site .mi { font-size: 18px; }
+.about-site:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 520px) {
+  .about-hero { flex-wrap: wrap; gap: 14px; padding: 20px; }
+  .about-mark { width: 84px; height: 84px; }
+  .about-wordmark { font-size: 38px; line-height: 42px; }
+  .about-tagline { font-size: 14px; line-height: 20px; }
+  .about-credit { text-align: left; }
+}
 .modal-body .field:last-child { margin-bottom: 0; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; width: 100%; }
 

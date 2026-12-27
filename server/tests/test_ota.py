@@ -461,6 +461,7 @@ def test_split_client_artifact_is_verified_and_assembled(server):
 
 
 def test_server_package_stage_apply_and_archive_validation(server, tmp_path):
+    from ilock_server import __version__ as installed_version
     from ilock_server.ota import OtaManager, OtaError
     from ilock_server.security import hash_password
 
@@ -473,7 +474,7 @@ def test_server_package_stage_apply_and_archive_validation(server, tmp_path):
     }
     install_root = tmp_path
     (install_root / "active.json").write_text(
-        json.dumps({"version": "0.2.0", "previous": "", "verified": True}), encoding="utf-8")
+        json.dumps({"version": installed_version, "previous": "", "verified": True}), encoding="utf-8")
     (install_root / "releases").mkdir(exist_ok=True)
 
     fake = FakeNetlify({}, artifacts)
@@ -515,7 +516,7 @@ def test_server_package_stage_apply_and_archive_validation(server, tmp_path):
         assert r.status_code == 200, r.text
         request = json.loads((server.tmp_path / "data" / "update" / "apply.json").read_text())
         assert request["version"] == version
-        assert request["previous"] == "0.2.0"
+        assert request["previous"] == installed_version
         assert request["sha256"] == hashlib.sha256(server_bytes).hexdigest()
 
         # A ZIP entry escaping the release directory is rejected before

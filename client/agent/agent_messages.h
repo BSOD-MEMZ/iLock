@@ -6,7 +6,7 @@ constexpr wchar_t kAgentWindowClass[] = L"iLockAgentTrayWindow";
 constexpr wchar_t kAgentWindowTitle[] = L"iLockAgent";
 constexpr wchar_t kSingleInstanceMutexName[] = L"Local\\iLockAgent.SingleInstance.v1";
 constexpr ULONG_PTR kCopyDataMagic = 0x494C4F4B;  // "ILOK"
-constexpr char kAgentVersion[] = "0.2.0";
+constexpr char kAgentVersion[] = "0.2.1";
 
 enum AgentAppMessage : UINT {
   WM_APP_TRAY = WM_APP + 1,

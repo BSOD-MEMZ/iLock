@@ -24,7 +24,7 @@ Everything below is JSON, UTF-8, one object per line (`\n` terminated).
 Push/update events use a top-level `type`:
 
 ```json
-{"type":"info","data":{"version":"0.2.0","serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","connected":true,"deviceId":"…","hostname":"…","username":"…","isDev":false,"locked":true}}
+{"type":"info","data":{"version":"0.2.1","serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","connected":true,"deviceId":"…","hostname":"…","username":"…","isDev":false,"locked":true}}
 {"type":"conn","data":{"state":"connected","connected":true,"serverUrl":"http://…","serverUrls":["http://…","http://…"],"connectedServerUrl":"http://…","error":null}}
 {"type":"lock","data":{"locked":true,"source":"schedule","scheduleName":"晚自习","scheduleEnd":"…","scheduleId":3,"override":null,"overrideUntil":null,"nextChangeAt":"…","nextLocked":false,"schoolName":"…","lockPersonalization":false,"globalWallpaper":null,"serverConfigSynced":true,"scheduleActive":true}}
 {"type":"config","data":{"unlockEnabled":true,"unlockDurationMinutes":15,"unlockPinLength":6}}
@@ -209,7 +209,7 @@ The hello advertises `clientUpdate: true`. After a student package is verified
 and cached on the server, the server may send:
 
 ```json
-{"type":"update","version":"0.2.0","url":"/api/updates/client/0.2.0.zip","sha256":"<64 hex>","size":155465476,"token":"…"}
+{"type":"update","version":"0.2.1","url":"/api/updates/client/0.2.1.zip","sha256":"<64 hex>","size":155465476,"token":"…"}
 ```
 
 `url` may be relative to the connected server (or an absolute HTTP(S) URL).
@@ -226,7 +226,7 @@ Otherwise it restores the previous version and writes `update-result.json`.
 After the next start the agent sends:
 
 ```json
-{"type":"update:status","state":"rolled-back","version":"0.2.0","error":"health_check_failed"}
+{"type":"update:status","state":"rolled-back","version":"0.2.1","error":"health_check_failed"}
 ```
 
 The server records `failed`/`rolled-back` states as `client_update_failed`

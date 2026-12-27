@@ -1,5 +1,6 @@
 #include "update_client.h"
 
+#include "agent_messages.h"
 #include "util.h"
 
 #include <windows.h>
@@ -172,7 +173,8 @@ DownloadResult Download(const std::string& url, const std::wstring& destination,
   const std::wstring part = QuotePart(destination, L".part");
   DeleteFileW(part.c_str());
 
-  HINTERNET session = WinHttpOpen(L"iLockAgent/0.2.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
+  const std::wstring userAgent = Utf8ToWide(std::string("iLockAgent/") + kAgentVersion);
+  HINTERNET session = WinHttpOpen(userAgent.c_str(), WINHTTP_ACCESS_TYPE_NO_PROXY,
                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   HINTERNET connect = nullptr;
   HINTERNET request = nullptr;

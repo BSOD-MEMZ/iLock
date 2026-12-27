@@ -51,6 +51,7 @@ const api = {
   },
   toasts: {
     list: () => ipcRenderer.invoke("toasts:list"),
+    dismiss: (id) => ipcRenderer.invoke("toasts:dismiss", String(id || "")),
     clear: () => ipcRenderer.invoke("toasts:clear"),
     onUpdated: (handler) => subscribe("toasts:updated", handler),
   },

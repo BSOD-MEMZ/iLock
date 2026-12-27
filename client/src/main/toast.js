@@ -10,7 +10,7 @@
  * snapshot (db + WAL + SHM) is read instead.
  */
 
-const { execFileSync } = require("child_process");
+const { execFile, execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -22,6 +22,39 @@ const MAX_ITEMS = 30;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const NOTIFICATION_SETTINGS_KEY =
   "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
+const REMOVE_TIMEOUT_MS = 8000;
+
+function psLiteral(value) {
+  const bytes = Buffer.from(String(value), "utf8").toString("base64");
+  return `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${bytes}'))`;
+}
+
+/**
+ * Remove one toast from Windows' notification center. Windows identifies
+ * notifications by tag + group + app ID; an empty group is valid for apps that
+ * only use tags, but an untagged toast cannot be addressed this way.
+ */
+function removeWindowsToast(identity) {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32" || !identity || !identity.tag || !identity.appId) {
+      resolve(false);
+      return;
+    }
+    const script = [
+      "$ErrorActionPreference='Stop'",
+      "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null",
+      `$tag=${psLiteral(identity.tag)}; $group=${psLiteral(identity.group || "")}; $appId=${psLiteral(identity.appId)}`,
+      "[Windows.UI.Notifications.ToastNotificationManager]::History.Remove($tag, $group, $appId)",
+      "'ILOCK_TOAST_REMOVED'",
+    ].join("; ");
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+      { windowsHide: true, timeout: REMOVE_TIMEOUT_MS, maxBuffer: 64 * 1024 },
+      (err, stdout) => resolve(!err && /ILOCK_TOAST_REMOVED/.test(String(stdout || ""))),
+    );
+  });
+}
 
 function parseNotificationAppIds(output) {
   const ids = new Set();
@@ -83,17 +116,67 @@ class ToastCapture {
     this.pollMs = opts.pollMs || DEFAULT_POLL_MS;
     this.onItems = opts.onItems || (() => {});
     this.items = [];
+    // Swiped notifications stay hidden even when Windows will not let us
+    // delete them from the notification center, including across UI restarts.
     this.hiddenIds = new Set();
+    this.hiddenPath = opts.hiddenFile || "";
+    this.removeToast = typeof opts.removeToast === "function" ? opts.removeToast : removeWindowsToast;
+    this.identity = new Map();
+    this._loadHidden();
     this.started = false;
     this.unavailable = false;
     this.failures = 0;
-    this.lastSignature = "";
+    this.lastSignature = null;
     this.DatabaseSync = null;
     this.timer = null;
     this.appIds = null;
     this.loadAppIds = typeof opts.loadNotificationAppIds === "function"
       ? opts.loadNotificationAppIds
       : loadNotificationAppIds;
+  }
+
+  _loadHidden() {
+    if (!this.hiddenPath) return;
+    try {
+      const data = JSON.parse(fs.readFileSync(this.hiddenPath, "utf8"));
+      const ids = Array.isArray(data) ? data : data && Array.isArray(data.ids) ? data.ids : [];
+      for (const id of ids) if (typeof id === "string" && id) this.hiddenIds.add(id);
+    } catch (e) { /* Missing or unreadable state simply means nothing is hidden. */ }
+  }
+
+  _saveHidden() {
+    if (!this.hiddenPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.hiddenPath), { recursive: true });
+      const target = this.hiddenPath + ".tmp";
+      fs.writeFileSync(target, JSON.stringify({ ids: Array.from(this.hiddenIds) }), "utf8");
+      fs.renameSync(target, this.hiddenPath);
+    } catch (e) { /* Suppression is still kept in memory for this UI run. */ }
+  }
+
+  _pruneHidden(live) {
+    if (!this.hiddenIds.size) return;
+    const liveIds = new Set(live.map((item) => item.id));
+    let changed = false;
+    for (const id of this.hiddenIds) {
+      if (!liveIds.has(id)) {
+        this.hiddenIds.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this._saveHidden();
+  }
+
+  _publish(visible) {
+    const signature = visible.map((t) => `${t.id}:${t.ts}:${t.avatar || ""}`).join("|");
+    this.items = visible;
+    if (signature === this.lastSignature) return;
+    this.lastSignature = signature;
+    try {
+      this.onItems(visible);
+    } catch (e) {
+      console.warn("[toast] callback error:", e.message);
+    }
   }
 
   _allowedAppIds() {
@@ -144,11 +227,30 @@ class ToastCapture {
   /** Hide everything currently known; new notifications still appear. */
   clear() {
     for (const item of this.items) this.hiddenIds.add(item.id);
+    this._saveHidden();
     this.items = [];
     this.lastSignature = "";
     try {
       this.onItems([]);
     } catch (e) {}
+  }
+
+  /**
+   * Hide one notification locally and remove it from the Windows notification
+   * center when possible. The local hide happens first, so a slow or denied
+   * Windows call never leaves a card the user already swiped away on screen.
+   */
+  async dismiss(id) {
+    const key = String(id || "");
+    const item = this.items.find((entry) => entry.id === key);
+    if (!item) return { ok: false, removed: false };
+    this.hiddenIds.add(key);
+    this._saveHidden();
+    this._publish(this.items.filter((entry) => entry.id !== key));
+    const identity = this.identity.get(key);
+    if (!identity || !identity.tag || !identity.appId) return { ok: true, removed: false };
+    const removed = await this.removeToast(identity).catch(() => false);
+    return { ok: true, removed: Boolean(removed) };
   }
 
   _openDirect() {
@@ -187,6 +289,7 @@ class ToastCapture {
               CAST(n.ArrivalTime AS TEXT) AS arrival,
               CAST(n.ExpiryTime AS TEXT) AS expiry,
               CAST(n.BootId AS TEXT) AS boot,
+              n."Group" AS "group",
               h.PrimaryId AS primaryId
          FROM Notification n
          LEFT JOIN NotificationHandler h ON h.RecordId = n.HandlerId
@@ -210,6 +313,7 @@ class ToastCapture {
       const now = Date.now();
       const candidates = [];
       const seen = new Set();
+      this.identity = new Map();
       for (const row of rows) {
         const xml = decodePayload(row.payload);
         const parsed = parseToastXml(xml);
@@ -226,7 +330,9 @@ class ToastCapture {
         seen.add(id);
         candidates.push({
           id,
-          tag: String(row.tag || row.id || ""),
+          winTag: String(row.tag || ""),
+          winGroup: String(row.group || ""),
+          winAppId: String(row.primaryId || ""),
           title: parsed.title,
           body: parsed.body,
           avatar: parsed.avatar,
@@ -234,17 +340,21 @@ class ToastCapture {
           ts,
           receivedAt: now,
           source: "toast",
-          primaryId: String(row.primaryId || ""),
         });
       }
       if (!candidates.length) return [];
       const allowed = this._allowedAppIds();
       if (!allowed) return [];
       const out = candidates
-        .filter((item) => item.primaryId && allowed.has(item.primaryId.toLowerCase()))
-        .map(({ primaryId, ...item }) => item);
-      out.sort((a, b) => b.ts - a.ts);
-      return out.slice(0, MAX_ITEMS);
+        .filter((item) => item.winAppId && allowed.has(item.winAppId.toLowerCase()))
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, MAX_ITEMS);
+      this.identity = new Map(out.map((item) => [item.id, {
+        tag: item.winTag,
+        group: item.winGroup,
+        appId: item.winAppId,
+      }]));
+      return out.map(({ winTag, winGroup, winAppId, ...item }) => item);
     } catch (e) {
       return null;
     } finally {
@@ -262,22 +372,10 @@ class ToastCapture {
       return;
     }
     this.failures = 0;
-    const visible = toasts.filter((t) => !this.hiddenIds.has(t.id));
     // Keep suppression bounded: ids that are no longer in the notification
     // center can be forgotten.
-    if (this.hiddenIds.size) {
-      const live = new Set(toasts.map((t) => t.id));
-      for (const id of this.hiddenIds) if (!live.has(id)) this.hiddenIds.delete(id);
-    }
-    const signature = visible.map((t) => `${t.id}:${t.ts}:${t.avatar || ""}`).join("|");
-    this.items = visible;
-    if (signature === this.lastSignature) return;
-    this.lastSignature = signature;
-    try {
-      this.onItems(visible);
-    } catch (e) {
-      console.warn("[toast] callback error:", e.message);
-    }
+    this._pruneHidden(toasts);
+    this._publish(toasts.filter((t) => !this.hiddenIds.has(t.id)));
   }
 }
 
@@ -286,6 +384,7 @@ module.exports = {
   decodePayload,
   parseNotificationAppIds,
   loadNotificationAppIds,
+  removeWindowsToast,
   DEFAULT_POLL_MS,
   MAX_AGE_MS,
 };

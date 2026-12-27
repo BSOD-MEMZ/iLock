@@ -1403,6 +1403,7 @@
           state.dismissedToasts.add(id);
           state.expandedNotifs.delete(id);
           renderToasts();
+          Promise.resolve(api.toasts.dismiss(t.id)).catch(() => {});
         },
       };
     }));

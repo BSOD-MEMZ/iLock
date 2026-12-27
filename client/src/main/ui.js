@@ -46,6 +46,7 @@ const SETTINGS_PAGE = path.join(RENDERER_DIR, "settings.html");
 const CONFIRM_PAGE = path.join(RENDERER_DIR, "confirm.html");
 const DATA_DIR = path.join(app.getPath("appData"), "iLockClient");
 const POLICY_FILE = path.join(DATA_DIR, "policy.json");
+const TOAST_HIDDEN_FILE = path.join(DATA_DIR, "toast-hidden.json");
 
 const state = {
   info: {},
@@ -1136,6 +1137,10 @@ function registerIpc() {
     catch (e) { state.messages = []; return true; }
   });
   ipcMain.handle("toasts:list", () => state.toasts);
+  ipcMain.handle("toasts:dismiss", async (event, id) => {
+    if (!toastCapture) return { ok: false, removed: false };
+    return toastCapture.dismiss(String(id || ""));
+  });
   ipcMain.handle("toasts:clear", async () => {
     if (toastCapture) toastCapture.clear();
     state.toasts = [];
@@ -1334,6 +1339,7 @@ app.whenReady().then(() => {
     // the lock screen show the current notification center immediately and
     // follow new toasts while it stays open.
     toastCapture = new ToastCapture({
+      hiddenFile: TOAST_HIDDEN_FILE,
       onItems: (items) => {
         state.toasts = Array.isArray(items) ? items : [];
         broadcast("toasts:updated", state.toasts);

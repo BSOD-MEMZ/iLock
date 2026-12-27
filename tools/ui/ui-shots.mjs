@@ -165,7 +165,11 @@ function bridgeInit(data) {
       list: async () => (data.empty ? [] : JSON.parse(JSON.stringify(data.messages))),
       onIncoming: (cb) => { messageListener = cb; }, dismiss: async () => {},
     },
-    toasts: { list: async () => (data.empty ? [] : JSON.parse(JSON.stringify(data.toasts))), onUpdated: () => {} },
+    toasts: {
+      list: async () => (data.empty ? [] : JSON.parse(JSON.stringify(data.toasts))),
+      dismiss: async () => ({ ok: true, removed: true }),
+      onUpdated: () => {},
+    },
     media: {
       list: async () => JSON.parse(JSON.stringify(mediaState)),
       command: async (command) => {

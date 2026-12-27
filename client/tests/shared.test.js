@@ -147,27 +147,27 @@ test("toast capture reads current notification-center rows", (t) => {
       CREATE TABLE NotificationHandler(RecordId INTEGER PRIMARY KEY, PrimaryId TEXT);
       CREATE TABLE Notification(
         "Order" INTEGER, Id INTEGER, HandlerId INTEGER, Type TEXT, Payload BLOB,
-        Tag TEXT, ExpiryTime INTEGER, ArrivalTime INTEGER, BootId INTEGER
+        Tag TEXT, "Group" TEXT, ExpiryTime INTEGER, ArrivalTime INTEGER, BootId INTEGER
       );
     `);
     db.prepare("INSERT INTO NotificationHandler VALUES (1, 'com.example.WeChat_123!App')").run();
     db.prepare("INSERT INTO NotificationHandler VALUES (2, '{C2F7641D-E7DC-45CF-804E-0569B6819320}')").run();
     const now = Date.now();
     const insert = db.prepare(
-      'INSERT INTO Notification("Order", Id, HandlerId, Type, Payload, Tag, ExpiryTime, ArrivalTime, BootId) VALUES (?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO Notification("Order", Id, HandlerId, Type, Payload, Tag, "Group", ExpiryTime, ArrivalTime, BootId) VALUES (?,?,?,?,?,?,?,?,?,?)',
     );
     insert.run(2, 7, 1, "toast",
       '<toast><visual><binding template="ToastGeneric"><text>老师通知</text><text>请交作业</text></binding></visual></toast>',
-      "tag-7", toFiletime(now + 3600_000), toFiletime(now - 1000), 1);
+      "tag-7", "chat-1", toFiletime(now + 3600_000), toFiletime(now - 1000), 1);
     insert.run(1, 8, 1, "toast",
       '<toast><visual><binding><text>过期</text><text>不应出现</text></binding></visual></toast>',
-      "tag-8", toFiletime(now - 3600_000), toFiletime(now - 2000), 1);
+      "tag-8", "chat-1", toFiletime(now - 3600_000), toFiletime(now - 2000), 1);
     insert.run(3, 9, 1, "toast",
       '<toast><visual><binding><text>无过期时间</text><text>应保留</text></binding></visual></toast>',
-      "tag-9", 0, toFiletime(now - 500), 1);
+      "tag-9", "chat-1", 0, toFiletime(now - 500), 1);
     insert.run(4, 10, 2, "toast",
       '<toast><visual><binding><text>未注册应用</text><text>不应出现</text></binding></visual></toast>',
-      "tag-10", toFiletime(now + 3600_000), toFiletime(now - 300), 1);
+      "tag-10", "chat-1", toFiletime(now + 3600_000), toFiletime(now - 300), 1);
   } finally {
     db.close();
   }
@@ -194,6 +194,83 @@ test("toast capture reads current notification-center rows", (t) => {
     assert.deepStrictEqual(latest, [], "notifications handled by Windows must disappear");
   } finally {
     capture.stop();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+  }
+});
+
+test("swiped toasts leave Windows and stay hidden across UI restarts", async (t) => {
+  let sqlite;
+  try { sqlite = require("node:sqlite"); } catch (e) { t.skip("node:sqlite is unavailable in this Node runtime"); return; }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ilock-toast-dismiss-"));
+  const dbPath = path.join(dir, "wpndatabase.db");
+  const hiddenFile = path.join(dir, "toast-hidden.json");
+  const toFiletime = (ms) => String((BigInt(Math.trunc(ms)) + 11644473600000n) * 10000n);
+  const db = new sqlite.DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE NotificationHandler(RecordId INTEGER PRIMARY KEY, PrimaryId TEXT);
+      CREATE TABLE Notification(
+        "Order" INTEGER, Id INTEGER, HandlerId INTEGER, Type TEXT, Payload BLOB,
+        Tag TEXT, "Group" TEXT, ExpiryTime INTEGER, ArrivalTime INTEGER, BootId INTEGER
+      );
+    `);
+    db.prepare("INSERT INTO NotificationHandler VALUES (1, 'com.example.WeChat_123!App')").run();
+    const now = Date.now();
+    const insert = db.prepare(
+      'INSERT INTO Notification("Order", Id, HandlerId, Type, Payload, Tag, "Group", ExpiryTime, ArrivalTime, BootId) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    );
+    insert.run(2, 7, 1, "toast",
+      '<toast><visual><binding><text>老师通知</text><text>请交作业</text></binding></visual></toast>',
+      "tag-7", "chat-1", toFiletime(now + 3600_000), toFiletime(now - 1000), 1);
+    insert.run(1, 8, 1, "toast",
+      '<toast><visual><binding><text>无标签</text><text>本机隐藏</text></binding></visual></toast>',
+      "", "", toFiletime(now + 3600_000), toFiletime(now - 500), 1);
+  } finally {
+    db.close();
+  }
+  const removed = [];
+  let latest = null;
+  const makeCapture = () => new ToastCapture({
+    dbPath,
+    hiddenFile,
+    removeToast: async (identity) => { removed.push(identity); return true; },
+    onItems: (items) => { latest = items; },
+    loadNotificationAppIds: () => new Set(["com.example.WeChat_123!App"]),
+  });
+  const capture = makeCapture();
+  try {
+    capture.DatabaseSync = sqlite.DatabaseSync;
+    capture.poll();
+    assert.strictEqual(latest.length, 2);
+    const tagged = latest.find((item) => item.title === "老师通知");
+    const untagged = latest.find((item) => item.title === "无标签");
+    await capture.dismiss(tagged.id);
+    assert.deepStrictEqual(removed, [{
+      tag: "tag-7", group: "chat-1", appId: "com.example.WeChat_123!App",
+    }], "Windows receives the toast's tag, group and app id");
+    assert.deepStrictEqual(latest.map((item) => item.title), ["无标签"]);
+    await capture.dismiss(untagged.id);
+    assert.strictEqual(removed.length, 1, "untagged notifications cannot be removed with the history API");
+    assert.deepStrictEqual(latest, []);
+  } finally {
+    capture.stop();
+  }
+
+  // A new Electron UI process (next lock screen) must not show the swiped
+  // notifications again, even though the fake Windows source still has them.
+  latest = null;
+  const restarted = makeCapture();
+  try {
+    restarted.DatabaseSync = sqlite.DatabaseSync;
+    restarted.poll();
+    assert.deepStrictEqual(latest, [], "hidden ids persist in userData");
+    const cleanupDb = new sqlite.DatabaseSync(dbPath);
+    try { cleanupDb.exec("DELETE FROM Notification"); } finally { cleanupDb.close(); }
+    restarted.poll();
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(hiddenFile, "utf8")).ids, [],
+      "suppression is pruned once Windows drops the notification");
+  } finally {
+    restarted.stop();
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
   }
 });

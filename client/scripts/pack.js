@@ -75,7 +75,11 @@ function buildLauncherTools() {
 function findInnoCompiler() {
   const fromEnv = process.env.ILOCK_ISCC;
   if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
-  const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].filter(Boolean);
+  const roots = [
+    process.env["ProgramFiles(x86)"],
+    process.env.ProgramFiles,
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "Programs") : "",
+  ].filter(Boolean);
   for (const root of roots) {
     const candidate = path.join(root, "Inno Setup 6", "ISCC.exe");
     if (fs.existsSync(candidate)) return candidate;

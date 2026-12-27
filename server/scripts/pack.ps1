@@ -198,10 +198,15 @@ Sign-Artifact (Join-Path $payload 'iLockServerLauncher.exe')
 $iscc = $env:ILOCK_ISCC
 if (-not $iscc -or -not (Test-Path $iscc)) {
   $iscc = $null
+  $candidates = @()
   foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
-    if (-not $base) { continue }
-    $candidate = Join-Path $base 'Inno Setup 6\ISCC.exe'
-    if (Test-Path $candidate) { $iscc = $candidate; break }
+    if ($base) { $candidates += (Join-Path $base 'Inno Setup 6\ISCC.exe') }
+  }
+  if ($env:LOCALAPPDATA) {
+    $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+  }
+  foreach ($candidate in $candidates) {
+    if (Test-Path -LiteralPath $candidate) { $iscc = $candidate; break }
   }
 }
 if (-not $iscc) { throw 'Inno Setup 6 compiler not found; install it or set ILOCK_ISCC' }

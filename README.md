@@ -144,7 +144,8 @@ npm run pack                   # 重新编译代理，生成 dist/、zip 与 iLo
 > 打包时会将 `src/renderer/icon.ico` 写入两个 exe 的资源，因此资源管理器、
 > 任务栏与开始菜单快捷方式显示的都是 iLock 应用图标。
 > `pack.js` 还会编译 `iLockService.exe`，并与代理、Electron UI 一起放进 payload。
-> `pack.js` 还需要 Inno Setup 6（默认注册在 `C:\Program Files (x86)\Inno Setup 6`，或设置 `ILOCK_ISCC`），
+> `pack.js` 还需要 Inno Setup 6（会查找系统级安装位置、当前用户的 `%LOCALAPPDATA%\Programs\Inno Setup 6`，也可设置 `ILOCK_ISCC`），
+> 以及 Inno Setup 语言目录中的 `ChineseSimplified.isl`（官方安装包不自带，可从 jrsoftware/issrc 的 `Files/Languages/Unofficial/ChineseSimplified.isl` 复制到 Inno Setup 的 `Languages` 目录），
 > 并从同一份 payload 生成 `client/dist/iLockSetup.exe`；只需 zip 时设置 `ILOCK_SKIP_INSTALLER=1`。
 > 发布前可通过 `ILOCK_SIGN_THUMBPRINT` 指定 Windows 证书存储中的代码签名证书，`pack.js` 会为
 > `iLockAgent.exe`、`iLockClient.exe` 和安装器做 Authenticode 签名；设置 `ILOCK_REQUIRE_SIGN=1`
@@ -162,7 +163,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 # -> server/dist/iLockServer-<version>.zip（OTA 服务端包）
 ```
 
-打包需要 Inno Setup 6 与编译学生端代理相同的 MinGW 工具链（用于 `iLockServerLauncher.exe`），并先在 `server/.venv` 中装好 `requirements.txt`。安装包内置便携 Python 运行时与版本化的服务端代码，目标电脑不需要安装 Python。
+打包需要 Inno Setup 6（含 `ChineseSimplified.isl`，见上方学生端打包说明）与编译学生端代理相同的 MinGW 工具链（用于 `iLockServerLauncher.exe`），并先在 `server/.venv` 中装好 `requirements.txt`。安装包内置便携 Python 运行时与版本化的服务端代码，目标电脑不需要安装 Python。
 
 安装程序会：
 
@@ -496,6 +497,8 @@ Ed25519 签名 Base64 放在 `signature`。清单结构见 [docs/ota.md](docs/ot
    `client-<版本>.zip`。GitHub 拒绝超过 100 MiB 的单文件，因此学生端 ZIP（当前约
    148 MiB）会被自动拆成 `.part1`、`.part2` 等分卷；清单的 `parts` 字段和签名会
    固定每个分卷的 SHA-256，服务端下载后逐段校验再拼接成完整 ZIP。
+   想先验证签名与分卷流程而不动正式目录时，可传 `-PublishDir <临时目录>` 配合
+   `-PrivateKey <临时密钥>` 和 `-BaseUrl`；临时密钥签出的清单不能发布到正式目录。
 
 4. 在 `xxt85web` 仓库提交并 push `support/iLock/`，Netlify 部署后服务端下次检查即生效。
    第一次使用前需生成一次签名密钥：

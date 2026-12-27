@@ -32,7 +32,7 @@ tools/ui/*.cjs
 # 发布签名私钥与本地发布产物（绝不能提交）
 release-private-key.pem
 release-public-key.txt
-release/
+/release/
 *.pem
 *.key
 

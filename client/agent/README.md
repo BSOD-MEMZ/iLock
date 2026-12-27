@@ -37,8 +37,9 @@ Data lives in `%APPDATA%\iLockClient`:
 
 - `state.json` — device credentials, device name, the ordered server address
   list (`serverUrl`/`serverUrls`), the server instance id (`serverId`),
-  schedule cache, the last 50 teacher messages
-  (`messageCache`), `localUnlock`, legacy `unlockedUntil` and any unknown
+  `everConnected`, schedule cache, the last 50 teacher messages
+  (`messageCache`), `localUnlock`, the DPAPI-protected `offlineUnlock`
+  verifier, `offlinePasswordUntil`, legacy `unlockedUntil` and any unknown
   fields. A legacy `enrollmentKey` is ignored and removed.
 - `prefs.json` — opaque preference object; the agent only reads `alwaysOnTop`
   and `keepFocus` for the tray.
@@ -89,6 +90,12 @@ is no longer read.
   `iLockUpdater.exe`. The updater switches versions, checks that the new agent
   reconnects, and rolls back on failure; failed versions are reported to the
   server and not retried automatically.
+- `offline_unlock.h` — DPAPI-protected PBKDF2 verifier of the current
+  lock-screen password. The server sends it as `config.offlineUnlock`; the agent
+  caches it in `state.json` and uses it for offline unlock, exit and settings
+  verification, while the local uninstaller reads the same field. Heartbeats
+  sent in reply to server pings carry `offlineSalt` so the server re-pushes
+  `config` when the configured password changes.
 - `connection.*` — WinHTTP WebSocket client. One receiver thread uses blocking
   `WinHttpWebSocketReceive`; a sender thread serializes `WinHttpWebSocketSend`;
   a monitor thread sends the 15 s heartbeat, aborts a silent link after 45 s
@@ -140,15 +147,21 @@ settings Connection tab uses the read-only `unlock.verify` RPC: the agent
 forwards `unlock:verify` to the server and returns `{ok}`/`{ok:false,error}`
 without touching lock state, overrides, local unlock, events or notifications;
 a disconnect while pending fails immediately and a silent server times out
-after 8 s.
+after 8 s. While disconnected, `unlock.attempt` and `unlock.verify` are checked
+locally against the cached `offlineUnlock`; a successful unlock attempt stores a
+local `offlinePasswordUntil`. Without that cache, offline unlock attempts fail.
 
 Tray exit is password-gated: the tray opens an Electron exit-confirmation window
 (`open exit-confirm`), whose `security.confirm` RPC sends
-`action:authorize {action:"exit", password}`. The server validates the current
-lock-screen password and records a `client_exit` notify event; only then does
-the agent exit, even while locked. Cancelling (`security.cancel`) or a wrong
-password never exits. The uninstaller performs the equivalent HTTP call
-(`POST /api/client/action`) and is handled outside the agent.
+`action:authorize {action:"exit", password}`. Online, the server validates the
+current lock-screen password and records a `client_exit` notify event; only then
+does the agent exit, even while locked. Offline, the same RPC is checked against
+the cached `offlineUnlock` and the agent exits without a `client_exit` event. A
+device that has never connected exits directly; a managed device without a
+cached verifier is refused. Cancelling (`security.cancel`) or a wrong password
+never exits. The uninstaller performs the equivalent HTTP call
+(`POST /api/client/action`), falling back to the same cached verifier when the
+server is unreachable, and is handled outside the agent.
 `unlock:accident` stores a local unlock (until the next scheduled lock start),
 syncs it with `unlock:accident`, and clears it when the server confirms the
 device is locked again. Teacher messages are persisted (50 maximum), deduplicated
@@ -181,7 +194,8 @@ node tests/server_config_test.js # connection.set-server + bootstrap/state: igno
                                  # while address sets overlap, clear on server switch
 node tests/multi_server_test.js  # ordered serverUrls fallback: dead -> A -> B, back to A
 node tests/unlock_verify_test.js # unlock.verify: read-only server round-trip, timeout,
-                                 # disconnect and offline errors, no lock/unlock side effects
+                                 # disconnect, cached-verifier offline verify/unlock/exit,
+                                 # no lock/unlock side effects
 node tests/exit_confirm_test.js # security.confirm action:authorize round-trip, wrong
                                 # password rejection, cancel, exit while locked
 node tests/web_monitor_test.js # seeded browser history -> web:report; allowed and

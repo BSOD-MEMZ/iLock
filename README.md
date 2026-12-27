@@ -44,7 +44,7 @@
 | 管理端安装 | `server/scripts/pack.ps1` 生成 `iLockServerSetup.exe`（Inno Setup）：安装向导允许选择安装目录、阅读并同意 EULA、选择桌面快捷方式，内置便携 Python 与 iLock 服务端，注册 LocalSystem 的 `iLockServer` 开机自启服务，创建开始菜单「iLock 管理面板」快捷方式（`http://127.0.0.1:8000/`），并放行 TCP 8000 / UDP 47800 防火墙端口 |
 | 版本更新（OTA） | 完全静默、默认启用：管理面板没有任何更新入口，也不会出现更新相关通知。服务端按检查间隔自动验签、下载并校验签名清单中的服务端/学生端包；`iLockServerLauncher.exe` 负责版本目录的自动切换、健康检查与失败回滚，学生在未锁定且无设置/消息窗口时由静默更新器切换版本，新版本连不回服务器会自动回滚。学生端包只通过服务端局域网地址分发，不直接访问 Netlify |
 | 远程卸载 | 管理端可在设备侧栏、设备详情或批量栏对在线学生机执行「卸载学生端」。按机器安装的客户端由 LocalSystem 的 `iLockService` 验证服务器一次性授权后清理并调用 Inno 卸载器；按用户安装的客户端由代理启动当前用户清理器。程序、服务、开机启动、快捷方式、卸载项与本机数据都会被清理，离线设备不会执行 |
-| 退出与卸载保护 | 学生右键托盘「退出 iLock」或从控制面板卸载时，必须输入当前锁屏密码；即使密码正确并执行了操作，管理员仍会收到不可忽略的 `client_exit` / `client_uninstall` 通知（实时 toast、未读徽标、通知中心，页面隐藏时还尝试系统桌面通知） |
+| 退出与卸载保护 | 学生右键托盘「退出 iLock」或从控制面板卸载时，必须输入当前锁屏密码；在线校验通过后服务端写入不可忽略的 `client_exit` / `client_uninstall` 通知（实时 toast、未读徽标、通知中心，页面隐藏时还尝试系统桌面通知）。离线时，已缓存服务端离线校验器的设备可用当前解锁密码本地校验（不产生服务端通知）；从未同步过校验器的已纳管设备离线时不予放行 |
 | 首次使用向导 | 管理端首次登录自动打开全屏使用向导（之后可从右上角用户菜单「使用向导」重看）；欢迎页沿用 PixelMusic 的 Compose SetupScreen 布局语言（标题/测试版胶囊、双层动态正弦波和随步骤形变旋转的扩展 FAB 底栏），插画为 iLock 原创的「教师控制台锁定学生机」矢量场景；向导含「导入用户数据」页（对照 PixelMusic 的备份恢复页），之后用逐步卡片教老师安装学生端、设置解锁密码、新建计划和日常使用 |
 | 用户数据备份 | 「系统设置 → 用户数据」可导出/导入全量 JSON（v2）：管理员账号与密码哈希、学生解锁密码哈希、学生机（含 IP/本机 IP、machineId、密钥哈希、禁用与覆盖状态）、锁屏计划、消息与投递状态、通知历史、网站警报规则、系统设置和全局壁纸；迁移到新电脑后导入即可继续使用，登录会话不会导出 |
 | 原生学生端 | `iLockAgent.exe` 是唯一常驻进程：原生 C++17，无 GUI，负责托盘、WebSocket、离线计划与锁屏状态、设置同步、屏幕采集，以及按需启动/销毁 Electron UI；`iLockClient.exe` 仅在需要窗口时运行 |
@@ -187,11 +187,11 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 3. 停止正在运行的 `iLockAgent`/`iLockClient` 并覆盖程序文件，保留 `state.json`、`bootstrap.json` 与设备身份；清理旧脚本安装写入的启动项和卸载项。
 4. 安装完成后启动 `iLockAgent.exe`；`/VERYSILENT` 静默安装不立即启动，下次登录由开机启动项拉起。
 5. 代理优先使用安装器写入的服务器 IP；留空时先直接探测当前部署的固定地址 `10.0.68.207`，再通过局域网 UDP 47800 发现服务端，用 `/api/health` 的实例 ID 校验后保存地址并自动登记。安装密钥不再需要；教师机防火墙需允许 UDP 47800。服务端换 IP 后（同一份数据、同一实例 ID）学生机会重新发现。
-6. 从「设置 → 应用」卸载时，卸载器调用 `uninstall.ps1 -GateOnly` 验证当前锁屏密码并经 `POST /api/client/action` 记录 `client_uninstall` 通知，通过后才删除文件、快捷方式、开机启动项和卸载项；取消或验证失败会中止卸载。
+6. 从「设置 → 应用」卸载时，卸载器调用 `uninstall.ps1 -GateOnly` 验证当前锁屏密码：在线时经 `POST /api/client/action` 记录 `client_uninstall` 通知；服务器不可达时改用本机缓存的离线校验器（不产生服务端通知）。通过后才删除文件、快捷方式、开机启动项和卸载项；取消或验证失败会中止卸载。
 
 没有管理员权限的机器可用旧的 `install.ps1` / `install.cmd`（管理面板「脚本安装」中仍提供）。它们**全程无交互**：自动下载并解压安装包、把当前访问地址（脚本生成的 `serverUrls` 列表）写入 `bootstrap.json`、创建开机启动/快捷方式/卸载项并启动代理；机器名称直接使用 Windows 计算机名，不单独询问。`/CURRENTUSER` 与旧脚本的当前用户模式都只对当前 Windows 账户生效。
 
-不需要安装密钥或人工审核：学生机安装并连接服务器后会自动登记加入集控；之后使用设备密钥重连。管理员可在设备列表中禁用或删除设备；禁用设备无法重新加入。托盘「退出 iLock」同样会打开密码确认窗口；密码正确时服务端会写入 `client_exit` 通知，学生机随即退出（锁定状态下也可以，只要密码正确）。卸载时的密码校验通过 `POST /api/client/action` 使用本机 `state.json` 中的设备凭据完成，不依赖代理正在运行。
+不需要安装密钥或人工审核：学生机安装并连接服务器后会自动登记加入集控；之后使用设备密钥重连。管理员可在设备列表中禁用或删除设备；禁用设备无法重新加入。托盘「退出 iLock」同样会打开密码确认窗口；在线时服务端校验并写入 `client_exit` 通知，离线时使用缓存的离线校验器校验；通过后学生机随即退出（锁定状态下也可以，只要密码正确）。卸载时的密码校验通过 `POST /api/client/action` 使用本机 `state.json` 中的设备凭据完成；服务器不可达时改用离线校验器，两者都不依赖代理正在运行。
 
 ### 5. 使用
 
@@ -201,12 +201,12 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 4. 在「网站警报」里粘贴域名列表（每行一个，可直接贴网址，自动规范化）；保存后立即推送给在线学生机。
 5. 在「设备监控」中点击学生机卡片：右侧出现实时画面与设备属性；顶部工具栏可以全选、
    批量锁定/解锁/关机/重启、发送消息。
-6. 通知中心（铃铛 / 「通知中心」标签）集中展示掉线、解锁、网站警报、学生退出程序、学生卸载程序等事件。学生用正确锁屏密码退出或卸载时也会产生带 `notify` 的事件；面板打开时会立即弹出 toast，未读徽标和通知中心会保留记录。
+6. 通知中心（铃铛 / 「通知中心」标签）集中展示掉线、解锁、网站警报、学生退出程序、学生卸载程序等事件。学生在线用正确锁屏密码退出或卸载时也会产生带 `notify` 的事件；离线校验不会产生服务端事件。面板打开时会立即弹出 toast，未读徽标和通知中心会保留记录。
 7. 学生端：锁定后打开锁屏底部「输入密码解锁」，进入 LineageOS 风格 PIN 键盘（只接受数字）；密码错误会抖动并清空形变点。若管理员未开启密码解锁，底部入口变为「请求解锁」，可直接向管理员发送申请（PIN 界面里的原紧急呼叫按钮同样为「请求解锁」）；
    锁定时仍可点击锁屏状态栏（默认右上，可在设置中停靠右下）的设置按钮、系统托盘图标或开始菜单「iLock 学生端」快捷方式打开设置；
    未锁定时同样可从托盘/开始菜单打开。每次进入设置的「连接」页都需要先输入锁屏密码验证，离开该页后重新上锁。
-   （“置顶显示”“保持焦点”等开关就在设置里，学生可以自行调整。应用启动与快捷关机/重启在锁定状态下仍不可用。托盘「退出 iLock」始终可点，但需要输入当前锁屏密码；成功后学生端退出，管理员收到通知。）
-8. 学生从「设置 → 应用」卸载 iLock 学生端时，会先弹出锁屏密码窗口；验证通过后服务器记录一条通知，再移除客户端。若学生端未连接过服务器、设备凭据缺失、设备被禁用或服务器不可达，则无法通过该卸载项完成卸载（这是有意的保护行为，需先恢复连接/设备状态）。
+   （“置顶显示”“保持焦点”等开关就在设置里，学生可以自行调整。应用启动与快捷关机/重启在锁定状态下仍不可用。托盘「退出 iLock」始终可点，已纳管设备需要输入当前锁屏密码；在线成功退出时管理员收到通知，离线时需本机已有缓存的离线校验器才可验证，且不产生服务端通知。）
+8. 学生从「设置 → 应用」卸载 iLock 学生端时，会先弹出锁屏密码窗口；在线时由服务器校验并记录一条通知，服务器不可达时使用本机缓存的离线校验器校验（不记录服务端通知），通过后再移除客户端。尚未纳管的新安装可直接卸载；已纳管设备若既没有缓存的离线校验器、又无法由服务器完成校验（服务器不可达、设备被禁用或凭据无效），则无法通过该卸载项完成卸载（这是有意的保护行为，需先恢复连接/设备状态）。
 
 ### 6. 远程卸载学生端
 
@@ -228,7 +228,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
   - 离线判定时间（秒，默认 25，可设 20~300；不得短于学生端心跳口径，否则会把正常在线的学生机误判为离线）
   - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度（默认 480，最高 640）与 JPEG 质量（默认 42，最高 50）；学生端还会强制把每帧缩放到高度不超过 500px 再发送
   - 学生端连接地址（留空自动选择服务端的主局域网地址）
-- 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`policy.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。`state.json` 里的 `lastScheduleCache` 保存离线计划、`messageCache` 保存最近 50 条老师消息；`policy.json` 缓存最近一次服务端下发的全局壁纸/个性化策略，供离线启动时回退使用；`wallpapers/global-<version>.*` 是下载后的全局壁纸。
+- 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`policy.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。`state.json` 里的 `lastScheduleCache` 保存离线计划、`messageCache` 保存最近 50 条老师消息，`offlineUnlock` 保存服务端下发的离线校验器（DPAPI 加密，只有成功连接服务器并收到配置后才会写入）；`policy.json` 缓存最近一次服务端下发的全局壁纸/个性化策略，供离线启动时回退使用；`wallpapers/global-<version>.*` 是下载后的全局壁纸。
 - 全局壁纸文件保存在服务端 `server/data/global-wallpaper.*`，公开下载地址为 `/api/global-wallpaper`；管理员在「系统设置 → 锁屏与个性化」上传/移除。
 
 ## 设计说明
@@ -237,11 +237,11 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 
 - **唯一常驻进程**：`iLockAgent.exe`（`client/agent/`，C++17、无可见窗口、静态链接运行库）负责托盘、WebSocket 连接与重连、离线计划计算、锁屏状态、预置配置/偏好同步、屏幕采集、解锁请求、远程关机/重启和界面进程生命周期。它只依赖 Windows 系统 DLL，不再依赖 Electron 或 Node。
 - **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。
-- **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；「退出 iLock」不再直接退出，而是让 Electron 弹出锁屏密码确认窗口，代理把密码经 `action:authorize` 发给服务端校验并记录 `client_exit` 通知后才退出（锁屏状态下也可用正确密码退出）。第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
+- **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；「退出 iLock」不再直接退出，而是让 Electron 弹出锁屏密码确认窗口：在线时代理把密码经 `action:authorize` 发给服务端校验并记录 `client_exit` 通知后才退出，离线时改用 `state.json` 中 DPAPI 保护的离线校验器校验（锁屏状态下也可用正确密码退出）。第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
 - **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录，再从同一份 payload 生成 Inno Setup 单文件安装器 `iLockSetup.exe`，同时发布 zip 与安装器。安装器会停止/替换两个进程并清理旧版启动项和卸载项；支持 Authenticode 签名（见「构建学生端安装包」）。
 - **身份与网络地址**：服务端首次登记时为每台学生机生成唯一 `deviceId` 和 `deviceSecret`（保存在 `state.json`），另在 `device.json` 中保存稳定的 `machineId`。**IP 不是身份的一部分**：学生机 IP 变化后重连仍按 `deviceId`/`deviceSecret` 识别为同一台设备，只更新 IP 字段；凭据失效时服务端按 `machineId` 复用原记录并轮换密钥。代理在 `hello` 中上报所有活动适配器的本机 IPv4（`ips`），网络接口变化时再发送 `ips` 更新；服务端存库并在设备属性中显示“本机 IP”。`bootstrap.json`/`state.json` 支持有序的 `serverUrls` 列表；没有可用地址或断线时，代理还会向局域网广播发现请求（UDP 47800），用 `/api/health` 返回的服务器实例 ID 校验后自动更新地址，因此同一服务端换 IP 后无需重装。多个地址应指向同一台服务端，新增/移除同一服务端的地址不会清除设备凭据，切换到完全不同的地址集合才会重新登记。
 - **包与 UI 通信**：`iLockClient.exe` 始终通过固定管道连接；初次连接发送 `ui-hello`，代理按 `info → conn → lock → config → prefs → messages → toasts` 顺序发送快照，再发送排队的 `open lock / settings / message / exit-confirm` 命令。UI 的 `prefs.set` 会写回代理，托盘开关与设置窗口共享同一份状态；设置窗口的「连接」页通过 `connection.set-server` 更新代理的服务器地址列表并立即重连。退出确认窗口会把 `confirm` 状态并入 `windows` 报告，确保确认期间 UI 不会被误判为“无窗口”而退出。
-- **离线与重连**：学生端离线时使用 `lastScheduleCache` 继续按时锁屏，并使用 `messageCache` 展示最近的老师消息；服务端为每台设备记录消息投递队列，离线（或发送后未确认）的消息在重连 `welcome` 之后立即补发。代理注册网络接口变化通知，网络恢复时跳过重连退避立即连接，并同步上报最新的本机 IP 列表；`welcome/config` 中的最新计划与策略随即生效。
+- **离线与重连**：学生端离线时使用 `lastScheduleCache` 继续按时锁屏，并使用 `messageCache` 展示最近的老师消息；已纳管的设备只有在本机缓存了服务端下发的 `offlineUnlock` 后，才能离线用当前解锁密码完成解锁、设置页连接校验、托盘退出和本地卸载。服务端为每台设备记录消息投递队列，离线（或发送后未确认）的消息在重连 `welcome` 之后立即补发。代理注册网络接口变化通知，网络恢复时跳过重连退避立即连接，并同步上报最新的本机 IP 列表；应答服务端 ping 的 heartbeat 会携带离线校验器的 salt，与服务端当前解锁密码不一致时重新推送 `config` 刷新该缓存；`welcome/config` 中的最新计划与策略随即生效。
 - **系统 Toast 捕获**：旧版常驻 Electron 里的「读取 Windows 通知数据库展示系统 Toast」没有搬进 C++ 代理，而是留在按需启动的 Electron UI 进程：每次锁屏/设置窗口启动时只读打开 `wpndatabase.db`（必要时读取 db/WAL/SHM 的私有快照），把当前通知中心里仍有效的 Toast 展示在锁屏上，并每 5 秒轮询；代理无需运行该后台能力。旧版 Electron 的「浏览器历史 / DNS 缓存 / 前台窗口网站警报」仍**未迁移**，网页警报服务端规则与接口保留。详见「已知限制」。
 
 ### 界面设计
@@ -285,10 +285,12 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 
 ### 退出与卸载保护
 
-- 托盘「退出 iLock」始终可点（包括锁定状态）。代理通过 `open target=exit-confirm` 让 Electron 打开独立的密码确认窗口；窗口通过 `security.confirm` RPC 把 `action:authorize {action:"exit", password}` 转发给服务端。服务端用与学生解锁相同、按设备计数的密码校验和限速规则；**密码正确时也会**写入 `client_exit`（warning，`notify=true`）事件，然后代理才在约 350ms 后退出。
-- 「设置 → 应用」的卸载项由 Inno 卸载器提供。卸载器在删除文件前运行安装时写入的 `uninstall.ps1 -GateOnly`：它先显示一个置顶的 WPF 密码窗口（Windows PowerShell 5.1 兼容），用 `state.json` 中的 `deviceId`/`deviceSecret` 调用 `POST /api/client/action`（`action:"uninstall"`）。密码正确时服务端写入 `client_uninstall`（danger，`notify=true`）事件，脚本返回 0；取消或校验失败会中止卸载。通过后卸载器停止两个 iLock 进程、停止卸载服务，删除快捷方式、开机启动项、卸载项、安装目录以及 `%APPDATA%\iLockClient` / `%LOCALAPPDATA%\iLockClient`。旧脚本安装的客户端仍运行同一脚本的完整卸载模式。
+- 托盘「退出 iLock」始终可点（包括锁定状态）。已纳管设备会通过 `open target=exit-confirm` 让 Electron 打开独立的密码确认窗口；从未连接过服务器的设备尚未纳管，可直接退出。
+- 在线时，窗口通过 `security.confirm` RPC 把 `action:authorize {action:"exit", password}` 转发给服务端；服务端用与学生解锁相同、按设备计数的密码校验和限速规则，**密码正确时也会**写入 `client_exit`（warning，`notify=true`）事件，然后代理才在约 350ms 后退出。
+- 离线时，代理改用 `state.json` 中受 DPAPI 保护的 `offlineUnlock` 校验当前解锁密码，通过后直接退出，不产生 `client_exit` 事件；没有该缓存的已纳管设备会被拒绝。
+- 「设置 → 应用」的卸载项由 Inno 卸载器提供。卸载器在删除文件前运行安装时写入的 `uninstall.ps1 -GateOnly`：它先显示一个置顶的 WPF 密码窗口（Windows PowerShell 5.1 兼容）。在线时用 `state.json` 中的 `deviceId`/`deviceSecret` 调用 `POST /api/client/action`（`action:"uninstall"`），密码正确时服务端写入 `client_uninstall`（danger，`notify=true`）事件；服务器不可达时，脚本改用本机缓存的 `offlineUnlock` 校验当前解锁密码，通过后继续卸载但不产生服务端通知。取消、校验失败或没有可用离线校验器时会中止卸载。通过后卸载器停止两个 iLock 进程、停止卸载服务，删除快捷方式、开机启动项、卸载项、安装目录以及 `%APPDATA%\iLockClient` / `%LOCALAPPDATA%\iLockClient`。旧脚本安装的客户端仍运行同一脚本的完整卸载模式。
 - 管理端远程卸载走另一条授权路径：服务器通过设备 WebSocket 下发一次性随机令牌，把设备标记为预期离线；按机器安装时 `iLockService` 先校验调用方镜像，再通过 `POST /api/client/uninstall/authorize` 校验令牌和设备凭据。只有通过校验后，SYSTEM 权限的卸载器才会跳过密码窗口并执行卸载；普通用户直接运行卸载器仍会看到密码窗口。按用户安装则由代理启动的临时清理器完成，不经过系统服务。
-- 两个通道共用服务端 `Runtime.authorize_device_action()`，密码错误/禁用设备/未知操作都不会产生“已退出/已卸载”的通知；离线、尚未注册、设备被禁用或设备凭据缺失时无法完成密码校验，因此会阻止退出/卸载。管理面板为两种事件提供实时 toast、未读角标、通知中心记录，并在页面失焦/隐藏时尝试浏览器系统通知。
+- 在线密码校验通过服务端 `Runtime.authorize_device_action()`（退出与设置页通道）和 `POST /api/client/action`（卸载器）进行；密码错误、设备被禁用或凭据无效时，服务端不会产生“已退出/已卸载”的通知，也不会退回离线校验。离线时，托盘退出、设置页连接校验和本地卸载使用同一份 DPAPI 保护的 `offlineUnlock` 在本地校验，不产生服务端通知；没有该缓存的已纳管设备无法完成离线退出/卸载。管理面板的 `client_exit` / `client_uninstall` 实时 toast、未读角标、通知中心记录和页面失焦/隐藏时的浏览器桌面通知只对在线成功事件产生。
 
 ### 用户数据备份与迁移
 
@@ -365,7 +367,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 - **状态栏与音量**：天气、音量、Wi-Fi、设置的状态栏图标整组停靠右上或右下；点击音量图标或媒体卡片「这台电脑」胶囊打开 LineageOS 音量卡片，拖动设备音量条调整 Windows 主输出。
 - **锁屏行为**：置顶显示、尽量保持焦点、解锁状态、快捷关机/重启。
 - **运行状态**：连接与设备信息、最近老师消息与系统通知。
-- **连接**：可手动填写一个或多个服务器地址（每行一个，按顺序逐个尝试；例如直接启动打包目录、临时切换服务端）。每次进入「连接」页都必须先输入锁屏密码，由服务端只读校验（不会解锁设备或产生事件）；离开该页后验证失效，未配置服务器地址时可直接设置。代理通过 `connection.set-server` 立即按新地址列表重连，并把 `serverUrl`/`serverUrls` 写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）；正常安装由安装器通过自动发现获得地址，旧脚本则写入 `bootstrap.json`。设置窗口不再提供「应用」页。
+- **连接**：可手动填写一个或多个服务器地址（每行一个，按顺序逐个尝试；例如直接启动打包目录、临时切换服务端）。每次进入「连接」页都必须先输入锁屏密码；在线时由服务端只读校验，离线时使用本机缓存的离线校验器校验（都不会解锁设备或产生事件）；离开该页后验证失效，未配置服务器地址时可直接设置。代理通过 `connection.set-server` 立即按新地址列表重连，并把 `serverUrl`/`serverUrls` 写入 `state.json`（安装目录有 `bootstrap.json` 时也会尽力同步）；正常安装由安装器通过自动发现获得地址，旧脚本则写入 `bootstrap.json`。设置窗口不再提供「应用」页。
 
 ## 测试
 
@@ -531,7 +533,7 @@ Ed25519 签名 Base64 放在 `signature`。清单结构见 [docs/ota.md](docs/ot
 - 自动应用服务端更新会重启服务端并短暂断开所有学生机连接；OTA 静默运行、没有界面开关，如需人工介入可用 `PUT /api/ota/config` 关闭 `autoApply` 后走下载/暂存/应用的运维 API。
 - 学生端静默更新的健康检查依赖新版本在 90 秒内连回服务端；服务器不可达时更新会回滚并在下一版推出前不再自动尝试同一版本。按用户安装且没有 `iLockService` 的客户端只能更新当前用户可写的安装目录。
 - 管理端安装包内置 `server/.venv` 的 site-packages 与基础 Python 运行时，体积较大；未配置 `ILOCK_SIGN_THUMBPRINT` 时 `iLockServerSetup.exe` 与 `iLockServerLauncher.exe` 未做 Authenticode 签名。
-- 托盘退出和卸载的锁屏密码校验依赖学生机与服务端的连接以及本机 `state.json` 中的有效设备凭据。服务器不可达、设备尚未连接过服务器、设备被禁用或凭据缺失时，界面不会允许完成退出/卸载（以避免绕过验证）；离线设备仍按缓存计划继续锁屏。
+- 离线密码校验（解锁、设置页连接校验、托盘退出、本地卸载）使用 `state.json` 中受 DPAPI 保护的 `offlineUnlock`。该缓存只在成功收到服务端 `welcome`/`config` 后写入；从旧版本升级后尚未重新连接过服务器的已纳管设备没有这份缓存，离线时无法完成这些操作，需要先连接服务器。在线校验被服务端拒绝（密码错误、设备被禁用等）时不会退回离线校验；离线校验不会产生 `client_exit` / `client_uninstall` 服务端通知。从未连接过服务器的设备尚未纳管，可直接退出/卸载。
 - 管理端首次使用向导记录在浏览器 `localStorage`，换浏览器/清空站点数据后会再次自动显示。
 - 服务端默认使用 HTTP（没有内置 TLS）；跨不可信网络请加反向代理。
 - 远程关机/重启依赖 `shutdown.exe`，需要运行学生端的 Windows 用户有权限；执行后学生机断线，

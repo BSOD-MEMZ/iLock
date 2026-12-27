@@ -54,6 +54,15 @@ personalization editing in the UI. `lock.serverConfigSynced` is `false` until th
 agent has received a server `welcome`/`config` message; the UI keeps its persisted
 policy cache in that case (useful when the agent starts offline).
 
+The server's `welcome`/`config` also carries `offlineUnlock` when a lock-screen
+password is configured: `{iterations, salt, digest}`. The agent stores it
+DPAPI-protected in `state.json` as `offlineUnlock` and keeps it out of UI
+snapshots; while that cache exists, `config.unlockEnabled` remains true so the
+lock screen can still offer password unlock offline. The heartbeat sent in reply
+to the server's periodic ping includes the cached salt as `offlineSalt`; when it
+differs from the server's current password, the server re-sends `config` so the
+agent can refresh the cache.
+
 Commands:
 
 ```json
@@ -98,7 +107,7 @@ itself; the agent may also terminate a UI process that did not exit after
 | --- | --- | --- |
 | `unlock.attempt` | `{password}` | `{ok, error?, unlockUntil?}` |
 | `unlock.verify` | `{password}` | `{ok, error?}` — read-only check for the settings Connection tab |
-| `security.confirm` | `{action:"exit", password}` | `{ok, error?}` — validates the current lock-screen password with the server, records the admin-notify `client_exit` event, and makes the agent exit (even while locked) after returning the reply |
+| `security.confirm` | `{action:"exit", password}` | `{ok, error?}` — validates the current lock-screen password (server when online, cached `offlineUnlock` when offline; the admin-notify `client_exit` event is recorded only online) and makes the agent exit (even while locked) after returning the reply |
 | `security.cancel` | `{action:"exit"}` | `{ok, error?}` — clears the pending exit-confirm prompt; rejected while a `security.confirm` request is in flight |
 | `unlock.request` | `{reason?}` | `{ok, error?, message?}` |
 | `unlock.accident` | `{}` | `{ok}` |
@@ -116,10 +125,12 @@ itself; the agent may also terminate a UI process that did not exit after
 | `system.restart` | `{}` | `{ok, error?}` |
 
 `unlock.attempt` waits for the server's `unlock:result` for that request (8 s
-timeout). On success the agent immediately treats the device as unlocked and
-pushes a `lock` event. `unlock.request` maps to the server's `unlock:request`.
-All server credentials and protocol logic stay in the agent; the UI never opens a
-WebSocket.
+timeout) while connected. On success the agent immediately treats the device as
+unlocked and pushes a `lock` event. While disconnected it verifies the cached
+`offlineUnlock` locally; a correct password creates a temporary local unlock
+(`offlinePasswordUntil`) and returns `unlockUntil`. `unlock.request` maps to the
+server's `unlock:request`. All server credentials and protocol logic stay in the
+agent; the UI never opens a WebSocket.
 
 `unlock.verify` is the read-only variant used by the settings Connection tab
 before it reveals any connection settings. The agent sends
@@ -127,28 +138,41 @@ before it reveals any connection settings. The agent sends
 `{"type":"unlock:verify:result","requestId":"…","ok":true}` or
 `{"ok":false,"error":"…"}`. It returns `{ok:true}` or `{ok:false, error}` and
 never changes lock state, local unlock, overrides, events or admin
-notifications. Failures are `"无法连接服务器，请稍后再试"` when offline,
-`"服务器响应超时"` after 8 s, `"连接已断开，请稍后再试"` when the link drops while
-pending, `"正在验证中，请稍候"` for a concurrent call, or the server's error
-text (for example `"密码不正确"`, `"管理员尚未设置学生解锁密码"`).
+notifications. While disconnected it uses the cached `offlineUnlock` instead of
+the server. Failures are `"密码不正确"` or `"尝试过于频繁，请稍后再试"` from the
+local verifier; `"无法连接服务器，请稍后再试"` when an offline managed device has
+no cached verifier; `"服务器响应超时"` after 8 s; `"连接已断开，请稍后再试"` when
+the link drops while pending; `"正在验证中，请稍候"` for a concurrent call; or the
+server's error text (for example `"密码不正确"`, `"管理员尚未设置学生解锁密码"`).
 
 ### High-risk action confirmation
 
 Tray exit never quits the agent directly. The tray callback calls
 `OpenExitConfirm`, which keeps the UI alive and sends
-`{"type":"open","target":"exit-confirm"}`. The Electron confirmation window calls
-`security.confirm`; the agent forwards
+`{"type":"open","target":"exit-confirm"}`. A device that has never connected to a
+server is treated as unmanaged and quits without a password prompt. Otherwise the
+Electron confirmation window calls `security.confirm`.
+
+When connected, the agent forwards
 `{"type":"action:authorize","requestId":"…","action":"exit","password":"…"}`
 to the server (8 s timeout). The server validates the password with the same
 throttle as unlocking and **always** records a `client_exit` (warning,
 `notify=true`) event on success. Only after the server replies `ok:true` does the
 agent return the RPC success and set a short exit timer; a rejection is passed
-back as `{ok:false,error}` and the window stays open. `security.cancel` clears the
+back as `{ok:false,error}` and the window stays open.
+
+When offline, the agent verifies the password against the DPAPI-protected
+`offlineUnlock` in `state.json` (shared failure throttle, 8 failures per minute).
+A successful offline exit returns the RPC success and exits after the same short
+timer without contacting the server or recording a `client_exit` event. A managed
+device without a cached verifier is rejected. `security.cancel` clears the
 prompt.
 
 The uninstaller uses `POST /api/client/action` with the local `deviceId` /
 `deviceSecret` instead of this WebSocket path, but shares the same server-side
-password check and `client_uninstall` (danger, `notify=true`) event.
+password check and `client_uninstall` (danger, `notify=true`) event. When every
+server address is unreachable, it falls back to the same cached `offlineUnlock`
+verifier and proceeds without a server notification.
 
 ## Tray menu
 
@@ -159,9 +183,10 @@ password check and `client_uninstall` (danger, `notify=true`) event.
 - separator
 - **退出 iLock** (always clickable) → ensure UI, send `open exit-confirm`; the UI
   collects the current lock-screen password and calls `security.confirm`. Once
-  the server accepts it the agent sends `quit`, stops the network and exits even
-  if the device is locked. Cancelling the dialog or a wrong password does not
-  exit.
+  the password is accepted (by the server when connected, or by the cached
+  `offlineUnlock` when offline) the agent sends `quit`, stops the network and
+  exits even if the device is locked. Cancelling the dialog or a wrong password
+  does not exit; a device that has never connected exits without asking.
 
 Left-click the tray icon opens settings. A second agent instance signals the first
 one to open settings and exits. The agent itself has no window.
@@ -270,8 +295,9 @@ The server clears the expected-offline state and records `command_failed`.
 
 - `state.json`: preserve and update `serverUrl` (primary), `serverUrls` (ordered
   fallback list), `serverId` (instance id of the server that issued the device
-  credentials), `deviceId`, `deviceSecret`, `deviceName`,
-  `lastScheduleCache`, `messageCache`, `localUnlock` — keep unknown keys when
+  credentials), `deviceId`, `deviceSecret`, `deviceName`, `everConnected`,
+  `lastScheduleCache`, `messageCache`, `localUnlock`, `offlineUnlock`
+  (DPAPI-protected verifier), `offlinePasswordUntil` — keep unknown keys when
   rewriting. A legacy `enrollmentKey` is ignored and removed on startup; a
   changed `serverUrls` set with no address in common with the old set clears
   `deviceId`/`deviceSecret` and `serverId`.

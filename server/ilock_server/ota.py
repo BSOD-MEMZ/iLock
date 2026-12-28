@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import http.client
 import ipaddress
 import json
 import logging
@@ -25,6 +26,7 @@ import re
 import shutil
 import ssl
 import stat
+import time
 import uuid
 import urllib.error
 import urllib.request
@@ -47,6 +49,14 @@ MAX_ARTIFACT_BYTES = 512 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 5000
 MAX_EXTRACTED_BYTES = 1024 * 1024 * 1024
 MAX_ARTIFACT_PARTS = 32
+# A release can be much larger than one HTTP response on a slow link. Fetch
+# large artifacts in bounded byte ranges so an interrupted connection only
+# loses the unread tail of one small request. Product updates are expected to
+# keep making progress across OTA intervals.
+DOWNLOAD_CHUNK_BYTES = 512 * 1024
+DOWNLOAD_READ_BYTES = 64 * 1024
+DOWNLOAD_MAX_RETRIES = 4
+DOWNLOAD_RETRY_DELAY = 0.25
 DEFAULT_CHANNEL = "stable"
 DEFAULT_INTERVAL_MINUTES = 10
 VERSION_RE = re.compile(r"^\d+(?:\.\d+){0,3}$")
@@ -455,49 +465,215 @@ def fetch_manifest(url: str, etag: str = "", timeout: float = 15.0) -> dict[str,
         raise OtaError("manifest_unreachable", "无法连接更新清单地址", 502) from exc
 
 
-def _download_artifact(url: str, destination: Path, sha256: str, size: int, timeout: float = 60.0) -> None:
-    """Stream one artifact into a temporary file, verify it and replace atomically."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    part = destination.with_name(destination.name + ".part")
-    digest = hashlib.sha256()
-    received = 0
+class _RangeUnsupported(Exception):
+    """The artifact host did not honour a Range request."""
+
+
+def _is_retryable_download_error(exc: BaseException) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in (408, 429) or 500 <= exc.code < 600
+    return isinstance(
+        exc,
+        (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            TimeoutError,
+            ConnectionError,
+            ssl.SSLError,
+        ),
+    )
+
+
+def _unlink_file(path: Path) -> None:
     try:
-        with _open_url(url, timeout) as response:
-            declared = response.headers.get("Content-Length")
-            if declared and declared.isdigit() and int(declared) != size:
-                raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
-            with open(part, "wb") as output:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    received += len(chunk)
-                    if received > size:
-                        raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
-                    digest.update(chunk)
-                    output.write(chunk)
-        if received != size:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while True:
+            block = source.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _file_matches(path: Path, size: int, sha256: str) -> bool:
+    try:
+        return (
+            path.is_file()
+            and path.stat().st_size == size
+            and safe_compare(_file_sha256(path), sha256.lower())
+        )
+    except OSError:
+        return False
+
+
+def _download_full_artifact(url: str, partial: Path, size: int, timeout: float) -> None:
+    """Download the whole response once. Used for small artifacts and as a fallback."""
+    with _open_url(url, timeout) as response:
+        status = getattr(response, "status", 200)
+        if status != 200:
+            raise OtaError("artifact_http_error", f"下载更新文件失败（HTTP {status}）", 502)
+        declared = response.headers.get("Content-Length")
+        if declared and declared.isdigit() and int(declared) != size:
             raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
-        if not safe_compare(digest.hexdigest(), sha256.lower()):
+        received = 0
+        with open(partial, "wb") as output:
+            while True:
+                block = response.read(DOWNLOAD_READ_BYTES)
+                if not block:
+                    break
+                received += len(block)
+                if received > size:
+                    raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+                output.write(block)
+    if received != size:
+        raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+
+
+def _download_range_artifact(
+    url: str,
+    partial: Path,
+    size: int,
+    timeout: float,
+    chunk_size: int,
+    max_retries: int,
+    retry_delay: float,
+) -> None:
+    """Fetch a large artifact in byte ranges, keeping already received bytes."""
+    retries = 0
+    while True:
+        try:
+            offset = partial.stat().st_size if partial.exists() else 0
+        except OSError:
+            offset = 0
+        if offset >= size:
+            return
+        end = min(offset + chunk_size, size) - 1
+        before = offset
+        error: BaseException | None = None
+        try:
+            with _open_url(
+                url, timeout,
+                {"Range": f"bytes={offset}-{end}", "Accept-Encoding": "identity"},
+            ) as response:
+                status = getattr(response, "status", None)
+                if status == 200:
+                    raise _RangeUnsupported()
+                if status != 206:
+                    raise OtaError("artifact_http_error", f"下载更新文件失败（HTTP {status}）", 502)
+                content_range = str(response.headers.get("Content-Range") or "").strip()
+                match = re.fullmatch(r"bytes\s+(\d+)-(\d+)/(\d+)", content_range, re.IGNORECASE)
+                if not match:
+                    raise OtaError("artifact_http_error", "服务器返回了无效的分段响应", 502)
+                range_start, range_end, total = (int(match.group(i)) for i in (1, 2, 3))
+                if range_start != offset or range_end > end or total != size or range_end < range_start:
+                    raise OtaError("artifact_http_error", "服务器返回了无效的分段响应", 502)
+                expected = range_end - offset + 1
+                declared = response.headers.get("Content-Length")
+                if declared and declared.isdigit() and int(declared) != expected:
+                    raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+                with open(partial, "ab") as output:
+                    remaining = expected
+                    while remaining > 0:
+                        block = response.read(min(DOWNLOAD_READ_BYTES, remaining))
+                        if not block:
+                            break
+                        output.write(block)
+                        remaining -= len(block)
+        except _RangeUnsupported:
+            raise
+        except urllib.error.HTTPError as exc:
+            if not _is_retryable_download_error(exc):
+                raise OtaError(
+                    "artifact_http_error", f"下载更新文件失败（HTTP {exc.code}）", 502,
+                ) from exc
+            error = exc
+        except OtaError:
+            raise
+        except Exception as exc:
+            if not _is_retryable_download_error(exc):
+                raise
+            error = exc
+        try:
+            after = partial.stat().st_size if partial.exists() else 0
+        except OSError:
+            after = 0
+        if after > before:
+            retries = 0
+            continue
+        retries += 1
+        if retries > max_retries:
+            raise OtaError("artifact_download_failed", "下载更新文件失败", 502) from error
+        if retry_delay:
+            time.sleep(retry_delay)
+
+
+def _download_artifact(url: str, destination: Path, sha256: str, size: int, timeout: float = 60.0) -> None:
+    """Download one artifact atomically, resuming large transfers with Range."""
+    expected = sha256.lower()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if _file_matches(destination, size, expected):
+        return
+    _unlink_file(destination)
+    partial = destination.with_name(f"{destination.name}.{expected[:16]}.part")
+    try:
+        if partial.exists() and partial.stat().st_size > size:
+            _unlink_file(partial)
+    except OSError:
+        pass
+
+    def download_full() -> None:
+        try:
+            _download_full_artifact(url, partial, size, timeout)
+        except urllib.error.HTTPError as exc:
+            raise OtaError("artifact_http_error", f"下载更新文件失败（HTTP {exc.code}）", 502) from exc
+        except OtaError:
+            raise
+        except Exception as exc:
+            raise OtaError("artifact_download_failed", "下载更新文件失败", 502) from exc
+
+    if size <= DOWNLOAD_CHUNK_BYTES:
+        try:
+            download_full()
+        except Exception:
+            _unlink_file(partial)
+            raise
+    else:
+        try:
+            _download_range_artifact(
+                url, partial, size, timeout, DOWNLOAD_CHUNK_BYTES,
+                DOWNLOAD_MAX_RETRIES, DOWNLOAD_RETRY_DELAY,
+            )
+        except _RangeUnsupported:
+            _unlink_file(partial)
+            try:
+                download_full()
+            except Exception:
+                _unlink_file(partial)
+                raise
+        except OtaError as exc:
+            if exc.code != "artifact_download_failed":
+                _unlink_file(partial)
+            raise
+        except Exception:
+            _unlink_file(partial)
+            raise
+    try:
+        if not partial.is_file() or partial.stat().st_size != size:
+            raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+        if not safe_compare(_file_sha256(partial), expected):
             raise OtaError("artifact_checksum_mismatch", "更新文件 SHA-256 校验失败", 502)
-        os.replace(part, destination)
+        os.replace(partial, destination)
     except OtaError:
-        try:
-            part.unlink(missing_ok=True)
-        except OSError:
-            pass
+        _unlink_file(partial)
         raise
-    except urllib.error.HTTPError as exc:
-        try:
-            part.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise OtaError("artifact_http_error", f"下载更新文件失败（HTTP {exc.code}）", 502) from exc
-    except Exception as exc:
-        try:
-            part.unlink(missing_ok=True)
-        except OSError:
-            pass
+    except OSError as exc:
         raise OtaError("artifact_download_failed", "下载更新文件失败", 502) from exc
 
 
@@ -509,10 +685,15 @@ def _download_parts_artifact(
     size: int,
     timeout: float = 60.0,
 ) -> None:
-    """Download same-origin chunks, verify each, and assemble the final ZIP."""
+    """Download same-origin chunks, verify each, and assemble the final ZIP.
+
+    Verified part files stay on disk until the final archive is installed, so a
+    retry after a network failure continues instead of starting from part one.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
     assembled = destination.with_name(destination.name + ".assemble")
     part_paths: list[Path] = []
+    completed = False
     try:
         digest = hashlib.sha256()
         received = 0
@@ -522,8 +703,8 @@ def _download_parts_artifact(
                 part_sha = str(part.get("sha256") or "").lower()
                 part_size = int(part.get("size") or 0)
                 part_path = destination.with_name(f"{destination.name}.part{index + 1}")
-                _download_artifact(part_url, part_path, part_sha, part_size, timeout=timeout)
                 part_paths.append(part_path)
+                _download_artifact(part_url, part_path, part_sha, part_size, timeout=timeout)
                 with open(part_path, "rb") as source:
                     while True:
                         chunk = source.read(1024 * 1024)
@@ -539,20 +720,16 @@ def _download_parts_artifact(
         if not safe_compare(digest.hexdigest(), sha256.lower()):
             raise OtaError("artifact_checksum_mismatch", "更新文件 SHA-256 校验失败", 502)
         os.replace(assembled, destination)
+        completed = True
     except OtaError:
         raise
     except Exception as exc:
         raise OtaError("artifact_download_failed", "下载更新文件失败", 502) from exc
     finally:
-        try:
-            assembled.unlink(missing_ok=True)
-        except OSError:
-            pass
-        for path in part_paths:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
+        _unlink_file(assembled)
+        if completed:
+            for path in part_paths:
+                _unlink_file(path)
 
 
 class OtaManager:

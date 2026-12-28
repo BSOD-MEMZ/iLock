@@ -17,6 +17,8 @@ import pytest
 
 from ilock_server.ota import (
     OtaError,
+    _download_artifact,
+    _download_parts_artifact,
     canonical_manifest_payload,
     ed25519_public_key,
     ed25519_sign,
@@ -85,10 +87,25 @@ def server_zip(version: str) -> bytes:
 
 
 class FakeNetlify:
-    def __init__(self, manifest: dict, artifacts: dict[str, bytes]):
+    def __init__(
+        self,
+        manifest: dict,
+        artifacts: dict[str, bytes],
+        *,
+        range_support: bool = False,
+        fail_paths: set[str] | None = None,
+        truncate_once: set[str] | None = None,
+        truncate_after: int = 0,
+    ):
         self.manifest = manifest
         self.artifacts = artifacts
         self.etag = '"ota-test-etag"'
+        self.range_support = range_support
+        self.fail_paths = set(fail_paths or ())
+        self.truncate_once = set(truncate_once or ())
+        self.truncate_after = truncate_after
+        self.requests: list[str] = []
+        self.range_requests: list[tuple[str, int, int]] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -106,16 +123,54 @@ class FakeNetlify:
                     self.end_headers()
                     self.wfile.write(body)
                     return
+                outer.requests.append(self.path)
                 body = outer.artifacts.get(self.path)
                 if body is None:
                     self.send_response(404)
                     self.end_headers()
                     return
+                truncate = self.path in outer.truncate_once
+                if truncate:
+                    outer.truncate_once.remove(self.path)
+                if self.path in outer.fail_paths and not truncate:
+                    self.send_response(503)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                range_header = self.headers.get("Range")
+                if outer.range_support and range_header:
+                    unit, _, spec = range_header.partition("=")
+                    start_text, sep, end_text = spec.partition("-")
+                    try:
+                        start = int(start_text) if start_text else 0
+                        end = int(end_text) if end_text else len(body) - 1
+                    except ValueError:
+                        start, end = -1, -1
+                    if unit.strip().lower() != "bytes" or not sep or start < 0 or start >= len(body) or end < start:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{len(body)}")
+                        self.end_headers()
+                        return
+                    end = min(end, len(body) - 1)
+                    chunk = body[start:end + 1]
+                    outer.range_requests.append((self.path, start, end))
+                    self.send_response(206)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(body)}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.end_headers()
+                    self.wfile.write(chunk[:outer.truncate_after] if truncate else chunk)
+                    if truncate:
+                        self.close_connection = True
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(body[:outer.truncate_after] if truncate else body)
+                if truncate:
+                    self.close_connection = True
 
             def log_message(self, *_args):
                 return
@@ -456,6 +511,109 @@ def test_split_client_artifact_is_verified_and_assembled(server):
         r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "client"})
         assert r.status_code == 502
         assert (server.tmp_path / "data" / "updates" / f"client-{version}.zip").read_bytes() == client_bytes
+    finally:
+        fake.close()
+
+
+def test_download_resumes_after_a_failed_attempt(tmp_path):
+    data = os.urandom(1024 * 1024 + 54321)
+    path = "/releases/client-9.9.9.zip"
+    fake = FakeNetlify(
+        {}, {path: data}, range_support=True,
+        fail_paths={path}, truncate_once={path}, truncate_after=100_000,
+    )
+    try:
+        destination = tmp_path / "client-9.9.9.zip"
+        digest = hashlib.sha256(data).hexdigest()
+        url = f"{fake.base_url}{path}"
+        with pytest.raises(OtaError):
+            _download_artifact(url, destination, digest, len(data))
+        assert not destination.exists()
+        partials = list(tmp_path.glob("client-9.9.9.zip.*.part"))
+        assert len(partials) == 1
+        assert partials[0].stat().st_size == 100_000
+        fake.fail_paths.clear()
+        fake.range_requests.clear()
+        _download_artifact(url, destination, digest, len(data))
+        assert destination.read_bytes() == data
+        assert not list(tmp_path.glob("*.part*"))
+        # The second attempt continues from the saved prefix instead of zero.
+        assert fake.range_requests
+        assert fake.range_requests[0][1] == 100_000
+    finally:
+        fake.close()
+
+
+def test_download_continues_after_a_truncated_range(tmp_path):
+    data = os.urandom(1024 * 1024 + 123)
+    path = "/releases/client-9.9.9.zip"
+    fake = FakeNetlify(
+        {}, {path: data}, range_support=True,
+        truncate_once={path}, truncate_after=100_000,
+    )
+    try:
+        destination = tmp_path / "client-9.9.9.zip"
+        _download_artifact(
+            f"{fake.base_url}{path}", destination,
+            hashlib.sha256(data).hexdigest(), len(data),
+        )
+        assert destination.read_bytes() == data
+        starts = [start for _path, start, _end in fake.range_requests]
+        assert starts[0] == 0
+        assert any(start > 0 for start in starts)
+    finally:
+        fake.close()
+
+
+def test_download_falls_back_when_range_is_ignored(tmp_path):
+    data = os.urandom(1024 * 1024 + 1)
+    path = "/releases/client-9.9.9.zip"
+    fake = FakeNetlify({}, {path: data}, range_support=False)
+    try:
+        destination = tmp_path / "client-9.9.9.zip"
+        _download_artifact(
+            f"{fake.base_url}{path}", destination,
+            hashlib.sha256(data).hexdigest(), len(data),
+        )
+        assert destination.read_bytes() == data
+        assert not list(tmp_path.glob("*.part*"))
+    finally:
+        fake.close()
+
+
+def test_completed_parts_survive_a_failed_download(tmp_path):
+    part1 = os.urandom(30_000)
+    part2 = os.urandom(50_000)
+    data = part1 + part2
+    part1_path = "/releases/client-9.9.9.zip.part1"
+    part2_path = "/releases/client-9.9.9.zip.part2"
+    fake = FakeNetlify({}, {part1_path: part1, part2_path: part2}, fail_paths={part2_path})
+    try:
+        origin = validate_manifest_url(f"{fake.base_url}/manifest.json")[1]
+        parts = [
+            {
+                "url": f"{fake.base_url}{part1_path}",
+                "sha256": hashlib.sha256(part1).hexdigest(),
+                "size": len(part1),
+            },
+            {
+                "url": f"{fake.base_url}{part2_path}",
+                "sha256": hashlib.sha256(part2).hexdigest(),
+                "size": len(part2),
+            },
+        ]
+        destination = tmp_path / "client-9.9.9.zip"
+        digest = hashlib.sha256(data).hexdigest()
+        with pytest.raises(OtaError):
+            _download_parts_artifact(parts, origin, destination, digest, len(data))
+        assert (tmp_path / "client-9.9.9.zip.part1").read_bytes() == part1
+        assert not destination.exists()
+        fake.fail_paths.clear()
+        fake.requests.clear()
+        _download_parts_artifact(parts, origin, destination, digest, len(data))
+        assert destination.read_bytes() == data
+        assert not list(tmp_path.glob("*.part*"))
+        assert fake.requests == [part2_path]
     finally:
         fake.close()
 

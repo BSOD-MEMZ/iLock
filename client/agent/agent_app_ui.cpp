@@ -6,6 +6,7 @@
 #include "util.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace {
 constexpr UINT kExitGraceMs = 3000;
@@ -14,6 +15,36 @@ constexpr UINT kDisconnectGraceMs = 300;
 constexpr UINT kSpawnRetryMs = 10000;
 constexpr UINT kUnlockTimeoutMs = 8000;
 constexpr uint64_t kUiConnectTimeoutMs = 45000;
+// While locked, the taskbar is hidden only as long as the Electron lock screen
+// is actually usable. On low-memory or unsupported machines the UI process can
+// fail repeatedly; never leave a touch-only machine without a taskbar.
+constexpr uint64_t kLockUiFallbackMs = 30000;
+constexpr uint64_t kLockOpenRetryMs = 5000;
+constexpr uint64_t kUiPingStaleMs = 15000;
+
+std::wstring QuoteArg(const std::wstring& value) {
+  if (value.empty()) return L"\"\"";
+  std::wstring out = L"\"";
+  size_t backslashes = 0;
+  for (wchar_t c : value) {
+    if (c == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (c == L'"') {
+      out.append(backslashes * 2 + 1, L'\\');
+      out.push_back(L'"');
+      backslashes = 0;
+      continue;
+    }
+    out.append(backslashes, L'\\');
+    backslashes = 0;
+    out.push_back(c);
+  }
+  out.append(backslashes * 2, L'\\');
+  out.push_back(L'"');
+  return out;
+}
 }  // namespace
 
 void AgentApp::PushInfo() {
@@ -253,6 +284,90 @@ void AgentApp::OnUiDisconnectGrace() {
   EvaluateUiNeeds();
 }
 
+void AgentApp::StartTaskbarGuard() {
+  if (quitting_ || taskbarGuardProcess_ != nullptr) return;
+  const auto launcher = paths_.installDir / L"iLockLauncher.exe";
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(launcher, ec)) {
+    Log::Info("taskbar guard unavailable: iLockLauncher.exe not found");
+    return;
+  }
+  const std::wstring command = QuoteArg(launcher.wstring()) + L" --taskbar-guard " +
+                               std::to_wstring(GetCurrentProcessId());
+  std::vector<wchar_t> mutableCommand(command.begin(), command.end());
+  mutableCommand.push_back(L'\0');
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_HIDE;
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(launcher.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
+                      CREATE_NO_WINDOW, nullptr, paths_.installDir.c_str(), &si, &process)) {
+    Log::Info("taskbar guard launch failed, error=" + std::to_string(GetLastError()));
+    return;
+  }
+  CloseHandle(process.hThread);
+  taskbarGuardProcess_ = process.hProcess;
+  Log::Info("taskbar guard started pid=" + std::to_string(process.dwProcessId));
+}
+
+void AgentApp::StopTaskbarGuard() {
+  if (taskbarGuardProcess_ == nullptr) return;
+  if (WaitForSingleObject(taskbarGuardProcess_, 0) != WAIT_OBJECT_0) {
+    TerminateProcess(taskbarGuardProcess_, 0);
+    WaitForSingleObject(taskbarGuardProcess_, 1000);
+  }
+  CloseHandle(taskbarGuardProcess_);
+  taskbarGuardProcess_ = nullptr;
+}
+
+void AgentApp::CheckLockUiCover() {
+  if (quitting_) return;
+  if (!lockState_.locked) {
+    lockUiFallbackActive_ = false;
+    lockUiCoverDeadlineTick_ = 0;
+    return;
+  }
+  const uint64_t now = NowTickMs();
+  const bool uiResponsive = !uiPingSeen_ ||
+      (lastUiPingTick_ != 0 && now - lastUiPingTick_ <= kUiPingStaleMs);
+  const bool uiReady = uiReady_ && windowsKnown_ && windowsLock_ && windowsLockReady_ && uiResponsive;
+  if (uiReady) {
+    lockUiCoverDeadlineTick_ = 0;
+    if (lockUiFallbackActive_) {
+      lockUiFallbackActive_ = false;
+      Log::Info("lock screen UI is usable again; hiding taskbar");
+      SetTaskbarHidden(true);
+    }
+  } else if (lockUiCoverDeadlineTick_ == 0) {
+    lockUiCoverDeadlineTick_ = now + kLockUiFallbackMs;
+  } else if (!lockUiFallbackActive_ && now >= lockUiCoverDeadlineTick_) {
+    lockUiFallbackActive_ = true;
+    Log::Info("lock screen UI unavailable; restoring taskbar");
+    SetTaskbarHidden(false, true);
+    // A lock window that never painted (or whose main process stopped
+    // answering) can still cover the screen. Remove it so the restored
+    // taskbar is actually reachable; the UI process is respawned afterwards.
+    if (uiReady_ && windowsKnown_ && windowsLock_ && (!windowsLockReady_ || !uiResponsive) &&
+        uiProcess_ && uiProcess_->HasProcess() && uiProcess_->IsAlive()) {
+      const DWORD pid = uiProcess_->Pid();
+      Log::Info("lock screen UI is not usable; terminating pid=" + std::to_string(pid));
+      uiProcess_->Terminate();
+      if (spawnedUiPid_ == pid) {
+        spawnedUiPid_ = 0;
+        spawnedUiConnected_ = false;
+      }
+    }
+  }
+  // The UI process may still be alive with its lock window gone (renderer
+  // crash, accidental close). Ask it to open the lock screen again.
+  if (uiReady_ && windowsKnown_ && !windowsLock_ &&
+      now - lastLockOpenRequestTick_ >= kLockOpenRetryMs) {
+    lastLockOpenRequestTick_ = now;
+    RequestOpenLock();
+  }
+}
+
 void AgentApp::OnUiWatch() {
   if (quitting_ || !uiProcess_) return;
   if (uiProcess_->HasProcess()) {
@@ -284,7 +399,9 @@ void AgentApp::OnUiPipeConnected(DWORD clientPid) {
   uiPipeConnected_ = true;
   uiReady_ = false;
   windowsKnown_ = false;
-  windowsLock_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
+  windowsLock_ = windowsLockReady_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
+  uiPingSeen_ = false;
+  lastUiPingTick_ = 0;
   CancelUiExitTimers();
   KillTimer(hwnd_, TIMER_UI_DISCONNECT_GRACE);
   if (spawnedUiPid_ != 0) spawnedUiConnected_ = true;
@@ -301,7 +418,9 @@ void AgentApp::OnUiPipeDisconnected() {
   uiPipeConnected_ = false;
   uiReady_ = false;
   windowsKnown_ = false;
-  windowsLock_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
+  windowsLock_ = windowsLockReady_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
+  uiPingSeen_ = false;
+  lastUiPingTick_ = 0;
   CancelUiExitTimers();
   ClearPendingUnlock();
   ClearPendingUnlockRequest();
@@ -322,6 +441,11 @@ void AgentApp::HandleUiMessage(const std::string& line) {
   const std::string type = ju::String(msg, "type", "");
   if (type == "ui-hello") {
     HandleUiHello(msg);
+    return;
+  }
+  if (type == "ui-ping") {
+    uiPingSeen_ = true;
+    lastUiPingTick_ = NowTickMs();
     return;
   }
   if (!uiReady_) return;
@@ -345,7 +469,7 @@ void AgentApp::HandleUiHello(const nlohmann::json& msg) {
     Log::Info("ui: duplicate ui-hello; resending snapshots");
   }
   windowsKnown_ = false;
-  windowsLock_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
+  windowsLock_ = windowsLockReady_ = windowsSettings_ = windowsMessage_ = windowsConfirm_ = false;
   CancelUiExitTimers();
   SendSnapshotsToUi();
   FlushPendingUiCommands();
@@ -354,6 +478,9 @@ void AgentApp::HandleUiHello(const nlohmann::json& msg) {
 void AgentApp::HandleUiWindows(const nlohmann::json& msg) {
   windowsKnown_ = true;
   windowsLock_ = ju::Bool(msg, "lock", false);
+  // Older UI builds do not send lockReady; treat an existing lock window as
+  // ready so a mixed-version run does not trigger the fallback.
+  windowsLockReady_ = ju::Bool(msg, "lockReady", windowsLock_);
   windowsSettings_ = ju::Bool(msg, "settings", false);
   windowsMessage_ = ju::Bool(msg, "message", false);
   windowsConfirm_ = ju::Bool(msg, "confirm", false);

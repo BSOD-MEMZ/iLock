@@ -54,7 +54,7 @@ $link = @('-municode', '-mwindows', '-static', '-static-libgcc', '-static-libstd
 Write-Host "Using compiler: $cxx"
 $launcher = Join-Path $binDir 'iLockLauncher.exe'
 Write-Host "Linking $launcher"
-& $cxx @common 'iLockLauncher.cpp' @link -o $launcher -lshell32
+& $cxx @common 'iLockLauncher.cpp' @link -o $launcher -lshell32 -luser32
 if ($LASTEXITCODE -ne 0) { throw 'iLockLauncher build failed' }
 
 $updater = Join-Path $binDir 'iLockUpdater.exe'

@@ -131,7 +131,8 @@ void KillILockProcesses() {
     do {
       if (entry.th32ProcessID == self || entry.th32ProcessID == 0) continue;
       if (_wcsicmp(entry.szExeFile, L"iLockAgent.exe") != 0 &&
-          _wcsicmp(entry.szExeFile, L"iLockClient.exe") != 0) {
+          _wcsicmp(entry.szExeFile, L"iLockClient.exe") != 0 &&
+          _wcsicmp(entry.szExeFile, L"iLockLauncher.exe") != 0) {
         continue;
       }
       HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);

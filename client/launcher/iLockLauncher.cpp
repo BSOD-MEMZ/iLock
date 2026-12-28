@@ -5,8 +5,10 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
@@ -161,10 +163,70 @@ std::wstring BuildArguments() {
   return out;
 }
 
+BOOL CALLBACK ShowTaskbarProc(HWND hwnd, LPARAM) {
+  wchar_t cls[64] = {0};
+  if (GetClassNameW(hwnd, cls, _countof(cls)) == 0) return TRUE;
+  if (_wcsicmp(cls, L"Shell_TrayWnd") != 0 &&
+      _wcsicmp(cls, L"Shell_SecondaryTrayWnd") != 0) {
+    return TRUE;
+  }
+  ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+  return TRUE;
+}
+
+void RestoreTaskbar() {
+  EnumWindows(ShowTaskbarProc, 0);
+}
+
+// The agent is gone, so any surviving lock window is orphaned. A hung UI would
+// otherwise keep covering the taskbar we are about to restore.
+void KillUiProcesses() {
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return;
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  if (Process32FirstW(snapshot, &entry)) {
+    do {
+      if (_wcsicmp(entry.szExeFile, L"iLockClient.exe") != 0) continue;
+      HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
+      if (process == nullptr) continue;
+      TerminateProcess(process, 1);
+      CloseHandle(process);
+    } while (Process32NextW(snapshot, &entry));
+  }
+  CloseHandle(snapshot);
+}
+
+// The agent hides the shell taskbar while the lock screen is active. This tiny
+// guard waits for that agent process and puts the taskbar back if the agent
+// disappears without being able to restore it (crash, OOM, forced kill).
+int RunTaskbarGuard(const wchar_t* pidText) {
+  const DWORD pid = static_cast<DWORD>(wcstoul(pidText, nullptr, 10));
+  if (pid == 0) return 1;
+  HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+  if (process != nullptr) {
+    WaitForSingleObject(process, INFINITE);
+    CloseHandle(process);
+  }
+  KillUiProcesses();
+  RestoreTaskbar();
+  return 0;
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE /*instance*/, HINSTANCE /*previous*/, PWSTR /*commandLine*/,
                     int /*show*/) {
+  {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv != nullptr) {
+      const bool guard = argc >= 3 && _wcsicmp(argv[1], L"--taskbar-guard") == 0;
+      const int result = guard ? RunTaskbarGuard(argv[2]) : -1;
+      LocalFree(argv);
+      if (guard) return result;
+    }
+  }
   const std::wstring root = ExecutableDirectory();
   if (root.empty()) return 1;
   const fs::path rootPath(root);

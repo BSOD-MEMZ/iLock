@@ -8,7 +8,7 @@ window. The UI contract is in [PROTOCOL.md](PROTOCOL.md).
 
 ## Build
 
-Requirements: Windows 10 or newer and a MinGW-compatible C++17 toolchain with
+Requirements: Windows 10/11 x64 and a MinGW-compatible C++17 toolchain with
 `g++`/`clang++` and `windres` on `PATH` (the repository uses LLVM-MinGW). No
 package manager is involved.
 

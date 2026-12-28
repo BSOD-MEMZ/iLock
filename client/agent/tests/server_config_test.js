@@ -211,7 +211,7 @@ async function main() {
       }
     }
     client = new UiClient(socket);
-    client.send({ type: 'ui-hello', version: '0.2.1' });
+    client.send({ type: 'ui-hello', version: '0.2.2' });
     const snapshots = {};
     for (const type of ['info', 'conn', 'lock', 'config', 'prefs', 'messages', 'toasts']) {
       const msg = await client.readNext(4000);

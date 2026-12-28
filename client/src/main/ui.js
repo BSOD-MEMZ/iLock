@@ -72,7 +72,11 @@ let toastCapture = null;
 let smtcMedia = null;
 let weatherService = null;
 let quitting = false;
+let lockWindowReady = false;
+let uiPingTimer = null;
+let lockUnresponsiveTimer = null;
 const monetSeedCache = new Map();
+const rendererCrashHistory = new Map();
 
 let topmostRevertTimer = null;
 let settingsRaiseTimer = null;
@@ -280,6 +284,10 @@ function connectAgent() {
     agentBuffer = "";
     clearTimeout(agentGiveUpTimer);
     agentSend({ type: "ui-hello", version: APP_VERSION });
+    clearInterval(uiPingTimer);
+    uiPingTimer = setInterval(() => {
+      if (agentConnected) agentSend({ type: "ui-ping", t: Date.now() });
+    }, 2000);
     clearNoWindowWatch();
     noWindowTimer = setTimeout(() => {
       if (quitting) return;
@@ -309,6 +317,8 @@ function connectAgent() {
     agentConnecting = false;
     agentConnected = false;
     agentBuffer = "";
+    clearInterval(uiPingTimer);
+    uiPingTimer = null;
     agentRejectPending("iLock 后台服务已断开");
     if (quitting) return;
     if (agentEverConnected) {
@@ -535,10 +545,71 @@ function reportWindowsState() {
   agentSend({
     type: "windows",
     lock: lockWindowAlive(),
+    lockReady: Boolean(lockWindowAlive() && lockWindowReady),
     settings: settingsWindowAlive(),
     message: messageBusy(),
     confirm: confirmWindowAlive(),
   });
+}
+
+// A renderer crash used to leave an invisible/blank full-screen lock window
+// while the agent kept the taskbar hidden. Reload a few times; if it keeps
+// dying, exit so the agent can start a fresh UI process. The agent also has a
+// taskbar watchdog for a main process that hangs instead of exiting.
+function recoverWindowRenderer(win, key) {
+  if (!win || win.isDestroyed() || quitting) return;
+  if (key === "lock") {
+    lockWindowReady = false;
+    clearTimeout(lockUnresponsiveTimer);
+    reportWindowsState();
+  }
+  const now = Date.now();
+  const recent = (rendererCrashHistory.get(key) || []).filter((t) => now - t < 60000);
+  if (recent.length && now - recent[recent.length - 1] < 500) return;
+  recent.push(now);
+  rendererCrashHistory.set(key, recent);
+  const fatal = key === "lock";
+  if (recent.length >= (fatal ? 3 : 5)) {
+    rendererCrashHistory.delete(key);
+    if (fatal) {
+      console.error("[iLock] lock renderer keeps crashing; restarting UI process");
+      app.quit();
+    } else {
+      try { win.destroy(); } catch (e) {}
+    }
+    return;
+  }
+  setTimeout(() => {
+    if (quitting || win.isDestroyed()) return;
+    try { win.webContents.reload(); } catch (e) {}
+  }, 400);
+}
+
+function attachRendererRecovery(win, key) {
+  win.webContents.on("render-process-gone", (event, details) => {
+    console.error(`[iLock] ${key} renderer gone:`, details && details.reason, details && details.exitCode);
+    recoverWindowRenderer(win, key);
+  });
+  win.webContents.on("did-fail-load", (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    console.error(`[iLock] ${key} load failed:`, errorCode, errorDescription);
+    recoverWindowRenderer(win, key);
+  });
+}
+
+function attachLockRendererWatch(win) {
+  attachRendererRecovery(win, "lock");
+  win.webContents.on("unresponsive", () => {
+    if (quitting) return;
+    clearTimeout(lockUnresponsiveTimer);
+    lockUnresponsiveTimer = setTimeout(() => {
+      if (quitting || win.isDestroyed()) return;
+      console.error("[iLock] lock screen became unresponsive; reloading");
+      recoverWindowRenderer(win, "lock");
+    }, 3000);
+  });
+  win.webContents.on("responsive", () => clearTimeout(lockUnresponsiveTimer));
+  win.on("closed", () => clearTimeout(lockUnresponsiveTimer));
 }
 function maybeQuitIfNoWindowsSoon() {
   setTimeout(() => {
@@ -660,6 +731,7 @@ function stopMediaCapture() {
 function createLockWindow() {
   if (lockWindowAlive()) return;
   clearNoWindowWatch();
+  lockWindowReady = false;
   const bounds = screen.getPrimaryDisplay().bounds;
   startMediaCapture();
   if (toastCapture) toastCapture.refresh();
@@ -678,6 +750,7 @@ function createLockWindow() {
   });
   lockWindow.setMenu(null);
   try { lockWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (e) {}
+  attachLockRendererWatch(lockWindow);
   lockWindow.loadFile(LOCK_PAGE);
 
   lockWindow.once("ready-to-show", () => {
@@ -746,6 +819,8 @@ function createLockWindow() {
   });
   lockWindow.on("closed", () => {
     lockWindow = null;
+    lockWindowReady = false;
+    clearTimeout(lockUnresponsiveTimer);
     clearTimeout(topmostRevertTimer);
     clearTimeout(lockBlurTimer);
     stopPowerBlocker();
@@ -843,6 +918,7 @@ function openExitConfirmWindow() {
     },
   });
   confirmWindow.setMenu(null);
+  attachRendererRecovery(confirmWindow, "confirm");
   confirmWindow.loadFile(CONFIRM_PAGE);
   try { confirmWindow.setAlwaysOnTop(true, "screen-saver"); } catch (e) {}
   confirmWindow.once("ready-to-show", () => {
@@ -899,6 +975,7 @@ function openSettingsWindow() {
     },
   });
   settingsWindow.setMenu(null);
+  attachRendererRecovery(settingsWindow, "settings");
   settingsWindow.loadFile(SETTINGS_PAGE);
   settingsWindow.on("focus", () => { if (state.lock.locked) unregisterLockShortcuts(); });
   settingsWindow.once("ready-to-show", () => {
@@ -1018,6 +1095,12 @@ function copyWallpaper(src) {
 
 // ------------------------------------------------------------ IPC endpoints
 function registerIpc() {
+  ipcMain.on("lock:ready", (event) => {
+    if (!lockWindowAlive() || event.sender !== lockWindow.webContents) return;
+    if (lockWindowReady) return;
+    lockWindowReady = true;
+    reportWindowsState();
+  });
   ipcMain.handle("app:info", () => ({
     version: state.info.version || APP_VERSION,
     serverUrl: state.info.serverUrl || state.conn.serverUrl || "",
@@ -1303,6 +1386,9 @@ function registerIpc() {
 // ------------------------------------------------------------ startup / teardown
 app.on("before-quit", () => {
   quitting = true;
+  clearInterval(uiPingTimer);
+  uiPingTimer = null;
+  clearTimeout(lockUnresponsiveTimer);
   clearTimeout(agentRetryTimer);
   clearTimeout(agentGiveUpTimer);
   clearTimeout(noWindowTimer);

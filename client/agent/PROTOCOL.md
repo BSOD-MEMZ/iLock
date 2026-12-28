@@ -91,15 +91,30 @@ any queued `open` commands. The UI must not start windows before it has received
 
 ```json
 {"type":"ui-hello","version":"0.1.0"}
-{"type":"windows","lock":true,"settings":false,"message":false,"confirm":false}
+{"type":"ui-ping","t":1766960000000}
+{"type":"windows","lock":true,"lockReady":true,"settings":false,"message":false,"confirm":false}
 {"type":"rpc","id":12,"method":"unlock.attempt","params":{"password":"123456"}}
 ```
 
 The UI sends `windows` whenever the set of open windows changes and right before
-it exits. These four booleans cover the lock screen, settings, teacher-message
-popups and the exit-confirmation window. When all four are false the UI exits
-itself; the agent may also terminate a UI process that did not exit after
-`close lock` when its last reported window state had no other windows.
+it exits. The four window booleans cover the lock screen, settings,
+teacher-message popups and the exit-confirmation window. `lockReady` is true
+only after the lock renderer has loaded its first snapshot and finished
+initialising; an existing lock window that is still blank, reloading, or whose
+renderer crashed reports false. Older UIs omit `lockReady`; the agent then
+treats a live lock window as ready.
+
+The UI sends `ui-ping` every two seconds while its pipe is connected. The agent
+uses the absence of these pings (rather than only the process handle) to detect
+a hung Electron main process. While locked, if the UI is not connected, not
+ready, or has not pinged for 15 seconds, the agent restores the taskbar after
+30 seconds and keeps retrying the UI; the taskbar is hidden again once the lock
+screen becomes usable. The agent also starts a small taskbar guard process
+(`iLockLauncher.exe --taskbar-guard <agent-pid>`) when locking, so the taskbar
+comes back even if the agent itself crashes or is killed. When all four booleans
+are false the UI exits itself; the agent may also terminate a UI process that did
+not exit after `close lock` when its last reported window state had no other
+windows.
 
 ### RPC methods
 

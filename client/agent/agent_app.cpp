@@ -1594,15 +1594,22 @@ void AgentApp::OnWebScanResult(WebMonitor::ScanResult* result) {
 }
 
 void AgentApp::OnBecameLocked() {
+  lockUiFallbackActive_ = false;
+  lockUiCoverDeadlineTick_ = 0;
   SetTaskbarHidden(true);
+  StartTaskbarGuard();
   CancelUiExitTimers();
   pendingMessages_.clear();
   pendingLockOpen_ = true;
   RequestOpenLock();
+  CheckLockUiCover();
 }
 
 void AgentApp::OnBecameUnlocked() {
+  StopTaskbarGuard();
   SetTaskbarHidden(false);
+  lockUiFallbackActive_ = false;
+  lockUiCoverDeadlineTick_ = 0;
   pendingLockOpen_ = false;
   if (uiReady_) {
     SendUi(nlohmann::json{{"type", "close"}, {"target", "lock"}});
@@ -1659,10 +1666,11 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
       if (tray_ && !tray_->IsAdded()) {
         if (tray_->Add()) UpdateTrayStatus();
       }
-      if (lockState_.locked) SetTaskbarHidden(true);
+      if (lockState_.locked && !lockUiFallbackActive_) SetTaskbarHidden(true);
       UpdateHelloStore();
       UpdateLockState();
       EvaluateUiNeeds();
+      CheckLockUiCover();
       break;
     case TIMER_LOCK_NEXT:
       UpdateLockState();
@@ -1794,6 +1802,7 @@ void AgentApp::Shutdown(bool sendUiQuit) {
       Sleep(300);
     }
   }
+  StopTaskbarGuard();
   SetTaskbarHidden(false, true);
   StopNetworkWatcher();
   StopDiscovery();
@@ -1832,7 +1841,7 @@ LRESULT AgentApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
       tray_->Add();
       UpdateTrayStatus();
     }
-    if (lockState_.locked) SetTaskbarHidden(true);
+    if (lockState_.locked && !lockUiFallbackActive_) SetTaskbarHidden(true);
     return 0;
   }
   if (msg == WM_APP_TRAY) {

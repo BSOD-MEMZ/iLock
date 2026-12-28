@@ -230,7 +230,7 @@ async function main() {
       }
     }
     ui = new UiClient(socket);
-    ui.send({ type: 'ui-hello', version: '0.2.1' });
+    ui.send({ type: 'ui-hello', version: '0.2.2' });
     for (const type of ['info', 'conn', 'lock', 'config', 'prefs', 'messages', 'toasts']) {
       const msg = await ui.readNext(4000);
       assert(msg.type === type, `snapshot order: expected ${type}, got ${JSON.stringify(msg)}`);

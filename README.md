@@ -236,7 +236,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 ### 最小客户端架构
 
 - **唯一常驻进程**：`iLockAgent.exe`（`client/agent/`，C++17、无可见窗口、静态链接运行库）负责托盘、WebSocket 连接与重连、离线计划计算、锁屏状态、预置配置/偏好同步、屏幕采集、解锁请求、远程关机/重启和界面进程生命周期。它只依赖 Windows 系统 DLL，不再依赖 Electron 或 Node。
-- **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。
+- **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。锁屏期间任务栏由代理用 `ShowWindow` 隐藏 `Shell_TrayWnd`，不结束 `explorer.exe`；如果锁屏界面 30 秒内仍不可用，代理会恢复任务栏并继续重试，界面恢复后再隐藏。代理锁定时会另起 `iLockLauncher.exe --taskbar-guard`；代理自身崩溃或被结束时，它结束残留的锁屏 UI 并恢复任务栏。
 - **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；「退出 iLock」不再直接退出，而是让 Electron 弹出锁屏密码确认窗口：在线时代理把密码经 `action:authorize` 发给服务端校验并记录 `client_exit` 通知后才退出，离线时改用 `state.json` 中 DPAPI 保护的离线校验器校验（锁屏状态下也可用正确密码退出）。第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
 - **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录，再从同一份 payload 生成 Inno Setup 单文件安装器 `iLockSetup.exe`，同时发布 zip 与安装器。安装器会停止/替换两个进程并清理旧版启动项和卸载项；支持 Authenticode 签名（见「构建学生端安装包」）。
 - **身份与网络地址**：服务端首次登记时为每台学生机生成唯一 `deviceId` 和 `deviceSecret`（保存在 `state.json`），另在 `device.json` 中保存稳定的 `machineId`。**IP 不是身份的一部分**：学生机 IP 变化后重连仍按 `deviceId`/`deviceSecret` 识别为同一台设备，只更新 IP 字段；凭据失效时服务端按 `machineId` 复用原记录并轮换密钥。代理在 `hello` 中上报所有活动适配器的本机 IPv4（`ips`），网络接口变化时再发送 `ips` 更新；服务端存库并在设备属性中显示“本机 IP”。`bootstrap.json`/`state.json` 支持有序的 `serverUrls` 列表；没有可用地址或断线时，代理还会向局域网广播发现请求（UDP 47800），用 `/api/health` 返回的服务器实例 ID 校验后自动更新地址，因此同一服务端换 IP 后无需重装。多个地址应指向同一台服务端，新增/移除同一服务端的地址不会清除设备凭据，切换到完全不同的地址集合才会重新登记。
@@ -521,7 +521,7 @@ Ed25519 签名 Base64 放在 `signature`。清单结构见 [docs/ota.md](docs/ot
 ## 已知限制
 
 - 管理面板的 Windows 桌面通知使用浏览器 Notification API，需要管理面板保持打开，并运行在**安全上下文**（`http://127.0.0.1` / `http://localhost` 或 HTTPS）。通过 `http://局域网IP` 打开时浏览器不会授予通知权限，此时仍会在页面内显示常驻 snackbar；需要桌面通知时请给管理面板配置 HTTPS 反向代理，或直接在服务器本机用 localhost 打开。
-- 学生端只支持 Windows 10/11 x64。
+- 学生端只支持 Windows 10/11 x64。当前 Electron 45（Chromium 156）仍可在 1507/1511 上运行，但 Chromium 从 161 起要求 Windows 10 1809（build 17763），后续 Electron 升级会随之失去支持；升级 Electron 前必须先把这些机器升到 1809 或更高版本。
 - 网站警报为尽力而为：被其他程序独占的浏览器 `History`/`places.sqlite` 可能读取失败（下一轮会重试），只支持上述浏览器与 Windows；不检测非浏览器程序的网络访问，也不拦截。代理仅在连接服务器、服务端开启网站监测且配置了规则时扫描。
 - 首版屏幕采集只覆盖主显示器；面向锁定/安全桌面或多显示器的采集尚未验证。
 - 打包后的 `iLockAgent.exe` 与 `iLockClient.exe` 必须在同一个版本目录；代理按相对路径启动 UI。稳定根目录只放 `iLockLauncher.exe`、`iLockUpdater.exe`、`iLockService.exe`、`bootstrap.json`、`active.json` 与 `versions\`。

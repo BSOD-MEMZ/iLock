@@ -1702,6 +1702,7 @@
           renderLockInfo();
         }
       }, 1000);
+      if (api.lock && typeof api.lock.ready === "function") api.lock.ready();
     } catch (e) {
       console.error("init failed", e);
     } finally {

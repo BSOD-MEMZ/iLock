@@ -219,6 +219,9 @@ class AgentApp {
   void HandleUiHello(const nlohmann::json& msg);
   void HandleUiWindows(const nlohmann::json& msg);
   void OnUiWatch();
+  void StartTaskbarGuard();
+  void StopTaskbarGuard();
+  void CheckLockUiCover();
   void ArmUiExitGrace();
   void CancelUiExitTimers();
   void OnUiExitGrace();
@@ -322,9 +325,16 @@ class AgentApp {
   std::string uiVersion_;
   bool windowsKnown_ = false;
   bool windowsLock_ = false;
+  bool windowsLockReady_ = false;
   bool windowsSettings_ = false;
   bool windowsMessage_ = false;
   bool windowsConfirm_ = false;
+  bool uiPingSeen_ = false;
+  uint64_t lastUiPingTick_ = 0;
+  bool lockUiFallbackActive_ = false;
+  uint64_t lockUiCoverDeadlineTick_ = 0;
+  uint64_t lastLockOpenRequestTick_ = 0;
+  HANDLE taskbarGuardProcess_ = nullptr;
   bool pendingLockOpen_ = false;
   bool pendingSettingsOpen_ = false;
   bool pendingExitConfirm_ = false;

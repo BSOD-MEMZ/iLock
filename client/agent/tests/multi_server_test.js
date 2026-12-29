@@ -119,6 +119,7 @@ async function main() {
       APPDATA: temp,
       ILOCK_SERVER_URL: '',
       ILOCK_UI_EXE: path.join(temp, 'missing-ui-for-test.exe'),
+      ILOCK_SHELL_GUARD: '0',
     };
     agent = spawn(exe, [], { env, stdio: 'ignore', windowsHide: true });
 

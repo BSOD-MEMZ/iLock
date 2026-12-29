@@ -549,9 +549,12 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
 
   UpdateLockState();
   WriteAgentStatus();
-  // Repairs a taskbar left hidden by a previous crash; when the agent starts
-  // locked, UpdateLockState's OnBecameLocked already hid it.
-  if (!lockState_.locked) SetTaskbarHidden(false, true);
+  // Repairs a taskbar/shell left hidden by a previous crash; when the agent
+  // starts locked, UpdateLockState's OnBecameLocked already handled it.
+  if (!lockState_.locked) {
+    SetTaskbarHidden(false, true);
+    EnsureDesktopShell();
+  }
   if (requestSettings ||
       (!discoveryEnabled_ && serverUrls_.empty() && !lockState_.locked)) {
     OpenSettings();
@@ -1213,6 +1216,10 @@ void AgentApp::HandleRemoteUninstall(const std::string& token) {
     if (SelfUninstall::RequestServiceUninstall(deviceId, deviceSecret, serverUrls_, token, error,
                                                 serviceUnavailable)) {
       Log::Info("remote uninstall: service accepted");
+      // The agent is about to disappear; restore the shell it removed for the
+      // lock screen. The uninstaller may kill this process before Shutdown.
+      SetTaskbarHidden(false, true);
+      EnsureDesktopShell();
       RequestQuit(true);
       return;
     }
@@ -1226,6 +1233,8 @@ void AgentApp::HandleRemoteUninstall(const std::string& token) {
       SelfUninstall::CanWriteDirectory(paths_.installDir.wstring())) {
     if (SelfUninstall::SpawnUserCleanup(paths_.installDir.wstring(), error)) {
       Log::Info("remote uninstall: user cleanup helper started");
+      SetTaskbarHidden(false, true);
+      EnsureDesktopShell();
       RequestQuit(true);
       return;
     }
@@ -1602,10 +1611,17 @@ void AgentApp::OnBecameLocked() {
   pendingMessages_.clear();
   pendingLockOpen_ = true;
   RequestOpenLock();
+  // Remove the shell after the lock window has been requested so explorer's
+  // exit never delays showing it. Re-enforced every second while locked: if
+  // Windows or anything else restarts explorer, it is closed again before
+  // touchscreen gestures can reach the desktop.
+  StopDesktopShell();
+  SetTimer(hwnd_, TIMER_SHELL_GUARD, 1000, nullptr);
   CheckLockUiCover();
 }
 
 void AgentApp::OnBecameUnlocked() {
+  KillTimer(hwnd_, TIMER_SHELL_GUARD);
   StopTaskbarGuard();
   SetTaskbarHidden(false);
   lockUiFallbackActive_ = false;
@@ -1615,6 +1631,7 @@ void AgentApp::OnBecameUnlocked() {
     SendUi(nlohmann::json{{"type", "close"}, {"target", "lock"}});
     if (ShouldUiExitNow()) ArmUiExitGrace();
   }
+  EnsureDesktopShell();
 }
 
 void AgentApp::StartPowerTask(bool restart, bool fromRpc, bool fromServer, const nlohmann::json& rpcId,
@@ -1774,6 +1791,13 @@ void AgentApp::OnTimer(UINT_PTR timerId) {
         }
       }
       break;
+    case TIMER_SHELL_GUARD:
+      if (quitting_ || !lockState_.locked || lockUiFallbackActive_) break;
+      // Taskbar hidden? Explorer gone. If something restarted it (Winlogon,
+      // a startup entry, a user gesture), close it again.
+      StopDesktopShell();
+      SetTaskbarHidden(true);
+      break;
     default:
       break;
   }
@@ -1803,7 +1827,9 @@ void AgentApp::Shutdown(bool sendUiQuit) {
     }
   }
   StopTaskbarGuard();
+  if (hwnd_ != nullptr) KillTimer(hwnd_, TIMER_SHELL_GUARD);
   SetTaskbarHidden(false, true);
+  EnsureDesktopShell();
   StopNetworkWatcher();
   StopDiscovery();
   if (hwnd_ != nullptr) {
@@ -1841,7 +1867,12 @@ LRESULT AgentApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
       tray_->Add();
       UpdateTrayStatus();
     }
-    if (lockState_.locked && !lockUiFallbackActive_) SetTaskbarHidden(true);
+    if (lockState_.locked && !lockUiFallbackActive_) {
+      // Explorer was restarted (TaskbarCreated is broadcast when it comes
+      // back). Close it again immediately instead of waiting for the timer.
+      SetTaskbarHidden(true);
+      StopDesktopShell();
+    }
     return 0;
   }
   if (msg == WM_APP_TRAY) {

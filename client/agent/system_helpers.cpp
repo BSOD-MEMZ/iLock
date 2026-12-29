@@ -1,14 +1,32 @@
 #include "system_helpers.h"
 
+#include "log.h"
 #include "util.h"
+
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <vector>
 
 namespace {
 std::vector<HWND> g_hiddenTaskbars;
+// Undocumented but long-standing explorer message: cleanly exits the shell
+// (the same path as the old Ctrl+Shift+right-click "Exit Explorer" menu).
+// Unlike a hard kill this does not trigger Winlogon's AutoRestartShell.
+constexpr UINT kExitExplorerMessage = 0x5B4;
+
+bool ShellGuardEnabled() {
+  // Development/test escape hatch: never touch explorer on a developer's
+  // desktop while running the mock UI tests. Production installs leave unset.
+  static const bool enabled = [] {
+    const std::string value = ToLowerAscii(WideToUtf8(GetEnvWide(L"ILOCK_SHELL_GUARD")));
+    return !(value == "0" || value == "off" || value == "false" || value == "no");
+  }();
+  return enabled;
+}
 
 bool IsTaskbarClass(const wchar_t* cls) {
   return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0;
@@ -32,6 +50,79 @@ BOOL CALLBACK ShowTaskbarProc(HWND hwnd, LPARAM lParam) {
   if (GetClassNameW(hwnd, cls, _countof(cls)) == 0 || !IsTaskbarClass(cls)) return TRUE;
   ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
   return TRUE;
+}
+
+BOOL CALLBACK FindShellWindowProc(HWND hwnd, LPARAM lParam) {
+  wchar_t cls[64] = {0};
+  if (GetClassNameW(hwnd, cls, _countof(cls)) == 0) return TRUE;
+  if (wcscmp(cls, L"Shell_TrayWnd") != 0) return TRUE;
+  *reinterpret_cast<HWND*>(lParam) = hwnd;
+  return FALSE;
+}
+
+HWND FindShellWindow() {
+  HWND found = nullptr;
+  EnumWindows(FindShellWindowProc, reinterpret_cast<LPARAM>(&found));
+  return found;
+}
+
+DWORD CurrentSessionId() {
+  DWORD session = 0;
+  if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return 0;
+  return session;
+}
+
+// Explorer processes in the current session only: members of another logged-in
+// account are never touched.
+bool ForEachExplorerInSession(const std::function<bool(DWORD)>& callback) {
+  const DWORD ownSession = CurrentSessionId();
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return false;
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  bool found = false;
+  if (Process32FirstW(snapshot, &entry)) {
+    do {
+      if (_wcsicmp(entry.szExeFile, L"explorer.exe") != 0) continue;
+      if (entry.th32ProcessID == 0 || entry.th32ProcessID == GetCurrentProcessId()) continue;
+      DWORD session = 0;
+      if (!ProcessIdToSessionId(entry.th32ProcessID, &session) || session != ownSession) continue;
+      found = true;
+      if (!callback(entry.th32ProcessID)) break;
+    } while (Process32NextW(snapshot, &entry));
+  }
+  CloseHandle(snapshot);
+  return found;
+}
+
+void TerminateExplorerInSession() {
+  ForEachExplorerInSession([](DWORD pid) {
+    HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+    if (process == nullptr) return true;
+    TerminateProcess(process, 1);
+    WaitForSingleObject(process, 400);
+    CloseHandle(process);
+    return true;
+  });
+}
+
+void StartExplorer() {
+  wchar_t windowsDir[MAX_PATH] = {0};
+  const UINT length = GetWindowsDirectoryW(windowsDir, _countof(windowsDir));
+  if (length == 0 || length >= _countof(windowsDir)) return;
+  const std::wstring exe = std::wstring(windowsDir) + L"\\explorer.exe";
+  std::wstring command = L"\"" + exe + L"\"";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                      windowsDir, &si, &process)) {
+    Log::Info("explorer restart failed, error=" + std::to_string(GetLastError()));
+    return;
+  }
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  Log::Info("explorer restarted");
 }
 }  // namespace
 
@@ -150,6 +241,49 @@ void SetTaskbarHidden(bool hidden, bool restoreAll) {
     if (IsWindow(hwnd)) ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
   }
   g_hiddenTaskbars.clear();
+}
+
+void StopDesktopShell() {
+  if (!ShellGuardEnabled()) return;
+  const HWND tray = FindShellWindow();
+  if (tray != nullptr) {
+    // Ask explorer to exit cleanly first. A hard kill while the shell is
+    // registered with Winlogon can be followed by an automatic restart; the
+    // graceful exit path leaves the session without a shell until we start it.
+    PostMessageW(tray, kExitExplorerMessage, 0, 0);
+    for (int i = 0; i < 6; ++i) {
+      if (FindShellWindow() == nullptr && !ForEachExplorerInSession([](DWORD) { return true; })) {
+        return;
+      }
+      Sleep(50);
+    }
+  }
+  if (ForEachExplorerInSession([](DWORD) { return true; })) {
+    Log::Info("explorer did not exit gracefully; terminating shell");
+    TerminateExplorerInSession();
+  }
+}
+
+void EnsureDesktopShell() {
+  if (!ShellGuardEnabled()) return;
+  if (GetSystemMetrics(SM_SHUTTINGDOWN) != 0) return;
+  if (FindShellWindow() != nullptr) return;
+  const bool explorerAlive = ForEachExplorerInSession([](DWORD) { return true; });
+  if (explorerAlive) {
+    // Explorer may be in the middle of starting. Give it time to create the
+    // taskbar instead of opening a second shell / File Explorer window.
+    for (int i = 0; i < 20; ++i) {
+      Sleep(100);
+      if (FindShellWindow() != nullptr) return;
+      if (!ForEachExplorerInSession([](DWORD) { return true; })) break;
+    }
+    if (FindShellWindow() != nullptr) return;
+    if (ForEachExplorerInSession([](DWORD) { return true; })) {
+      TerminateExplorerInSession();
+      Sleep(200);
+    }
+  }
+  StartExplorer();
 }
 
 PowerResult RunShutdownCommand(bool restart) {

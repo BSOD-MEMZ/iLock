@@ -273,6 +273,8 @@ int RunCleanupMode(const std::wstring& installDir) {
   SetCurrentDirectoryW(temp.c_str());
   UninstallCleanup::RestoreTaskbar();
   UninstallCleanup::KillILockProcesses();
+  UninstallCleanup::RestoreTaskbar();
+  UninstallCleanup::RestoreExplorerIfMissing();
   const std::wstring appData = EnvWide(L"APPDATA");
   const std::wstring localAppData = EnvWide(L"LOCALAPPDATA");
   UninstallCleanup::CleanUserData(appData, localAppData);

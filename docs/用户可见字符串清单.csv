@@ -380,6 +380,7 @@ www.douyin.com",占位符
 管理端Web,设置,server/web/app.js,用户数据文件不能超过 128 MB。,提示
 管理端Web,设置,server/web/app.js,用户数据文件格式无效,错误
 管理端Web,设置,server/web/app.js,离线判定时间（秒）,标签
+管理端Web,设置,server/web/app.js,离线提醒延迟（秒）,标签
 管理端Web,设置,server/web/app.js,移除全局壁纸,按钮
 管理端Web,设置,server/web/app.js,移除失败,错误
 管理端Web,设置,server/web/app.js,管理员配置已导入,提示
@@ -1015,7 +1016,8 @@ www.douyin.com",占位符
 服务端,设置,server/ilock_server/api.py,画面刷新间隔（毫秒）,错误提示
 服务端,设置,server/ilock_server/api.py,画面质量,错误提示
 服务端,设置,server/ilock_server/api.py,画面质量需在 20~50 之间,错误提示
-服务端,设置,server/ilock_server/api.py,离线判定时间需在 20~300 秒之间,错误提示
+服务端,设置,server/ilock_server/api.py,离线判定时间需在 20~7200 秒之间,错误提示
+服务端,设置,server/ilock_server/api.py,离线提醒延迟需在 0~3600 秒之间,错误提示
 服务端,设置,server/ilock_server/api.py,离线判定时间（秒）,错误提示
 服务端,设置,server/ilock_server/api.py,第 {index} 个管理员创建时间,错误提示
 服务端,设置,server/ilock_server/api.py,第 {index} 个管理员头像,错误提示
@@ -1103,6 +1105,9 @@ www.douyin.com",占位符
 服务端,OTA,server/ilock_server/ota.py,不支持的更新清单版本,OTA提示
 服务端,OTA,server/ilock_server/ota.py,尚未设置更新清单地址,OTA提示
 服务端,OTA,server/ilock_server/ota.py,尚未配置更新发布公钥,OTA提示
+服务端,OTA,server/ilock_server/ota.py,读取 U 盘更新文件失败,OTA提示
+服务端,OTA,server/ilock_server/ota.py,读取 U 盘更新文件失败：{source.name},OTA提示
+服务端,OTA,server/ilock_server/ota.py,U 盘中缺少更新文件：{source.name},OTA提示
 服务端,OTA,server/ilock_server/ota.py,当前服务端不是由版本启动器运行，无法自动切换,OTA提示
 服务端,OTA,server/ilock_server/ota.py,拉取更新清单失败（HTTP {code}）,OTA提示
 服务端,OTA,server/ilock_server/ota.py,无法连接更新清单地址,OTA提示

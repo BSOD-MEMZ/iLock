@@ -161,6 +161,7 @@ async function main() {
     ILOCK_SERVER_URL: '',
     ILOCK_DISCOVERY: '0',
     ILOCK_UI_EXE: path.join(temp, 'missing-ui-for-test.exe'),
+    ILOCK_SHELL_GUARD: '0',
   };
   let agent = null;
   let client = null;
@@ -182,7 +183,7 @@ async function main() {
       }
     }
     client = new UiClient(socket);
-    client.send({ type: 'ui-hello', version: '0.2.2' });
+    client.send({ type: 'ui-hello', version: '0.2.3' });
 
     // 1. Snapshot order is part of the protocol contract.
     const expectedOrder = ['info', 'conn', 'lock', 'config', 'prefs', 'messages', 'toasts'];

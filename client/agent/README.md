@@ -64,9 +64,10 @@ discovery and adapter-change discovery also sweep the active private IPv4
 subnets directly (prefix lengths of `/20` or longer, capped at 4096 addresses). See [PROTOCOL.md](PROTOCOL.md#lan-discovery). Development
 overrides:
 `ILOCK_SERVER_URL`, `ILOCK_UI_EXE` (UI executable instead of
-`<agent dir>\iLockClient.exe`) and `ILOCK_DISCOVERY=0` (disable LAN discovery;
-with no server URL the settings window opens immediately). `ILOCK_ENROLLMENT_KEY`
-is no longer read.
+`<agent dir>\iLockClient.exe`), `ILOCK_DISCOVERY=0` (disable LAN discovery;
+with no server URL the settings window opens immediately) and
+`ILOCK_SHELL_GUARD=0` (test/dev only: do not stop/restart explorer.exe during
+lock-screen tests). `ILOCK_ENROLLMENT_KEY` is no longer read.
 
 ## Design
 
@@ -131,9 +132,12 @@ is no longer read.
   quality 20–50, interval 400–10000 ms.
 - `config.*`, `util.*`, `system_helpers.*`, `log.*`, `tray.*` — files/paths,
   time/encoding helpers, host info, power commands, logging and tray menu.
-  The agent hides the Windows taskbar while locked (and restores it on unlock or
-  at shutdown), so the Electron lock surface can stay non-topmost and still
-  cover the whole display without hiding ClassIsland-like topmost tools.
+  The agent hides the Windows taskbar and exits the current session's
+  `explorer.exe` while locked (restoring both on unlock, UI fallback, shutdown,
+  or agent crash via the taskbar guard). This removes the Start menu, action
+  center and other shell surfaces that touchscreen edge gestures can open. The
+  Electron lock surface can stay non-topmost and still cover the whole display
+  without hiding ClassIsland-like topmost tools.
 
 Electron is spawned when opening a lock/settings/message window and reused while
 it is running. Snapshots are sent on every UI handshake in the protocol order;

@@ -86,6 +86,15 @@ def server_zip(version: str) -> bytes:
     return buffer.getvalue()
 
 
+def client_zip(version: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("release.json", json.dumps({"version": version, "kind": "client"}))
+        archive.writestr("iLockAgent.exe", "agent")
+        archive.writestr("iLockClient.exe", "client")
+    return buffer.getvalue()
+
+
 class FakeNetlify:
     def __init__(
         self,
@@ -511,6 +520,116 @@ def test_split_client_artifact_is_verified_and_assembled(server):
         r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "client"})
         assert r.status_code == 502
         assert (server.tmp_path / "data" / "updates" / f"client-{version}.zip").read_bytes() == client_bytes
+    finally:
+        fake.close()
+
+
+def test_usb_offline_bundle_updates_without_network(server, tmp_path, monkeypatch):
+    from ilock_server import __version__ as installed_version
+    from ilock_server.security import hash_password
+
+    version = "9.9.9"
+    server_bytes = server_zip(version)
+    client_bytes = client_zip(version)
+    seed = new_seed()
+    manifest = sign_manifest(
+        build_manifest("https://offline.invalid", version, server_bytes, client_bytes), seed,
+    )
+    bundle = tmp_path / "iLockUpdate"
+    bundle.mkdir()
+    (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (bundle / f"server-{version}.zip").write_bytes(server_bytes)
+    (bundle / f"client-{version}.zip").write_bytes(client_bytes)
+    monkeypatch.setenv("ILOCK_OFFLINE_UPDATE_DIR", str(bundle))
+
+    # The stage/apply path expects a stable install root next to data/.
+    (tmp_path / "active.json").write_text(
+        json.dumps({"version": installed_version, "previous": "", "verified": True}),
+        encoding="utf-8",
+    )
+    (tmp_path / "releases").mkdir(exist_ok=True)
+
+    server.app.state.db.execute(
+        "UPDATE admins SET password_hash = ?", (hash_password("admin-pass"),))
+    r = httpx.post(f"{server.base}/api/auth/login",
+                   json={"username": "admin", "password": "admin-pass"})
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+    r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
+        "enabled": False,
+        "manifestUrl": "https://offline.invalid/manifest.json",
+        "channel": "stable",
+        "intervalMinutes": 10,
+        "autoApply": False,
+        "publicKey": public_key_base64(seed),
+    })
+    assert r.status_code == 200, r.text
+
+    r = httpx.post(f"{server.base}/api/ota/check", headers=headers)
+    assert r.status_code == 200, r.text
+    ota = r.json()["ota"]
+    assert ota["manifestSource"] == "offline"
+    assert ota["updates"]["server"]["available"] is True
+    assert ota["updates"]["client"]["available"] is True
+
+    r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "client"})
+    assert r.status_code == 200, r.text
+    assert r.json()["ota"]["updates"]["client"]["downloaded"] is True
+    package = httpx.get(f"{server.base}/api/updates/client/{version}.zip")
+    assert package.status_code == 200 and package.content == client_bytes
+
+    r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "server"})
+    assert r.status_code == 200, r.text
+    assert (tmp_path / "data" / "updates" / f"server-{version}.zip").read_bytes() == server_bytes
+
+    r = httpx.post(f"{server.base}/api/ota/stage", headers=headers)
+    assert r.status_code == 200, r.text
+    assert (tmp_path / "releases" / version / "app" / "release.json").is_file()
+    r = httpx.post(f"{server.base}/api/ota/apply", headers=headers)
+    assert r.status_code == 200, r.text
+    request = json.loads((tmp_path / "data" / "update" / "apply.json").read_text())
+    assert request["version"] == version
+
+
+def test_usb_offline_bundle_requires_valid_signature(server, tmp_path, monkeypatch):
+    from ilock_server.security import hash_password
+
+    version = "9.9.9"
+    server_bytes = server_zip(version)
+    client_bytes = client_zip(version)
+    seed = new_seed()
+    manifest = sign_manifest(
+        build_manifest("https://offline.invalid", version, server_bytes, client_bytes), seed,
+    )
+    bundle = tmp_path / "iLockUpdate"
+    bundle.mkdir()
+    # The package files match the manifest, but the configured public key is a
+    # different one: the bundle must be ignored.
+    (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (bundle / f"server-{version}.zip").write_bytes(server_bytes)
+    (bundle / f"client-{version}.zip").write_bytes(client_bytes)
+    monkeypatch.setenv("ILOCK_OFFLINE_UPDATE_DIR", str(bundle))
+
+    fake = FakeNetlify({}, {})
+    try:
+        server.app.state.db.execute(
+            "UPDATE admins SET password_hash = ?", (hash_password("admin-pass"),))
+        r = httpx.post(f"{server.base}/api/auth/login",
+                       json={"username": "admin", "password": "admin-pass"})
+        headers = {"Authorization": f"Bearer {r.json()['token']}"}
+        other_seed = new_seed()
+        r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
+            "enabled": False,
+            "manifestUrl": f"{fake.base_url}/manifest.json",
+            "channel": "stable",
+            "intervalMinutes": 10,
+            "autoApply": False,
+            "publicKey": public_key_base64(other_seed),
+        })
+        assert r.status_code == 200, r.text
+        r = httpx.post(f"{server.base}/api/ota/check", headers=headers)
+        assert r.status_code == 400
+        status = httpx.get(f"{server.base}/api/ota/status", headers=headers).json()["ota"]
+        assert status["updates"]["server"]["available"] is False
     finally:
         fake.close()
 

@@ -39,6 +39,7 @@ async def main() -> None:
     env = os.environ.copy()
     env["APPDATA"] = str(temp)
     env["ILOCK_UI_EXE"] = str(temp / "missing-ui.exe")
+    env["ILOCK_SHELL_GUARD"] = "0"
     agent = subprocess.Popen([str(exe)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     results = {"exe": str(exe)}

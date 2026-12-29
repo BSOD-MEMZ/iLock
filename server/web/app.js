@@ -2606,7 +2606,8 @@
     }
     themeSel.addEventListener("change", () => applyTheme(themeSel.value));
     const unlockDur = el("input", { class: "input", type: "number", min: "1", max: "1440", value: s.unlockDurationMinutes || 15 });
-    const timeout = el("input", { class: "input", type: "number", min: "20", max: "300", value: s.offlineTimeoutSeconds || 25 });
+    const timeout = el("input", { class: "input", type: "number", min: "20", max: "7200", value: s.offlineTimeoutSeconds || 25 });
+    const alertGrace = el("input", { class: "input", type: "number", min: "0", max: "3600", value: s.offlineAlertGraceSeconds ?? 30 });
     const screenInterval = el("input", { class: "input", type: "number", min: "300", max: "10000", step: "100", value: s.screenIntervalMs || 1500 });
     const screenWidth = el("input", { class: "input", type: "number", min: "160", max: "640", step: "10", value: s.screenWidth || 480 });
     const screenQuality = el("input", { class: "input", type: "number", min: "20", max: "50", step: "1", value: s.screenQuality || 42 });
@@ -2696,6 +2697,7 @@
             timezone: tzSel.value,
             lockPersonalization: Boolean(lockPersonalization.selected),
             unlockDurationMinutes: Number(unlockDur.value), offlineTimeoutSeconds: Number(timeout.value),
+            offlineAlertGraceSeconds: Number(alertGrace.value),
             screenIntervalMs: Number(screenInterval.value), screenWidth: Number(screenWidth.value),
             screenQuality: Number(screenQuality.value), publicServerUrl: publicUrl.value,
           },
@@ -2739,6 +2741,7 @@
           el("label", { class: "field" }, el("span", {}, "时区"), tzSel),
           el("label", { class: "field" }, el("span", {}, "解锁时长（分钟）"), unlockDur),
           el("label", { class: "field" }, el("span", {}, "离线判定时间（秒）"), timeout),
+          el("label", { class: "field" }, el("span", {}, "离线提醒延迟（秒）"), alertGrace),
           el("label", { class: "field full" }, el("span", {}, "学生端连接地址"), publicUrl)
         )
       ),

@@ -63,6 +63,10 @@ class LiveServer:
         # OTA is enabled by default in production, but tests must never talk
         # to the real release manifest; OTA tests configure a local fake one.
         self.app.state.cfg.set("ota_enabled", False)
+        # Most tests assert on the immediate online/offline bookkeeping; the
+        # debounce behavior itself is exercised by dedicated tests that set a
+        # short grace period explicitly.
+        self.app.state.cfg.set("offline_alert_grace_seconds", 0)
         self.config = uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning", ws_ping_interval=None)
         self.server = uvicorn.Server(self.config)
         self.thread = threading.Thread(target=self.server.run, daemon=True)
@@ -656,6 +660,103 @@ def test_unlock_request_expires_on_manual_unlock(server):
 def _enroll(server, machine_id="M1", name="学生机A"):
     """Connect a device; no installation key is needed anymore."""
     return Device(server, name=name, machine_id=machine_id)
+
+
+def _device_event_types(srv, device_id: str) -> list[str]:
+    rows = srv.app.state.db.query(
+        "SELECT type FROM events WHERE device_id = ? ORDER BY id", (device_id,))
+    return [str(row["type"]) for row in rows]
+
+
+def _wait_device_event_count(srv, device_id: str, type_: str, count: int,
+                             timeout: float = 5.0) -> list[str]:
+    deadline = time.time() + timeout
+    types: list[str] = []
+    while time.time() < deadline:
+        types = _device_event_types(srv, device_id)
+        if types.count(type_) >= count:
+            return types
+        time.sleep(0.05)
+    return types
+
+
+def test_reconnect_inside_offline_grace_suppresses_events(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    r = httpx.put(f"{server.base}/api/settings", headers=headers,
+                  json={"offlineAlertGraceSeconds": 1})
+    assert r.status_code == 200 and r.json()["settings"]["offlineAlertGraceSeconds"] == 1
+    dev = _enroll(server, machine_id="GRACE-RECONNECT")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    dev.close()
+    time.sleep(0.25)
+    reconnect = Device(server, name=dev.name, machine_id="GRACE-RECONNECT",
+                       device_id=dev.id, secret=dev.secret)
+    time.sleep(1.5)
+    types = _device_event_types(server, dev.id)
+    assert types.count("device_online") == 1
+    assert types.count("device_offline") == 0
+    st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+    device = next(d for d in st["devices"] if d["id"] == dev.id)
+    assert device["online"] is True
+    reconnect.close()
+
+
+def test_offline_alert_is_debounced_and_flapping_is_one_episode(server):
+    set_admin_password(server, "admin-pass")
+    headers, _ = api_login(server)
+    httpx.put(f"{server.base}/api/settings", headers=headers,
+              json={"offlineAlertGraceSeconds": 1})
+    dev = _enroll(server, machine_id="GRACE-FLAP")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    dev.close()
+    types = _wait_device_event_count(server, dev.id, "device_offline", 1)
+    assert types.count("device_offline") == 1
+    assert types.count("device_online") == 1
+
+    # Short reconnects never reach the 1 s stability window: no online event
+    # and no additional offline alarm for the same episode.
+    current = Device(server, name=dev.name, machine_id="GRACE-FLAP",
+                     device_id=dev.id, secret=dev.secret)
+    time.sleep(0.2)
+    current.close()
+    time.sleep(0.1)
+    current = Device(server, name=dev.name, machine_id="GRACE-FLAP",
+                     device_id=dev.id, secret=dev.secret)
+    time.sleep(0.2)
+    current.close()
+    time.sleep(0.1)
+    current = Device(server, name=dev.name, machine_id="GRACE-FLAP",
+                     device_id=dev.id, secret=dev.secret)
+    time.sleep(0.3)
+    types = _device_event_types(server, dev.id)
+    assert types.count("device_offline") == 1
+    assert types.count("device_online") == 1
+
+    # Staying online past the grace period closes the episode once.
+    types = _wait_device_event_count(server, dev.id, "device_online", 2)
+    assert types.count("device_online") == 2
+    assert types.count("device_offline") == 1
+
+    # A later genuine disconnect is a new episode and alerts again.
+    current.close()
+    types = _wait_device_event_count(server, dev.id, "device_offline", 2)
+    assert types.count("device_offline") == 2
+
+
+def test_connection_takeover_does_not_emit_offline_event(server):
+    set_admin_password(server, "admin-pass")
+    dev = _enroll(server, machine_id="TAKEOVER-QUIET")
+    dev.ws.recv_until(lambda m: m["type"] == "lock")
+    for _ in range(5):
+        replacement = Device(server, name=dev.name, machine_id="TAKEOVER-QUIET",
+                             device_id=dev.id, secret=dev.secret)
+        dev.close()
+        dev = replacement
+    time.sleep(0.4)
+    types = _device_event_types(server, dev.id)
+    assert types.count("device_offline") == 0
+    dev.close()
 
 
 def test_web_alert_reporting_and_dedup(server):

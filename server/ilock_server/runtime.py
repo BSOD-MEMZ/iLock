@@ -159,6 +159,14 @@ class Runtime:
         self._lock_state_since: dict[str, float] = {}
         self._unlock_request_seen: dict[str, float] = {}
         self._unlock_resolving: set[int] = set()
+        # Offline-alert debounce: (a) wait for a grace period after a socket
+        # closes before announcing it, (b) while an offline announcement is
+        # unresolved, ignore further flaps until the device has stayed online
+        # for the same grace period. The device's online flag is still updated
+        # immediately; only the admin-visible event is debounced.
+        self._offline_pending: dict[str, asyncio.Task] = {}
+        self._offline_episode: dict[str, dict[str, Any]] = {}
+        self._online_recovery: dict[str, asyncio.Task] = {}
         # Failed unlock-password timestamps, keyed by device id. Keeping this
         # on the device (not the WebSocket connection) means reconnecting no
         # longer resets the brute-force throttle.
@@ -382,6 +390,9 @@ class Runtime:
 
     def forget_device(self, device_id: str) -> None:
         """Drop per-device in-memory state after a device record is deleted."""
+        self._cancel_offline_pending(device_id)
+        self._cancel_online_recovery(device_id)
+        self._offline_episode.pop(device_id, None)
         self._screen_subs.pop(device_id, None)
         for admin in list(self.admins):
             admin.subscribed.discard(device_id)
@@ -394,6 +405,101 @@ class Runtime:
         stale = [key for key in self._web_alert_seen if key and key[0] == device_id]
         for key in stale:
             self._web_alert_seen.pop(key, None)
+
+    # -------------------------------------------------- offline debounce
+    @staticmethod
+    def _cancel_task(tasks: dict[str, asyncio.Task], device_id: str) -> bool:
+        task = tasks.pop(device_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+        return task is not None
+
+    def _cancel_offline_pending(self, device_id: str) -> bool:
+        return self._cancel_task(self._offline_pending, device_id)
+
+    def _cancel_online_recovery(self, device_id: str) -> bool:
+        return self._cancel_task(self._online_recovery, device_id)
+
+    def _cancel_offline_tasks(self) -> None:
+        for tasks in (self._offline_pending, self._online_recovery):
+            for task in list(tasks.values()):
+                if not task.done():
+                    task.cancel()
+            tasks.clear()
+        self._offline_episode.clear()
+
+    def _offline_grace_seconds(self) -> float:
+        raw = self.cfg.get("offline_alert_grace_seconds", 30)
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = 30.0
+        return max(0.0, min(value, 3600.0))
+
+    def _schedule_offline_alert(self, device_id: str) -> None:
+        if device_id in self._offline_episode or device_id in self._offline_pending:
+            return
+        self._offline_pending[device_id] = asyncio.create_task(
+            self._offline_alert_after(device_id), name=f"offline-alert-{device_id}"
+        )
+
+    async def _offline_alert_after(self, device_id: str) -> None:
+        try:
+            await asyncio.sleep(self._offline_grace_seconds())
+        except asyncio.CancelledError:
+            return
+        self._offline_pending.pop(device_id, None)
+        # The device may have reconnected while this task was sleeping. That
+        # reconnect normally cancels the task; this is a second guard for the
+        # race where the reconnect lands at the same loop tick.
+        if self.connections.get(device_id) is not None:
+            return
+        row = self.get_device_row(device_id)
+        if row is None or row["disabled"]:
+            return
+        self._offline_episode[device_id] = {"eventId": None, "alertedAt": iso(self.now())}
+        event = await self.add_event(
+            "device_offline",
+            "学生机已离线",
+            f"{row['name']} 与服务器断开连接，请检查网络或设备状态。",
+            "warning",
+            device_id,
+            {"expected": False, "lastSeen": row["last_seen"]},
+            notify=True,
+        )
+        self._offline_episode[device_id]["eventId"] = event["id"]
+
+    def _schedule_online_recovery(self, device_id: str) -> None:
+        if device_id not in self._offline_episode:
+            return
+        self._cancel_online_recovery(device_id)
+        self._online_recovery[device_id] = asyncio.create_task(
+            self._online_recovery_after(device_id), name=f"online-recovery-{device_id}"
+        )
+
+    async def _online_recovery_after(self, device_id: str) -> None:
+        try:
+            await asyncio.sleep(self._offline_grace_seconds())
+        except asyncio.CancelledError:
+            return
+        self._online_recovery.pop(device_id, None)
+        if self.connections.get(device_id) is None:
+            return
+        self._offline_episode.pop(device_id, None)
+        row = self.get_device_row(device_id)
+        if row is None:
+            return
+        await self._emit_device_online(device_id, row, False)
+
+    async def _emit_device_online(self, device_id: str, row, first_time: bool) -> None:
+        await self.add_event(
+            "device_online",
+            "学生机已上线" if not first_time else "新学生机已加入",
+            f"{row['name']}（{row['ip'] or '未知 IP'}）已连接到服务器。",
+            "info",
+            device_id,
+            {"name": row["name"], "ip": row["ip"], "version": row["client_version"]},
+        )
 
     # ----------------------------------------------------------------- events
     async def add_event(
@@ -694,13 +800,19 @@ class Runtime:
             if row["disabled"]:
                 return "disabled"
 
-        # Replace an existing connection for this device id.
+        # A reconnect within the offline-alert grace period cancels the pending
+        # alarm. Once an alarm has been raised, flapping is part of the same
+        # offline episode until the device stays online past the grace period.
+        pending_cancelled = self._cancel_offline_pending(device_id)
+        offline_episode = device_id in self._offline_episode
+        if pending_cancelled:
+            log.debug("device %s reconnected within offline grace; offline event suppressed", device_id)
+
+        # Replace an existing connection for this device id. Install the new
+        # connection *before* closing the old one: the old socket's close
+        # handler would otherwise see itself as current and raise a spurious
+        # offline event for every reconnect/takeover.
         old = self.connections.get(device_id)
-        if old is not None:
-            try:
-                await old.ws.close(code=4000)
-            except Exception:
-                pass
         conn = DeviceConn(device_id=device_id, ws=ws, ip=ip, version=version,
                           message_ack=bool(hello.get("messageAck")),
                           client_update=bool(hello.get("clientUpdate")))
@@ -742,17 +854,26 @@ class Runtime:
         # Replay teacher messages that were queued while this device was offline
         # (or whose earlier send was never acknowledged).
         await self.flush_pending_messages(conn)
-        first_time = row["first_seen"] == now_iso
-        await self.add_event(
-            "device_online",
-            "学生机已上线" if not first_time else "新学生机已加入",
-            f"{row['name']}（{ip or '未知 IP'}）已连接到服务器。",
-            "info",
-            device_id,
-            {"name": row["name"], "ip": ip, "version": version},
-        )
+        if old is not None:
+            # Close the replaced socket off the registration path: a dead old
+            # link must not delay this device's welcome.
+            asyncio.create_task(self._close_replaced_connection(old),
+                                name=f"close-replaced-{device_id}")
+        if offline_episode:
+            # The online event is delayed until the device stays connected for
+            # the grace period, so reconnect flapping creates no event stream.
+            self._schedule_online_recovery(device_id)
+        elif not pending_cancelled:
+            first_time = row["first_seen"] == now_iso
+            await self._emit_device_online(device_id, row, first_time)
         await self.push_device(device_id)
         return conn
+
+    async def _close_replaced_connection(self, old: DeviceConn) -> None:
+        try:
+            await old.ws.close(code=4000)
+        except Exception:
+            pass
 
     async def device_disconnected(self, conn: DeviceConn) -> None:
         if self.connections.get(conn.device_id) is conn:
@@ -769,6 +890,9 @@ class Runtime:
         row = self.get_device_row(conn.device_id)
         if row is None:
             return
+        # A reconnect that was waiting to be considered stable is over. Any
+        # already-raised offline alert stays part of the same episode.
+        self._cancel_online_recovery(conn.device_id)
         self.db.execute("UPDATE devices SET online = 0, last_seen = ?, connected_at = NULL WHERE id = ?",
                         (now_iso, conn.device_id))
         row = self.get_device_row(conn.device_id)
@@ -790,20 +914,16 @@ class Runtime:
                 {"expected": True, "reason": reason},
                 notify=False,
             )
-        elif not row["disabled"]:
+        elif not row["disabled"] and conn.device_id not in self._offline_episode:
             # A device disconnected because an administrator just disabled it
             # is not a network fault; the device_disabled event already records
             # the action. Raising an offline alarm per disabled device would
             # flood the notification center during bulk operations.
-            await self.add_event(
-                "device_offline",
-                "学生机已离线",
-                f"{row['name']} 与服务器断开连接，请检查网络或设备状态。",
-                "warning",
-                conn.device_id,
-                {"expected": False, "lastSeen": row["last_seen"]},
-                notify=True,
-            )
+            #
+            # Otherwise wait for the grace period: a transient network drop must
+            # not notify. If this device already has an unresolved offline
+            # alert, further reconnects/disconnects are the same episode.
+            self._schedule_offline_alert(conn.device_id)
         await self.push_device(conn.device_id)
 
     # ---------------------------------------------------------- device msgs
@@ -1699,6 +1819,8 @@ class Runtime:
             for conn in list(self.connections.values()):
                 await self._send(conn, {"type": "ping", "ts": iso(now)})
                 if mono - conn.last_seen > timeout:
+                    log.info("device %s silent for %.1fs (limit %ss); closing connection",
+                             conn.device_id, mono - conn.last_seen, timeout)
                     await self._send(conn, {"type": "timeout"})
                     try:
                         await conn.ws.close(code=1001)
@@ -1753,6 +1875,7 @@ class Runtime:
         other admin connection is closed. The importing admin's connection is
         kept so the browser can continue without a login round-trip.
         """
+        self._cancel_offline_tasks()
         devices = list(self.connections.values())
         self.connections.clear()
         for conn in devices:
@@ -1789,6 +1912,7 @@ class Runtime:
 
     async def stop(self) -> None:
         self._stopping = True
+        self._cancel_offline_tasks()
         if self._ticker_task is not None:
             self._ticker_task.cancel()
             try:

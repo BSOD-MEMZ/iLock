@@ -344,6 +344,8 @@ bool StartUninstallerSuspended(PROCESS_INFORMATION& process, std::string& error)
 void CleanupBeforeUninstall() {
   UninstallCleanup::RestoreTaskbar();
   UninstallCleanup::KillILockProcesses();
+  UninstallCleanup::RestoreTaskbar();
+  UninstallCleanup::RestoreExplorerIfMissing();
   for (const std::wstring& profile : UninstallCleanup::ProfileDirectories()) {
     UninstallCleanup::CleanProfile(profile, true);
   }

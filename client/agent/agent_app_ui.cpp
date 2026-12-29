@@ -336,15 +336,17 @@ void AgentApp::CheckLockUiCover() {
     lockUiCoverDeadlineTick_ = 0;
     if (lockUiFallbackActive_) {
       lockUiFallbackActive_ = false;
-      Log::Info("lock screen UI is usable again; hiding taskbar");
+      Log::Info("lock screen UI is usable again; hiding taskbar and shell");
       SetTaskbarHidden(true);
+      StopDesktopShell();
     }
   } else if (lockUiCoverDeadlineTick_ == 0) {
     lockUiCoverDeadlineTick_ = now + kLockUiFallbackMs;
   } else if (!lockUiFallbackActive_ && now >= lockUiCoverDeadlineTick_) {
     lockUiFallbackActive_ = true;
-    Log::Info("lock screen UI unavailable; restoring taskbar");
+    Log::Info("lock screen UI unavailable; restoring taskbar and shell");
     SetTaskbarHidden(false, true);
+    EnsureDesktopShell();
     // A lock window that never painted (or whose main process stopped
     // answering) can still cover the screen. Remove it so the restored
     // taskbar is actually reachable; the UI process is respawned afterwards.

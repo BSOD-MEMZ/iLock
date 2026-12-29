@@ -24,6 +24,10 @@ DEFAULTS: dict[str, Any] = {
     "unlock_password_hash": "",
     "unlock_duration_minutes": 15,
     "offline_timeout_seconds": 25,
+    # A disconnect is announced only after the device has stayed offline for
+    # this long, and the same delay is required before a reconnect ends the
+    # alerting episode. Short flapping therefore produces no notifications.
+    "offline_alert_grace_seconds": 30,
     "web_monitor_enabled": True,
     "blocklist": [],
     "blocklist_updated_at": "",

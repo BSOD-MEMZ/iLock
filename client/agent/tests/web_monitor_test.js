@@ -90,6 +90,7 @@ async function main() {
     LOCALAPPDATA: localAppData,
     ILOCK_SERVER_URL: '',
     ILOCK_UI_EXE: path.join(temp, 'missing-ui-for-test.exe'),
+    ILOCK_SHELL_GUARD: '0',
     ILOCK_DISCOVERY: '0',
   };
   let agent = null;

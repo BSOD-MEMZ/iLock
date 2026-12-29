@@ -26,6 +26,7 @@ import re
 import shutil
 import ssl
 import stat
+import string
 import time
 import uuid
 import urllib.error
@@ -277,6 +278,23 @@ def _validate_artifact_url(url: str, manifest_origin: tuple[str, str, int]) -> s
     return value
 
 
+def bundle_file_name(url: Any) -> str:
+    """File name in a USB/offline bundle for a manifest entry URL.
+
+    The manifest still carries the public URL it was published with; the
+    offline bundle stores the artifacts next to manifest.json under their
+    basename. Only a plain file name is accepted so a signed manifest cannot
+    point outside the bundle folder.
+    """
+    value = str(url or "").strip()
+    if not value:
+        raise OtaError("invalid_manifest", "更新清单缺少文件地址")
+    name = value.replace("\\", "/").rsplit("/", 1)[-1]
+    if not name or name in (".", "..") or "\x00" in name or ":" in name:
+        raise OtaError("invalid_manifest", "更新文件地址无效")
+    return name
+
+
 def validate_public_key(value: str) -> None:
     """Raise OtaError unless ``value`` is a valid Ed25519 public key."""
     _load_public_key(value)
@@ -340,8 +358,15 @@ def validate_manifest(
     channel: str,
     public_key: str,
     manifest_url: str,
+    local_artifacts: bool = False,
 ) -> dict[str, Any]:
-    """Parse and fully validate a signed release manifest."""
+    """Parse and fully validate a signed release manifest.
+
+    ``local_artifacts`` validates the same signed manifest format for an
+    offline bundle copied by USB: entries still need the signed hash/size and
+    a plain file name, but their URLs are not fetched, so their origin is not
+    required to match ``manifest_url``.
+    """
     if not isinstance(raw, (bytes, bytearray)):
         raise OtaError("invalid_manifest", "更新清单格式无效")
     if len(raw) > MAX_MANIFEST_BYTES:
@@ -358,7 +383,7 @@ def validate_manifest(
     if manifest.get("channel") != expected_channel:
         raise OtaError("channel_mismatch", f"更新清单通道不是 {expected_channel}")
     _validate_timestamp(manifest.get("publishedAt"))
-    manifest_origin = _origin(manifest_url)
+    manifest_origin = None if local_artifacts else _origin(manifest_url)
     for target in TARGETS:
         entry = manifest.get(target)
         if not isinstance(entry, dict):
@@ -394,14 +419,23 @@ def validate_manifest(
                 part_digest = part.get("sha256")
                 if not isinstance(part_digest, str) or not SHA256_RE.match(part_digest.lower()):
                     raise OtaError("invalid_manifest", f"{target} 分卷 SHA-256 无效")
-                _validate_artifact_url(str(part.get("url") or ""), manifest_origin)
+                if local_artifacts:
+                    bundle_file_name(part.get("url"))
+                else:
+                    _validate_artifact_url(str(part.get("url") or ""), manifest_origin)
                 part_total += part_size
             if part_total != size:
                 raise OtaError("invalid_manifest", f"{target} 分卷大小之和不匹配")
             if entry.get("url"):
-                _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
+                if local_artifacts:
+                    bundle_file_name(entry.get("url"))
+                else:
+                    _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
         else:
-            _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
+            if local_artifacts:
+                bundle_file_name(entry.get("url"))
+            else:
+                _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
     verify_manifest_signature(manifest, public_key)
     return manifest
 
@@ -511,6 +545,97 @@ def _file_matches(path: Path, size: int, sha256: str) -> bool:
         )
     except OSError:
         return False
+
+
+def _copy_offline_file(source: Path, destination: Path, size: int, sha256: str) -> None:
+    expected = sha256.lower()
+    if _file_matches(destination, size, expected):
+        return
+    try:
+        actual = source.stat().st_size
+    except OSError as exc:
+        raise OtaError("offline_package_missing", f"U 盘中缺少更新文件：{source.name}", 409) from exc
+    if actual != size:
+        raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    _unlink_file(destination)
+    temp = destination.with_name(destination.name + ".copy")
+    _unlink_file(temp)
+    digest = hashlib.sha256()
+    received = 0
+    try:
+        with source.open("rb") as inp, open(temp, "wb") as out:
+            while True:
+                block = inp.read(1024 * 1024)
+                if not block:
+                    break
+                received += len(block)
+                if received > size:
+                    raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+                digest.update(block)
+                out.write(block)
+        if received != size:
+            raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+        if not safe_compare(digest.hexdigest(), expected):
+            raise OtaError("artifact_checksum_mismatch", "更新文件 SHA-256 校验失败", 502)
+        os.replace(temp, destination)
+    except OtaError:
+        _unlink_file(temp)
+        raise
+    except OSError as exc:
+        _unlink_file(temp)
+        raise OtaError("offline_package_missing", f"读取 U 盘更新文件失败：{source.name}", 409) from exc
+
+
+def _copy_offline_artifact(root: Path, entry: dict[str, Any], destination: Path,
+                           version: str) -> None:
+    size = int(entry.get("size") or 0)
+    sha256 = str(entry.get("sha256") or "").lower()
+    if _file_matches(destination, size, sha256):
+        return
+    parts = entry.get("parts")
+    if isinstance(parts, list) and parts:
+        assembled = destination.with_name(destination.name + ".assemble")
+        _unlink_file(assembled)
+        digest = hashlib.sha256()
+        received = 0
+        try:
+            with open(assembled, "wb") as output:
+                for index, part in enumerate(parts, start=1):
+                    source = root / bundle_file_name(part.get("url"))
+                    part_size = int(part.get("size") or 0)
+                    part_sha = str(part.get("sha256") or "").lower()
+                    temp_part = destination.with_name(f"{destination.name}.offline{index}")
+                    try:
+                        _copy_offline_file(source, temp_part, part_size, part_sha)
+                        with open(temp_part, "rb") as source_file:
+                            while True:
+                                block = source_file.read(1024 * 1024)
+                                if not block:
+                                    break
+                                received += len(block)
+                                if received > size:
+                                    raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+                                digest.update(block)
+                                output.write(block)
+                    finally:
+                        _unlink_file(temp_part)
+            if received != size:
+                raise OtaError("artifact_size_mismatch", "更新文件大小与清单不一致", 502)
+            if not safe_compare(digest.hexdigest(), sha256):
+                raise OtaError("artifact_checksum_mismatch", "更新文件 SHA-256 校验失败", 502)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            _unlink_file(destination)
+            os.replace(assembled, destination)
+        except OtaError:
+            _unlink_file(assembled)
+            raise
+        except OSError as exc:
+            _unlink_file(assembled)
+            raise OtaError("offline_package_missing", "读取 U 盘更新文件失败", 409) from exc
+        return
+    source = root / bundle_file_name(entry.get("url"))
+    _copy_offline_file(source, destination, size, sha256)
 
 
 def _download_full_artifact(url: str, partial: Path, size: int, timeout: float) -> None:
@@ -732,6 +857,17 @@ def _download_parts_artifact(
                 _unlink_file(path)
 
 
+def _ensure_no_version_regression(previous: Any, manifest: dict[str, Any]) -> None:
+    """A signed release must never silently roll a known release back."""
+    if not isinstance(previous, dict):
+        return
+    for target in TARGETS:
+        old = previous.get(target) if isinstance(previous.get(target), dict) else {}
+        new = manifest.get(target) if isinstance(manifest.get(target), dict) else {}
+        if version_tuple(str(new.get("version") or "")) < version_tuple(str(old.get("version") or "")):
+            raise OtaError("version_regressed", "更新清单版本低于已检查到的版本")
+
+
 class OtaManager:
     def __init__(
         self,
@@ -755,6 +891,8 @@ class OtaManager:
         self._stage_lock = asyncio.Lock()
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
+        self._offline_task: asyncio.Task | None = None
+        self._last_offline_fingerprint = ""
         self._stopping = False
         self._checking = False
         self._downloading: str | None = None
@@ -772,6 +910,8 @@ class OtaManager:
         state.setdefault("result", "")
         state.setdefault("message", "")
         state.setdefault("manifest", None)
+        state.setdefault("offlineRoot", "")
+        state.setdefault("manifestSource", "network")
         state.setdefault("downloads", {})
         if not isinstance(state.get("downloads"), dict):
             state["downloads"] = {}
@@ -779,6 +919,67 @@ class OtaManager:
 
     def _save_state(self, state: dict[str, Any]) -> None:
         self.cfg.set("ota_state", state)
+
+    # ------------------------------------------------------- offline USB bundle
+    @staticmethod
+    def _offline_bundle_roots() -> list[Path]:
+        override = str(os.environ.get("ILOCK_OFFLINE_UPDATE_DIR") or "").strip()
+        if override:
+            return [Path(override)]
+        # USB media appears as a drive letter. Only a fixed folder at the drive
+        # root is considered, so no deep scan of large drives ever happens.
+        return [Path(f"{letter}:\\iLockUpdate") for letter in string.ascii_uppercase]
+
+    def _find_offline_bundle(self) -> tuple[Path, Path] | None:
+        for root in self._offline_bundle_roots():
+            try:
+                manifest = root / "manifest.json"
+                if manifest.is_file():
+                    return root, manifest
+            except OSError:
+                continue
+        return None
+
+    def _offline_bundle_fingerprint(self) -> str:
+        found = self._find_offline_bundle()
+        if found is None:
+            return ""
+        root, _manifest = found
+        try:
+            parts = [str(root.resolve())]
+            for entry in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+                if not entry.is_file():
+                    continue
+                stat = entry.stat()
+                parts.append(f"{entry.name}:{stat.st_size}:{stat.st_mtime_ns}")
+            return "|".join(parts)
+        except OSError:
+            return ""
+
+    def _offline_manifest_useful(self, manifest: dict[str, Any]) -> bool:
+        """Whether a USB manifest adds something the server does not have yet.
+
+        A USB stick left inserted must not pin the release indefinitely: once
+        the server and its cached client package are current, network OTA runs
+        normally again. The one exception is a missing client package for the
+        current client version, which is exactly what old student machines
+        need for LAN distribution.
+        """
+        server = manifest.get("server") if isinstance(manifest.get("server"), dict) else {}
+        client = manifest.get("client") if isinstance(manifest.get("client"), dict) else {}
+        try:
+            if version_tuple(str(server.get("version") or "")) > version_tuple(self.server_version):
+                return True
+            client_version = str(client.get("version") or "")
+            current = self._client_current()
+            if version_tuple(client_version) > version_tuple(current):
+                return True
+            if (version_tuple(client_version) == version_tuple(current)
+                    and self.current_client_package(client_version) is None):
+                return True
+        except OtaError:
+            return False
+        return False
 
     def _client_current(self) -> str:
         try:
@@ -936,6 +1137,7 @@ class OtaManager:
             "publicKeyConfigured": bool(str(self.cfg.get("ota_public_key") or "").strip()),
             "checking": self._checking,
             "downloading": self._downloading,
+            "manifestSource": str(state.get("manifestSource") or "network"),
             "current": {
                 "serverVersion": self.server_version,
                 "clientVersion": self._client_current(),
@@ -967,9 +1169,46 @@ class OtaManager:
             self._checking = True
             state = self._load_state()
             try:
-                url, _origin_value = validate_manifest_url(str(self.cfg.get("ota_manifest_url") or ""))
                 public_key = str(self.cfg.get("ota_public_key") or "").strip()
                 channel = str(self.cfg.get("ota_channel") or DEFAULT_CHANNEL).strip() or DEFAULT_CHANNEL
+
+                # A USB bundle ("<drive>:\iLockUpdate") is the manual carrier
+                # for environments where the public release site is unreachable
+                # or over quota. It uses the same signed manifest and is only
+                # preferred while it would actually update something.
+                offline = await asyncio.to_thread(self._find_offline_bundle)
+                if offline is not None:
+                    root, manifest_path = offline
+                    try:
+                        raw_offline = await asyncio.to_thread(manifest_path.read_bytes)
+                        offline_manifest = validate_manifest(
+                            raw_offline, channel=channel, public_key=public_key,
+                            manifest_url="offline-bundle", local_artifacts=True,
+                        )
+                        if self._offline_manifest_useful(offline_manifest):
+                            previous = state.get("manifest") if isinstance(state.get("manifest"), dict) else None
+                            _ensure_no_version_regression(previous, offline_manifest)
+                            state.update({
+                                "manifestUrl": "",
+                                "channel": channel,
+                                "etag": "",
+                                "checkedAt": iso(utcnow()),
+                                "result": "ok",
+                                "message": "",
+                                "manifest": offline_manifest,
+                                "offlineRoot": str(root),
+                                "manifestSource": "offline",
+                            })
+                            self._save_state(state)
+                            log.info("offline update bundle accepted from %s", root)
+                            return self.status()
+                        log.info("offline update bundle at %s is not newer; checking network", root)
+                    except OtaError as exc:
+                        log.warning("offline update bundle at %s rejected: %s", root, exc.message)
+                    except OSError:
+                        log.warning("offline update bundle at %s could not be read", root)
+
+                url, _origin_value = validate_manifest_url(str(self.cfg.get("ota_manifest_url") or ""))
                 same_source = (
                     state.get("manifestUrl") == url
                     and state.get("channel") == channel
@@ -983,6 +1222,8 @@ class OtaManager:
                     state["message"] = "更新清单未变化"
                     state["manifestUrl"] = url
                     state["channel"] = channel
+                    state["offlineRoot"] = ""
+                    state["manifestSource"] = "network"
                     self._save_state(state)
                     return self.status()
 
@@ -992,15 +1233,7 @@ class OtaManager:
                 # A signed release may add versions, but must never silently
                 # roll a known release back to an older download.
                 previous = state.get("manifest") if same_source else None
-                if isinstance(previous, dict):
-                    for target in TARGETS:
-                        old = previous.get(target) if isinstance(previous.get(target), dict) else {}
-                        new = manifest.get(target, {})
-                        try:
-                            if version_tuple(str(new.get("version") or "")) < version_tuple(str(old.get("version") or "")):
-                                raise OtaError("version_regressed", "更新清单版本低于已检查到的版本")
-                        except OtaError:
-                            raise
+                _ensure_no_version_regression(previous, manifest)
                 state.update({
                     "manifestUrl": url,
                     "channel": channel,
@@ -1009,6 +1242,8 @@ class OtaManager:
                     "result": "ok",
                     "message": "",
                     "manifest": manifest,
+                    "offlineRoot": "",
+                    "manifestSource": "network",
                 })
                 self._save_state(state)
                 return self.status()
@@ -1056,16 +1291,22 @@ class OtaManager:
                     and destination.stat().st_size == size
                 )
                 if not cached:
-                    manifest_origin = _origin(str(state.get("manifestUrl") or ""))
-                    parts = entry.get("parts")
-                    if isinstance(parts, list) and parts:
+                    offline_root = str(state.get("offlineRoot") or "").strip()
+                    if offline_root:
                         await asyncio.to_thread(
-                            _download_parts_artifact, parts, manifest_origin,
-                            destination, sha256, size,
+                            _copy_offline_artifact, Path(offline_root), entry, destination, version,
                         )
                     else:
-                        url = _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
-                        await asyncio.to_thread(_download_artifact, url, destination, sha256, size)
+                        manifest_origin = _origin(str(state.get("manifestUrl") or ""))
+                        parts = entry.get("parts")
+                        if isinstance(parts, list) and parts:
+                            await asyncio.to_thread(
+                                _download_parts_artifact, parts, manifest_origin,
+                                destination, sha256, size,
+                            )
+                        else:
+                            url = _validate_artifact_url(str(entry.get("url") or ""), manifest_origin)
+                            await asyncio.to_thread(_download_artifact, url, destination, sha256, size)
                     state.setdefault("downloads", {})[target] = {
                         "version": version,
                         "filename": filename,
@@ -1303,22 +1544,46 @@ class OtaManager:
 
     # --------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        if self._task is not None and not self._task.done():
-            return
         self._stopping = False
-        self._task = asyncio.create_task(self._loop(), name="ilock-ota")
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._loop(), name="ilock-ota")
+        if self._offline_task is None or self._offline_task.done():
+            self._offline_task = asyncio.create_task(self._offline_watch(), name="ilock-ota-offline")
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
-        task = self._task
-        self._task = None
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
+        for attr in ("_task", "_offline_task"):
+            task = getattr(self, attr)
+            setattr(self, attr, None)
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+    async def _offline_watch(self) -> None:
+        """Pick up a newly inserted USB update without waiting a full check interval."""
+        try:
+            while not self._stopping:
+                await asyncio.sleep(5)
+                if self._stopping:
+                    break
+                if not bool(self.cfg.get("ota_enabled")):
+                    continue
+                try:
+                    fingerprint = await asyncio.to_thread(self._offline_bundle_fingerprint)
+                except Exception:
+                    continue
+                if fingerprint and fingerprint != self._last_offline_fingerprint:
+                    self._last_offline_fingerprint = fingerprint
+                    log.info("offline update bundle detected; checking now")
+                    self._wake.set()
+                elif not fingerprint:
+                    self._last_offline_fingerprint = ""
+        except asyncio.CancelledError:
+            raise
 
     def wake(self) -> None:
         """Re-read configuration and check soon (used by the config API)."""

@@ -222,6 +222,7 @@ async function main() {
       APPDATA: temp,
       ILOCK_SERVER_URL: `http://127.0.0.1:${port}`,
       ILOCK_UI_EXE: path.join(temp, 'missing-ui-for-test.exe'),
+      ILOCK_SHELL_GUARD: '0',
     };
     agent = spawn(AGENT, [], { env, stdio: 'ignore', windowsHide: true });
 
@@ -298,7 +299,7 @@ async function main() {
       }
     }
     ui = new UiClient(socket);
-    ui.send({ type: 'ui-hello', version: '0.2.2' });
+    ui.send({ type: 'ui-hello', version: '0.2.3' });
     const order = ['info', 'conn', 'lock', 'config', 'prefs', 'messages', 'toasts'];
     for (const type of order) {
       const msg = await ui.readNext(4000);

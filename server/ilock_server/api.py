@@ -110,6 +110,7 @@ class SettingsBody(BaseModel):
     lockPersonalization: bool | None = None
     unlockDurationMinutes: int | None = None
     offlineTimeoutSeconds: int | None = None
+    offlineAlertGraceSeconds: int | None = None
     screenIntervalMs: int | None = None
     screenWidth: int | None = None
     screenQuality: int | None = None
@@ -641,6 +642,7 @@ def create_app(
             "globalWallpaperSize": wp_path.stat().st_size if wp_path else 0,
             "unlockDurationMinutes": cfg.get("unlock_duration_minutes"),
             "offlineTimeoutSeconds": cfg.get("offline_timeout_seconds"),
+            "offlineAlertGraceSeconds": cfg.get("offline_alert_grace_seconds"),
             "screenIntervalMs": cfg.get("screen_interval_ms"),
             "screenWidth": cfg.get("screen_width"),
             "screenQuality": cfg.get("screen_quality"),
@@ -853,6 +855,7 @@ def create_app(
                 "lockPersonalization": bool(cfg.get("lock_personalization", False)),
                 "unlockDurationMinutes": cfg.get("unlock_duration_minutes"),
                 "offlineTimeoutSeconds": cfg.get("offline_timeout_seconds"),
+                "offlineAlertGraceSeconds": cfg.get("offline_alert_grace_seconds"),
                 "screenIntervalMs": cfg.get("screen_interval_ms"),
                 "screenWidth": cfg.get("screen_width"),
                 "screenQuality": cfg.get("screen_quality"),
@@ -938,7 +941,10 @@ def create_app(
                 raw_settings["unlockDurationMinutes"], "解锁时长（分钟）", 1, 1440)
         if "offlineTimeoutSeconds" in raw_settings:
             updates["offline_timeout_seconds"] = require_int(
-                raw_settings["offlineTimeoutSeconds"], "离线判定时间（秒）", 20, 300)
+                raw_settings["offlineTimeoutSeconds"], "离线判定时间（秒）", 20, 7200)
+        if "offlineAlertGraceSeconds" in raw_settings:
+            updates["offline_alert_grace_seconds"] = require_int(
+                raw_settings["offlineAlertGraceSeconds"], "离线提醒延迟（秒）", 0, 3600)
         if "screenIntervalMs" in raw_settings:
             updates["screen_interval_ms"] = require_int(
                 raw_settings["screenIntervalMs"], "画面刷新间隔（毫秒）", 300, 10000)
@@ -1767,10 +1773,15 @@ def create_app(
             updates["unlock_duration_minutes"] = body.unlockDurationMinutes
             changed.append("unlockDurationMinutes")
         if body.offlineTimeoutSeconds is not None and body.offlineTimeoutSeconds != cfg.get("offline_timeout_seconds"):
-            if not 20 <= body.offlineTimeoutSeconds <= 300:
-                raise HTTPException(status_code=400, detail="离线判定时间需在 20~300 秒之间")
+            if not 20 <= body.offlineTimeoutSeconds <= 7200:
+                raise HTTPException(status_code=400, detail="离线判定时间需在 20~7200 秒之间")
             updates["offline_timeout_seconds"] = body.offlineTimeoutSeconds
             changed.append("offlineTimeoutSeconds")
+        if body.offlineAlertGraceSeconds is not None and body.offlineAlertGraceSeconds != cfg.get("offline_alert_grace_seconds"):
+            if not 0 <= body.offlineAlertGraceSeconds <= 3600:
+                raise HTTPException(status_code=400, detail="离线提醒延迟需在 0~3600 秒之间")
+            updates["offline_alert_grace_seconds"] = body.offlineAlertGraceSeconds
+            changed.append("offlineAlertGraceSeconds")
         if body.screenIntervalMs is not None and body.screenIntervalMs != cfg.get("screen_interval_ms"):
             if not 300 <= body.screenIntervalMs <= 10000:
                 raise HTTPException(status_code=400, detail="画面刷新间隔需在 300~10000 毫秒之间")
@@ -2382,8 +2393,12 @@ def create_app(
                     await rt.handle_device_message(conn, msg)
                 except Exception:
                     log.exception("failed handling device message %s", msg.get("type"))
-        except WebSocketDisconnect:
-            pass
+        except WebSocketDisconnect as exc:
+            # Keep the close code in the server log: it distinguishes a normal
+            # network loss (1001/1006) from the server's own timeout close.
+            if conn is not None:
+                log.info("device %s websocket closed code=%s", conn.device_id,
+                         getattr(exc, "code", None))
         except Exception:
             log.exception("device websocket error")
         finally:

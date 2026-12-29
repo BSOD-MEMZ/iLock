@@ -225,7 +225,8 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
   - 时区（锁屏计划按此时区计算，默认 `Asia/Shanghai`）
   - 学生密码解锁时长（分钟，默认 15）
   - 解锁密码只允许 4~64 位 ASCII 数字（服务端 `PUT /api/unlock-password` 严格校验，旧的非数字密码无法再通过校验）
-  - 离线判定时间（秒，默认 25，可设 20~300；不得短于学生端心跳口径，否则会把正常在线的学生机误判为离线）
+  - 离线判定时间（秒，默认 25，可设 20~7200；不得短于学生端心跳口径，否则会把正常在线的学生机误判为离线）
+  - 离线提醒延迟（秒，默认 30，可设 0~3600；短于该时间的断线重连不产生通知，同一轮反复掉线只提醒一次）
   - 实时画面刷新间隔（毫秒，默认 1500）、缩略图宽度（默认 480，最高 640）与 JPEG 质量（默认 42，最高 50）；学生端还会强制把每帧缩放到高度不超过 500px 再发送
   - 学生端连接地址（留空自动选择服务端的主局域网地址）
 - 学生端数据目录：`%APPDATA%\iLockClient\`（`state.json`、`prefs.json`、`policy.json`、`device.json`、`client.log`、`wallpapers/`，以及按需 Electron UI 的 Chromium 缓存）。`state.json` 里的 `lastScheduleCache` 保存离线计划、`messageCache` 保存最近 50 条老师消息，`offlineUnlock` 保存服务端下发的离线校验器（DPAPI 加密，只有成功连接服务器并收到配置后才会写入）；`policy.json` 缓存最近一次服务端下发的全局壁纸/个性化策略，供离线启动时回退使用；`wallpapers/global-<version>.*` 是下载后的全局壁纸。
@@ -236,7 +237,7 @@ powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
 ### 最小客户端架构
 
 - **唯一常驻进程**：`iLockAgent.exe`（`client/agent/`，C++17、无可见窗口、静态链接运行库）负责托盘、WebSocket 连接与重连、离线计划计算、锁屏状态、预置配置/偏好同步、屏幕采集、解锁请求、远程关机/重启和界面进程生命周期。它只依赖 Windows 系统 DLL，不再依赖 Electron 或 Node。
-- **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。锁屏期间任务栏由代理用 `ShowWindow` 隐藏 `Shell_TrayWnd`，不结束 `explorer.exe`；如果锁屏界面 30 秒内仍不可用，代理会恢复任务栏并继续重试，界面恢复后再隐藏。代理锁定时会另起 `iLockLauncher.exe --taskbar-guard`；代理自身崩溃或被结束时，它结束残留的锁屏 UI 并恢复任务栏。
+- **按需 Electron**：`iLockClient.exe` 就是 Electron 壳，但只在锁屏、设置窗口或老师消息弹窗需要时由代理启动。UI 项目没有 WebSocket/服务端连接代码；连接状态、锁屏状态、偏好、消息等都通过命名管道 `\\.\pipe\iLockAgentUI` 的逐行 JSON 快照和 RPC 获得。解锁后锁屏窗口被销毁，没有其他窗口时 Electron 主进程立即退出；代理也有 3 秒兜底退出与 1 秒强制终止。锁屏期间如果 UI 崩溃/断管，代理会重新拉起 UI。锁屏期间任务栏由代理用 `ShowWindow` 隐藏 `Shell_TrayWnd`，并让当前会话的 `explorer.exe` 退出（移除开始菜单、操作中心等触摸手势仍可触发的系统壳层），每秒复查一次；解锁、代理退出或锁屏界面 30 秒内不可用时恢复任务栏并重新启动 `explorer.exe`。代理锁定时会另起 `iLockLauncher.exe --taskbar-guard`；代理自身崩溃或被结束时，它结束残留的锁屏 UI、恢复任务栏并启动 `explorer.exe`。
 - **托盘**：右键菜单包含打开设置、锁屏置顶、保持焦点和退出；「退出 iLock」不再直接退出，而是让 Electron 弹出锁屏密码确认窗口：在线时代理把密码经 `action:authorize` 发给服务端校验并记录 `client_exit` 通知后才退出，离线时改用 `state.json` 中 DPAPI 保护的离线校验器校验（锁屏状态下也可用正确密码退出）。第二个 `iLockAgent.exe`（例如开始菜单快捷方式）不会启动新实例，而是通知现有实例打开设置。Windows 启动项指向 `iLockAgent.exe`，不再在登录时启动 Electron。
 - **构建与打包**：`client/agent/build.ps1` 生成 `iLockAgent.exe`；`client/scripts/pack.js` 每次打包都会重新编译代理，并把 `iLockAgent.exe` 与 `iLockClient.exe` 一起放进安装包根目录，再从同一份 payload 生成 Inno Setup 单文件安装器 `iLockSetup.exe`，同时发布 zip 与安装器。安装器会停止/替换两个进程并清理旧版启动项和卸载项；支持 Authenticode 签名（见「构建学生端安装包」）。
 - **身份与网络地址**：服务端首次登记时为每台学生机生成唯一 `deviceId` 和 `deviceSecret`（保存在 `state.json`），另在 `device.json` 中保存稳定的 `machineId`。**IP 不是身份的一部分**：学生机 IP 变化后重连仍按 `deviceId`/`deviceSecret` 识别为同一台设备，只更新 IP 字段；凭据失效时服务端按 `machineId` 复用原记录并轮换密钥。代理在 `hello` 中上报所有活动适配器的本机 IPv4（`ips`），网络接口变化时再发送 `ips` 更新；服务端存库并在设备属性中显示“本机 IP”。`bootstrap.json`/`state.json` 支持有序的 `serverUrls` 列表；没有可用地址或断线时，代理还会向局域网广播发现请求（UDP 47800），用 `/api/health` 返回的服务器实例 ID 校验后自动更新地址，因此同一服务端换 IP 后无需重装。多个地址应指向同一台服务端，新增/移除同一服务端的地址不会清除设备凭据，切换到完全不同的地址集合才会重新登记。
@@ -473,6 +474,20 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 - `POST /api/ota/stage` / `POST /api/ota/apply` — 手动暂存/切换服务端更新
 - `GET /api/updates/client/<version>.zip` — 局域网下载已校验的学生端包
 - `POST /api/client/update/authorize` — `iLockService` 校验学生端更新 token
+
+### 无外网 / U 盘离线 OTA
+
+发布源不可用（例如 Netlify 额度用尽）时，仍可把已签名的发布目录带过去：
+
+1. 在发布机执行 `tools\release\publish.ps1 -PublishDir <U盘>\iLockUpdate`（仍用默认的
+   `-BaseUrl`，清单签名不变）。
+2. 把 U 盘插到管理端服务器上。服务端每 5 秒检查各盘符根目录的
+   `<盘符>:\iLockUpdate\manifest.json`；发现新的签名清单后自动按原有流程验签、校验
+   SHA-256、缓存并应用服务端包，同时缓存学生端包并通过局域网分发。
+3. 更新完成后拔掉 U 盘即可。U 盘里只需 `manifest.json` 和同目录下的
+   `server-*.zip`、`client-*.zip`（或分卷 `.partN`），布局与 `publish.ps1` 输出一致。
+   无效签名、损坏文件或被篡改的分卷都会被拒绝。
+
 
 ### 发布一次更新
 

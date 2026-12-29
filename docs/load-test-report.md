@@ -67,7 +67,7 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 - 复现：设置 `offline_timeout_seconds=10`，用旧代理行为（15 秒心跳、不回应服务端 `ping`）的模拟设备连接；16 秒内服务端以 `timeout` 关闭连接。管理面允许 10 秒，而代理每 15 秒才发一次心跳，且不回复服务端应用层 `ping`。
 - 修复：
   - 代理收到服务端 `ping` 时立即回一个 `heartbeat`（约每 6 秒刷新一次 `last_seen`）；
-  - 服务端设置校验改为 **20~300 秒**，ticker 同样以 20 秒为下限（保护旧版代理和旧数据库里已经保存的 10 秒配置）；管理面板输入框下限改为 20。
+  - 服务端设置校验改为 **20~7200 秒**，ticker 同样以 20 秒为下限（保护旧版代理和旧数据库里已经保存的 10 秒配置）；管理面板输入框下限改为 20；uvicorn 协议级 ping 已关闭，避免它绕过管理员设置的离线判定时间提前断连。
 - 回归：`test_settings_update_is_atomic` 校验 10 秒被拒绝、20 秒接受；`probes.py` 让不回复 ping 的旧式 15 秒心跳设备以 20 秒阈值在线 24 秒不超时。
 
 ### 4. 解锁密码错误次数在重连后清零

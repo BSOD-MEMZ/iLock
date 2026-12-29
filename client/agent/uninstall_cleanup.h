@@ -13,6 +13,9 @@ constexpr wchar_t kServicePipeName[] = L"\\\\.\\pipe\\iLockService";
 constexpr wchar_t kInnoAppKey[] = L"{EAAD68C0-4683-4FAB-BD18-280A1618E41F}_is1";
 
 void RestoreTaskbar();
+// Locking kills explorer.exe; the uninstall helpers restore it when they run
+// in the interactive user session (no-op from the LocalSystem service).
+void RestoreExplorerIfMissing();
 void KillILockProcesses();
 bool DeleteTree(const std::wstring& path, int attempts = 12);
 bool DeleteFileRetry(const std::wstring& path, int attempts = 10);

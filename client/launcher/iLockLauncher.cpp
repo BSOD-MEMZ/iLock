@@ -178,6 +178,41 @@ void RestoreTaskbar() {
   EnumWindows(ShowTaskbarProc, 0);
 }
 
+BOOL CALLBACK FindShellWindowProc(HWND hwnd, LPARAM lParam) {
+  wchar_t cls[64] = {0};
+  if (GetClassNameW(hwnd, cls, _countof(cls)) == 0) return TRUE;
+  if (_wcsicmp(cls, L"Shell_TrayWnd") != 0) return TRUE;
+  *reinterpret_cast<HWND*>(lParam) = hwnd;
+  return FALSE;
+}
+
+bool ShellWindowExists() {
+  HWND found = nullptr;
+  EnumWindows(FindShellWindowProc, reinterpret_cast<LPARAM>(&found));
+  return found != nullptr;
+}
+
+// The agent kills explorer while locking. If it dies while locked, the lock
+// UI is gone too; start the shell again so the student gets a usable desktop
+// instead of a black screen.
+void StartExplorerIfMissing() {
+  if (ShellWindowExists()) return;
+  wchar_t windowsDir[MAX_PATH] = {0};
+  const UINT length = GetWindowsDirectoryW(windowsDir, _countof(windowsDir));
+  if (length == 0 || length >= _countof(windowsDir)) return;
+  const std::wstring exe = std::wstring(windowsDir) + L"\\explorer.exe";
+  std::wstring command = L"\"" + exe + L"\"";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                      windowsDir, &si, &process)) {
+    return;
+  }
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+}
+
 // The agent is gone, so any surviving lock window is orphaned. A hung UI would
 // otherwise keep covering the taskbar we are about to restore.
 void KillUiProcesses() {
@@ -209,6 +244,9 @@ int RunTaskbarGuard(const wchar_t* pidText) {
     CloseHandle(process);
   }
   KillUiProcesses();
+  RestoreTaskbar();
+  StartExplorerIfMissing();
+  Sleep(250);
   RestoreTaskbar();
   return 0;
 }

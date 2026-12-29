@@ -121,6 +121,30 @@ void RestoreTaskbar() {
       0);
 }
 
+void RestoreExplorerIfMissing() {
+  if (GetSystemMetrics(SM_SHUTTINGDOWN) != 0) return;
+  DWORD session = 0;
+  if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return;
+  // The LocalSystem service lives in session 0; explorer started there would
+  // be invisible. Only the interactive console session can restore its shell.
+  if (session != WTSGetActiveConsoleSessionId()) return;
+  if (GetShellWindow() != nullptr) return;
+  wchar_t windowsDir[MAX_PATH] = {0};
+  const UINT length = GetWindowsDirectoryW(windowsDir, _countof(windowsDir));
+  if (length == 0 || length >= _countof(windowsDir)) return;
+  const std::wstring exe = std::wstring(windowsDir) + L"\\explorer.exe";
+  std::wstring command = L"\"" + exe + L"\"";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                      windowsDir, &si, &process)) {
+    return;
+  }
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+}
+
 void KillILockProcesses() {
   const DWORD self = GetCurrentProcessId();
   HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

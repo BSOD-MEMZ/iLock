@@ -67,8 +67,14 @@ def main() -> None:
         socket.getaddrinfo("127.0.0.1", args.port)
     except Exception:
         pass
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info", ws_ping_interval=25,
-                ws_ping_timeout=30)
+    # The application-level heartbeat/ticker owns offline detection, which the
+    # admin can raise up to 7200 s. Uvicorn's protocol-level ping used to close
+    # connections after ~55 s (25 s interval + 30 s pong timeout), which made
+    # every larger offline timeout ineffective and produced constant offline
+    # alarms. Disable that independent timeout and let the ticker/agent
+    # heartbeats decide; otherwise the effective offline timeout is capped.
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info", ws_ping_interval=None,
+                ws_ping_timeout=None)
 
 
 if __name__ == "__main__":

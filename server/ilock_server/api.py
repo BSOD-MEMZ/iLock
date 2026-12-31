@@ -1324,6 +1324,10 @@ def create_app(
         if path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
+        else:
+            # Admin UI assets (HTML/JS/CSS): always revalidate so a server
+            # update is visible on the next reload instead of a stale cache.
+            response.headers.setdefault("Cache-Control", "no-cache")
         if response.headers.get("content-type", "").startswith("text/html"):
             response.headers.setdefault("X-Frame-Options", "DENY")
             response.headers.setdefault("Referrer-Policy", "no-referrer")

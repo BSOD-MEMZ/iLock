@@ -66,7 +66,6 @@
     root: null,
     rows: null,
     stripMain: null,
-    langButton: null,
     shiftKey: null,
     keyButtons: [],
     pointerTarget: null,
@@ -198,7 +197,6 @@
       ? (landscape ? 283.5 : 302.4)
       : (landscape ? 176 : 205.6);
     const stripDp = tablet ? 44 : (landscape ? 36 : 40);
-    const edgeDp = (tablet || landscape) ? 54 : 36;
     const stripMarginDp = tablet ? (landscape ? 180 : 54) : (landscape ? 54 : 36);
     let total = Math.round(vh * (landscape || tablet ? 0.46 : 0.34));
     total = Math.max(180, Math.min(total, Math.round(vh * 0.55)));
@@ -231,13 +229,11 @@
     const hintRatio = tablet ? 0.23 : (landscape ? 0.30 : 0.25);
     const radius = Math.max(6, Math.round(8 * dpScale));
     const iconSize = Math.max(14, Math.round(24 * dpScale));
-    const stripIcon = Math.max(14, Math.round(24 * dpScale));
     const suggestion = Math.max(12, Math.round(18 * dpScale));
     const suggestionMinWidth = Math.max(30, Math.round(44 * dpScale));
     const suggestionPad = Math.max(4, Math.round(6 * dpScale));
     const actionRadius = Math.round(120 * dpScale);
     const stripMargin = Math.max(sidePad, Math.min(Math.round(stripMarginDp * dpScale), Math.round(vw * 0.12)));
-    const stripKeyWidth = Math.round(edgeDp * dpScale);
     const hintPadX = Math.max(1, Math.round(3 * dpScale));
     const hintPadY = Math.max(1, Math.round(1.5 * dpScale));
     const font = Math.max(14, Math.round(keyHeight * letterRatio));
@@ -252,7 +248,6 @@
     style.setProperty("--osk-action-radius", `${actionRadius}px`);
     style.setProperty("--osk-strip-height", `${strip}px`);
     style.setProperty("--osk-strip-pad", `${stripMargin}px`);
-    style.setProperty("--osk-strip-key-width", `${stripKeyWidth}px`);
     style.setProperty("--osk-side-pad", `${sidePad}px`);
     style.setProperty("--osk-font-size", `${font}px`);
     style.setProperty("--osk-hint-font-size", `${hintFont}px`);
@@ -262,7 +257,6 @@
     style.setProperty("--osk-suggestion-size", `${suggestion}px`);
     style.setProperty("--osk-suggestion-min-width", `${suggestionMinWidth}px`);
     style.setProperty("--osk-suggestion-pad", `${suggestionPad}px`);
-    style.setProperty("--osk-strip-icon-size", `${stripIcon}px`);
     style.setProperty("--osk-icon-size", `${iconSize}px`);
   }
 
@@ -611,14 +605,15 @@
     state.lastShiftTap = 0;
     renderStrip();
     updateShiftVisual();
-    syncLangButton();
+    refreshLangKey();
   }
 
-  function syncLangButton() {
-    if (!state.langButton) return;
-    state.langButton.hidden = state.langForced;
-    state.langButton.setAttribute("aria-label", state.lang === "zh" ? "切换到英文" : "切换到中文");
-    state.langButton.title = state.lang === "zh" ? "切换到英文" : "切换到中文";
+  function refreshLangKey() {
+    const key = state.rows && state.rows.querySelector(".osk-lang-key");
+    if (!key) return;
+    const label = state.lang === "zh" ? "切换到英文" : "切换到中文";
+    key.setAttribute("aria-label", label);
+    key.title = label;
   }
 
   function rebuildStrip() {
@@ -665,10 +660,8 @@
         }
       }
     }
-    syncLangButton();
   }
   function renderStrip() { rebuildStrip(); }
-
   // ------------------------------------------------------------ key building
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
@@ -715,6 +708,11 @@
     }
     delete key.dataset.longPressed;
 
+    if (opts.action === "language") {
+      toggleLanguage();
+      key.classList.remove("pressed");
+      return;
+    }
     if (opts.action === "shift") {
       const now = performance.now();
       if (now - state.lastShiftTap < 320) {
@@ -843,6 +841,14 @@
       ? ICONS.return : ICONS.done;
   }
 
+  function makeLangKey() {
+    const label = state.lang === "zh" ? "切换到英文" : "切换到中文";
+    return makeKey({
+      action: "language", cls: "osk-lang-key", html: ICONS.globe,
+      weight: 1, ariaLabel: label,
+    });
+  }
+
   function rebuild() {
     if (!state.rows) return;
     updateKeyboardMetrics();
@@ -870,13 +876,19 @@
         ...letterKeys(LETTER_ROWS[2]),
         makeKey({ action: "backspace", cls: "osk-fn", html: ICONS.backspace, weight: 1.5, ariaLabel: "删除" }),
       ]);
-      row([
+      const bottom = [
         makeKey({ action: "layer", target: "symbols", cls: "osk-fn", label: "?123", weight: 1.5 }),
         makeKey({ cls: "osk-fn", char: ",", label: ",", weight: 1 }),
-        makeKey({ action: "space", cls: "osk-space", label: " ", weight: 5, ariaLabel: "空格" }),
+      ];
+      // key_space_5kw.xml: with language switching the globe key takes 10 %
+      // and the spacebar becomes 40 %; without it the spacebar is 50 %.
+      if (!state.langForced) bottom.push(makeLangKey());
+      bottom.push(
+        makeKey({ action: "space", cls: "osk-space", label: " ", weight: state.langForced ? 5 : 4, ariaLabel: "空格" }),
         makeKey({ cls: "osk-fn", char: ".", label: ".", weight: 1 }),
-        makeKey({ action: "enter", cls: "osk-enter", html: enterIcon(), weight: 1.5, ariaLabel: "换行" }),
-      ]);
+        makeKey({ action: "enter", cls: "osk-enter", html: enterIcon(), weight: 1.5, ariaLabel: "换行" })
+      );
+      row(bottom);
     } else if (state.layer === "symbols") {
       row(SYMBOL_ROWS[0].map((ch) => makeKey({ char: ch, label: ch })));
       row(SYMBOL_ROWS[1].map((ch) => makeKey({ char: ch, label: ch })), "osk-row-middle");
@@ -932,16 +944,7 @@
     strip.className = "osk-strip";
     const stripMain = document.createElement("div");
     stripMain.className = "osk-strip-main";
-    const langButton = document.createElement("button");
-    langButton.type = "button";
-    langButton.className = "osk-lang";
-    langButton.innerHTML = ICONS.globe;
-    langButton.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleLanguage();
-    });
-    strip.append(stripMain, langButton);
+    strip.append(stripMain);
     root.append(strip);
 
     const rows = document.createElement("div");
@@ -953,7 +956,6 @@
 
     state.root = root;
     state.stripMain = stripMain;
-    state.langButton = langButton;
     state.rows = rows;
     syncThemeClass();
     updateKeyboardMetrics();

@@ -26,7 +26,6 @@
   --osk-action-radius: 120px;
   --osk-strip-height: 40px;
   --osk-strip-pad: 36px;
-  --osk-strip-key-width: 36px;
   --osk-side-pad: 0px;
   --osk-font-size: 30px;
   --osk-hint-font-size: 14px;
@@ -36,7 +35,6 @@
   --osk-suggestion-size: 18px;
   --osk-suggestion-min-width: 44px;
   --osk-suggestion-pad: 6px;
-  --osk-strip-icon-size: 24px;
   --osk-icon-size: 36px;
   --osk-bg: var(--md-sys-color-surface-container-low, #1d1b20);
   --osk-key: var(--md-sys-color-surface-container-high, #2b2930);
@@ -108,6 +106,7 @@
   display: flex;
   align-items: stretch;
   padding-left: var(--osk-strip-pad);
+  padding-right: var(--osk-strip-pad);
   background: var(--osk-bg);
 }
 .osk-strip-main {
@@ -181,31 +180,6 @@
   cursor: pointer;
   touch-action: manipulation;
 }
-.osk-lang {
-  flex: none;
-  width: var(--osk-strip-key-width);
-  height: 100%;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--osk-text);
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-.osk-lang:active {
-  background: color-mix(in srgb, var(--osk-text) 12%, transparent);
-}
-.osk-lang[hidden] { display: none; }
-.osk-lang svg {
-  width: var(--osk-strip-icon-size);
-  height: var(--osk-strip-icon-size);
-  display: block;
-}
-
 /* --------------------------------------------------------------- rows */
 .osk-rows {
   flex: none;

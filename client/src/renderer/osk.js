@@ -113,6 +113,7 @@
     shiftKey: null,
     keyButtons: [],
     pointerTarget: null,
+    touchGesture: null,
     hideTimer: null,
     internalEdit: false,
     // language
@@ -1261,6 +1262,7 @@
     state.input = null;
     state.field = null;
     state.pointerTarget = null;
+    state.touchGesture = null;
     state.layer = "letters";
     state.pinyin = "";
     state.candidates = [];
@@ -1284,14 +1286,51 @@
   }
 
   // ------------------------------------------------------------ DOM events
+  // On a touchscreen the keyboard opening resizes the page.  If that happens
+  // while the finger is still down, the synthesized mousedown/click lands on
+  // whatever moved under the finger (for example a dialog backdrop) and can
+  // blur the field or dismiss the dialog.  Touch gestures therefore queue the
+  // keyboard until the tap has fully finished; mouse/pen stay immediate.
+  function queueTouchShow(input) {
+    if (state.touchGesture) {
+      state.touchGesture.pendingShow = input;
+      state.touchGesture.deferHide = false;
+      return;
+    }
+    show(input);
+  }
+  function requestHide() {
+    if (state.touchGesture) {
+      state.touchGesture.deferHide = true;
+      return;
+    }
+    scheduleHide();
+  }
+  function finishTouchGesture(cancelled) {
+    const gesture = state.touchGesture;
+    if (!gesture) return;
+    const settle = () => {
+      if (state.touchGesture !== gesture) return;
+      state.touchGesture = null;
+      const pending = gesture.pendingShow;
+      if (!cancelled && pending) { show(pending); return; }
+      if (gesture.deferHide) scheduleHide();
+    };
+    if (cancelled) settle();
+    else setTimeout(settle, 0);
+  }
+
   document.addEventListener("pointerdown", (event) => {
     buildIfNeeded();
     const path = event.composedPath ? event.composedPath() : [];
     if (state.root && path.includes(state.root)) return;
+    if (event.pointerType === "touch" && !state.touchGesture) {
+      state.touchGesture = { pointerId: event.pointerId, pendingShow: null, deferHide: false };
+    }
     const input = firstEditableInPath(path);
     if (input) {
       state.pointerTarget = { input, field: fieldOf(input), at: performance.now() };
-      if (deepActiveElement() === input) show(input);
+      if (deepActiveElement() === input) queueTouchShow(input);
       return;
     }
     const field = path.find((node) => node && node.matches &&
@@ -1299,11 +1338,22 @@
     if (field) {
       state.pointerTarget = { input: null, field, at: performance.now() };
       const inner = nativeInputOf(field);
-      if (inner && deepActiveElement() === inner) show(inner);
+      if (inner && deepActiveElement() === inner) queueTouchShow(inner);
       return;
     }
     state.pointerTarget = null;
-    if (state.open) scheduleHide();
+    if (state.open) requestHide();
+  }, true);
+
+  window.addEventListener("pointerup", (event) => {
+    const gesture = state.touchGesture;
+    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    finishTouchGesture(false);
+  }, true);
+  window.addEventListener("pointercancel", (event) => {
+    const gesture = state.touchGesture;
+    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    finishTouchGesture(true);
   }, true);
 
   document.addEventListener("focusin", (event) => {
@@ -1319,14 +1369,17 @@
     const matches = Boolean(recent) &&
       (target.input === input || (target.field && target.field === field));
     if (matches) {
-      show(input);
+      queueTouchShow(input);
+    } else if (state.open && state.input === input) {
+      if (state.touchGesture) state.touchGesture.deferHide = false;
     } else if (state.open && state.input !== input) {
-      hide();
+      if (state.touchGesture) state.touchGesture.pendingShow = input;
+      else hide();
     }
   }, true);
 
   document.addEventListener("focusout", () => {
-    if (state.open) scheduleHide();
+    if (state.open) requestHide();
   }, true);
 
   document.addEventListener("input", (event) => {

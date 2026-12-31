@@ -1455,7 +1455,14 @@
     });
   }
   if (el.requestReasonCancel) el.requestReasonCancel.addEventListener("click", closeReasonDialog);
-  if (el.requestReasonBackdrop) el.requestReasonBackdrop.addEventListener("click", closeReasonDialog);
+  // Close on pointerdown rather than click: opening the on-screen keyboard
+  // moves the dialog above it during the tap, so the synthesized click after
+  // touchend would otherwise land on the backdrop and dismiss the dialog
+  // before anything can be typed.
+  if (el.requestReasonBackdrop) el.requestReasonBackdrop.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    closeReasonDialog();
+  });
   if (el.requestReasonSend) el.requestReasonSend.addEventListener("click", submitReasonRequest);
   el.unlockSubmit.addEventListener("click", submitUnlock);
   el.unlockDelete.addEventListener("click", deletePinDigit);

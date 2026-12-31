@@ -236,8 +236,8 @@ function pageData(extra = {}) {
   };
 }
 
-async function renderStatic(browser, { file, name, width, height, dark = true, data, after }) {
-  const context = await browser.newContext({ viewport: { width, height }, colorScheme: dark ? 'dark' : 'light', deviceScaleFactor: 1 });
+async function renderStatic(browser, { file, name, width, height, dark = true, data, after, hasTouch = false }) {
+  const context = await browser.newContext({ viewport: { width, height }, colorScheme: dark ? 'dark' : 'light', deviceScaleFactor: 1, hasTouch });
   const page = await context.newPage();
   page.on('pageerror', (err) => console.error(`[${name}] pageerror:`, err.message));
   page.on('console', (msg) => { if (msg.type() === 'error') console.error(`[${name}] console:`, msg.text()); });
@@ -453,6 +453,71 @@ try {
         for (const ch of 'nihao') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
         await page.waitForSelector('#ilock-osk .osk-candidate', { timeout: 8000 });
         await page.waitForTimeout(120);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-touch-request-keyboard', width: 1920, height: 1080, data: pageData(), hasTouch: true,
+      after: async (page) => {
+        await page.locator('#btn-show-unlock').tap();
+        await page.waitForTimeout(400);
+        await page.locator('#btn-request-unlock').tap();
+        await page.waitForTimeout(420);
+        // Real taps hold the finger down for ~100 ms. Dispatch with a delay so
+        // layout shifts caused by opening the keyboard happen mid-gesture,
+        // exactly like on a touchscreen.
+        const touchHold = async (selector, holdMs = 140) => {
+          const box = await page.locator(selector).boundingBox();
+          if (!box) throw new Error('no box for ' + selector);
+          const cdp = await page.context().newCDPSession(page);
+          const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+          await page.waitForTimeout(holdMs);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await cdp.detach();
+        };
+        await touchHold('#request-reason-input');
+        await page.waitForTimeout(600);
+        const state = await page.evaluate(() => {
+          const dialog = document.getElementById('request-reason-dialog');
+          const osk = document.getElementById('ilock-osk');
+          const field = document.getElementById('request-reason-input');
+          const inner = field && field.shadowRoot && field.shadowRoot.querySelector('textarea, input');
+          return {
+            dialogOpen: dialog.classList.contains('open') && !dialog.classList.contains('hidden'),
+            oskOpen: Boolean(osk && osk.classList.contains('open')),
+            focused: Boolean(inner && inner === field.shadowRoot.activeElement),
+          };
+        });
+        if (!state.dialogOpen || !state.oskOpen || !state.focused) {
+          throw new Error('touch tap on reason input closed the dialog or keyboard: ' + JSON.stringify(state));
+        }
+        // A second tap in the text field must not dismiss it either.
+        await touchHold('#request-reason-input');
+        await page.waitForTimeout(300);
+        const again = await page.evaluate(() => ({
+          dialogOpen: document.getElementById('request-reason-dialog').classList.contains('open'),
+          oskOpen: document.getElementById('ilock-osk').classList.contains('open'),
+        }));
+        if (!again.dialogOpen || !again.oskOpen) {
+          throw new Error('second touch tap closed the dialog or keyboard: ' + JSON.stringify(again));
+        }
+        // Tapping a reason chip while the keyboard is open must fill the field
+        // and keep everything open.
+        await touchHold('#request-reason-chips md-filter-chip >> nth=0');
+        await page.waitForTimeout(300);
+        const chipState = await page.evaluate(() => {
+          const field = document.getElementById('request-reason-input');
+          const inner = field && field.shadowRoot && field.shadowRoot.querySelector('textarea, input');
+          return {
+            dialogOpen: document.getElementById('request-reason-dialog').classList.contains('open'),
+            oskOpen: document.getElementById('ilock-osk').classList.contains('open'),
+            focused: Boolean(inner && field.shadowRoot.activeElement === inner),
+            value: inner ? inner.value : null,
+          };
+        });
+        if (!chipState.dialogOpen || !chipState.oskOpen || !chipState.focused || chipState.value !== '对下答案') {
+          throw new Error('touch tap on reason chip broke dialog/keyboard: ' + JSON.stringify(chipState));
+        }
       },
     });
     await renderStatic(browser, {
@@ -845,6 +910,65 @@ try {
         for (const ch of 'zhongguo') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
         await page.waitForSelector('#ilock-osk .osk-candidate', { timeout: 8000 });
         await page.waitForTimeout(120);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/settings.html', name: 'settings-touch-keyboard', width: 1000, height: 760, data: pageData(), hasTouch: true,
+      after: async (page) => {
+        const tapHold = async (locator, holdMs = 140) => {
+          const box = await locator.boundingBox();
+          if (!box) throw new Error('no box for touch target');
+          const cdp = await page.context().newCDPSession(page);
+          const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+          await page.waitForTimeout(holdMs);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await cdp.detach();
+        };
+        await page.locator('.st-tab[data-panel="widgets"]').tap();
+        await page.waitForTimeout(300);
+        const field = page.locator('#weather-query');
+        await tapHold(field);
+        await page.waitForTimeout(600);
+        const readState = () => page.evaluate(() => {
+          const field = document.getElementById('weather-query');
+          const inner = field && field.shadowRoot && field.shadowRoot.querySelector('input, textarea');
+          const osk = document.getElementById('ilock-osk');
+          return {
+            oskOpen: Boolean(osk && osk.classList.contains('open')),
+            focused: Boolean(inner && field.shadowRoot.activeElement === inner),
+            activePanel: document.querySelector('.st-tab.active')?.dataset.panel || null,
+          };
+        });
+        const first = await readState();
+        if (!first.oskOpen || !first.focused || first.activePanel !== 'widgets') {
+          throw new Error('touch tap on settings field did not keep keyboard: ' + JSON.stringify(first));
+        }
+        await tapHold(field);
+        await page.waitForTimeout(300);
+        const second = await readState();
+        if (!second.oskOpen || !second.focused || second.activePanel !== 'widgets') {
+          throw new Error('second touch tap closed settings keyboard: ' + JSON.stringify(second));
+        }
+        // Switching to another field while the keyboard is open must keep the
+        // keyboard up and move focus without a layout shift mid-gesture.
+        await page.evaluate(() => document.getElementById('custom-text').scrollIntoView({ block: 'center' }));
+        await page.waitForTimeout(150);
+        await tapHold(page.locator('#custom-text'));
+        await page.waitForTimeout(300);
+        const switched = await page.evaluate(() => {
+          const field = document.getElementById('custom-text');
+          const inner = field && field.shadowRoot && field.shadowRoot.querySelector('input, textarea');
+          const osk = document.getElementById('ilock-osk');
+          return {
+            oskOpen: Boolean(osk && osk.classList.contains('open')),
+            focused: Boolean(inner && field.shadowRoot.activeElement === inner),
+            activePanel: document.querySelector('.st-tab.active')?.dataset.panel || null,
+          };
+        });
+        if (!switched.oskOpen || !switched.focused || switched.activePanel !== 'widgets') {
+          throw new Error('touch switch to another field closed settings keyboard: ' + JSON.stringify(switched));
+        }
       },
     });
     await renderStatic(browser, {

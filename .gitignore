@@ -37,6 +37,7 @@ release-public-key.txt
 *.key
 
 # 临时文件
+/build/
 __pycache__/
 *.pyc
 .pytest_cache/

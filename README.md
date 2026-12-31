@@ -395,8 +395,8 @@ node tests/web_monitor_test.js
 # 打包学生端（重新编译 agent + 卸载服务，生成 zip 与 Inno Setup 安装器，并发布到 server/static/downloads）
 cd ..
 npm run pack
-# 如果 client/dist 正在运行导致目录被占用，可临时换输出目录：
-$env:ILOCK_PACK_OUT="$env:TEMP\ilock-pack"; npm run pack
+# 如果 client/dist 正在运行导致目录被占用，换成仓库内的备用输出目录（build/ 已被 git 忽略）：
+$env:ILOCK_PACK_OUT="D:\Dev\iLock\build\pack"; npm run pack
 
 # 界面截图验证（需要 Edge + 一个运行中的服务端）
 cd tools/ui

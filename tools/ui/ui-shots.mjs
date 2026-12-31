@@ -435,7 +435,24 @@ try {
         await page.waitForTimeout(350);
         await page.locator('#request-reason-input').click();
         await page.waitForTimeout(520);
-        await page.locator('#ilock-osk .osk-key[data-char="b"]').click();
+        for (const ch of 'nihao') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
+        await page.waitForSelector('#ilock-osk .osk-candidate', { timeout: 8000 });
+        await page.waitForTimeout(120);
+      },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-request-keyboard-light', width: 1920, height: 1080, dark: false,
+      data: pageData({ prefs: { ...prefs, wallpaper: 'preset:card_1506_normal', theme: 'light', wallpaperDim: 0.1 } }),
+      after: async (page) => {
+        await page.locator('#btn-show-unlock').click();
+        await page.waitForTimeout(360);
+        await page.locator('#btn-request-unlock').click();
+        await page.waitForTimeout(350);
+        await page.locator('#request-reason-input').click();
+        await page.waitForTimeout(520);
+        for (const ch of 'nihao') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
+        await page.waitForSelector('#ilock-osk .osk-candidate', { timeout: 8000 });
+        await page.waitForTimeout(120);
       },
     });
     await renderStatic(browser, {
@@ -739,8 +756,12 @@ try {
       after: async (page) => {
         await page.locator('.st-tab[data-panel="widgets"]').click();
         await page.waitForTimeout(250);
+        await page.locator('#weather-query input').fill('');
         await page.locator('#weather-query').click();
         await page.waitForTimeout(520);
+        for (const ch of 'zhongguo') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
+        await page.waitForSelector('#ilock-osk .osk-candidate', { timeout: 8000 });
+        await page.waitForTimeout(120);
       },
     });
     await renderStatic(browser, {

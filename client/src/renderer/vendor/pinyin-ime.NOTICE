@@ -1,0 +1,14 @@
+pinyin-ime 1.0.2
+https://github.com/catcherinsky/pinyin-ime
+MIT License — see pinyin-ime.LICENSE in this directory.
+
+The vendored files are generated from the original package:
+  vendor/pinyin-ime-engine.js  <pinyin-ime/dist/index.js> (esbuild IIFE;
+                                the package's default dictionary import is
+                                externalized because iLock supplies its own
+                                lazy-loaded dictionary module)
+  vendor/pinyin-ime-dict.js    <pinyin-ime/dist/dictionary/google_pinyin_dict.js>
+                                (esbuild IIFE; same MIT-licensed dictionary)
+
+The Google pinyin dictionary shipped by pinyin-ime is derived from
+https://github.com/dongyuwei/web-pinyin-ime.

@@ -299,7 +299,13 @@ md-outlined-card.panel {
 .day-tag { width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--md-sys-color-surface-container-high); color: var(--md-sys-color-on-surface-variant); font-size: 12px; font-weight: 500; }
 .day-tag.on { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
 .schedule-name { font-weight: 500; }
-.schedule-time { font-family: var(--m3e-font-mono); font-size: 13px; color: var(--md-sys-color-on-surface-variant); }
+.schedule-time { white-space: nowrap; }
+.schedule-table tbody tr { cursor: pointer; }
+.schedule-table tbody tr:hover td { background: color-mix(in srgb, var(--md-sys-color-on-surface) 5%, transparent); }
+.schedule-table .actions { align-items: center; }
+.schedule-table .actions md-switch { margin-left: 4px; }
+.schedule-delete { --md-icon-button-icon-color: var(--md-sys-color-error); }
+.switch-line md-switch { flex: none; }
 .pill {
   display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 10px;
   border-radius: var(--md-sys-shape-corner-full); background: var(--md-sys-color-surface-container-high);

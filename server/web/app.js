@@ -335,6 +335,22 @@
     node.setAttribute("aria-hidden", "true");
     return node;
   };
+  // Material Symbols Rounded "edit" glyph (not part of the 34-icon subset in
+  // compose-m3e.css, so draw it inline with the same 960px metrics).
+  const EDIT_GLYPH_PATH = "M200-200h57l391-391-57-57-391 391v57Zm-80 80v-170l528-527q12-11 26.5-17t30.5-6q16 0 31 6t26 18l55 56q12 11 17.5 26t5.5 30q0 16-5.5 30.5T817-647L290-120H120Zm640-584-56-56 56 56Zm-141 85-28-29 57 57-29-28Z";
+  function editIcon(size = 18) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 -960 960 960");
+    svg.setAttribute("width", size);
+    svg.setAttribute("height", size);
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("aria-hidden", "true");
+    svg.style.flex = "none";
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", EDIT_GLYPH_PATH);
+    svg.append(path);
+    return svg;
+  }
   // Material Symbols Rounded glyph "desktop_windows" (24px grid). The idle
   // screen preview draws it as inline SVG: if the icon webfont has not been
   // applied, its PUA codepoint falls back to a Chinese system font glyph.
@@ -2034,42 +2050,41 @@
       return;
     }
     const wrap = el("md-outlined-card", { class: "panel" });
-    const table = el("table", { class: "table" });
+    const table = el("table", { class: "table schedule-table" });
     table.append(el("thead", {}, el("tr", {},
-      el("th", {}, "计划名称"), el("th", {}, "星期"), el("th", {}, "时间段"), el("th", {}, "状态"),
-      el("th", {}, "下次变化"), el("th", {}, "适用设备"), el("th", {}, "")
+      el("th", {}, "计划名称"), el("th", {}, "星期"), el("th", {}, "时间段"),
+      el("th", {}, "下次变化"), el("th", {}, "")
     )));
     const tbody = el("tbody");
     for (const s of state.schedules) {
       const days = dayList(s.days || []);
       const dayTags = el("div", { class: "day-tags" }, ...days.map((d) => el("span", { class: `day-tag ${d.on ? "on" : ""}` }, d.label)));
-      let statusPill;
-      if (!s.enabled) statusPill = el("span", { class: "pill off" }, "已停用");
-      else if (s.active) statusPill = el("span", { class: "pill danger" }, "生效中");
-      else statusPill = el("span", { class: "pill on" }, "已启用");
       const nextText = !s.enabled ? "—" : s.active ? `结束于 ${fmtDateTime(s.nextStart)}` : (s.nextStart ? fmtDateTime(s.nextStart) : "—");
-      const scope = (s.deviceIds && s.deviceIds.length)
-        ? `${s.deviceIds.length} 台指定设备`
-        : "全部设备";
-      const row = el("tr", {},
+      const editButton = el("button", {
+        class: "btn xs ghost", onclick: (e) => { e.stopPropagation(); scheduleModal(s); },
+        "aria-label": `编辑「${s.name}」`, title: "编辑",
+      }, editIcon(18));
+      const deleteButton = el("button", {
+        class: "btn xs ghost schedule-delete", onclick: (e) => { e.stopPropagation(); deleteSchedule(s); },
+        "aria-label": `删除「${s.name}」`, title: "删除",
+      }, icon("trash", 18));
+      const enabledSwitch = document.createElement("md-switch");
+      enabledSwitch.selected = Boolean(s.enabled);
+      enabledSwitch.setAttribute("aria-label", `启用「${s.name}」`);
+      enabledSwitch.addEventListener("click", (e) => e.stopPropagation());
+      enabledSwitch.addEventListener("change", (e) => { e.stopPropagation(); toggleSchedule(s, enabledSwitch.selected); });
+      const row = el("tr", { class: "schedule-row", onclick: () => scheduleModal(s) },
         el("td", {}, el("div", { class: "schedule-name" }, s.name)),
         el("td", {}, dayTags),
         el("td", {}, el("span", { class: "schedule-time" }, timeRange(s.startTime, s.endTime))),
-        el("td", {}, statusPill),
         el("td", { class: "muted" }, nextText),
-        el("td", { class: "muted" }, scope),
-        el("td", { class: "actions-cell" }, el("div", { class: "actions" },
-          el("button", { class: "btn xs ghost", onclick: () => toggleSchedule(s) }, s.enabled ? "停用" : "启用"),
-          el("button", { class: "btn xs ghost", onclick: () => scheduleModal(s) }, "编辑"),
-          el("button", { class: "btn xs danger", onclick: () => deleteSchedule(s) }, "删除")
-        ))
+        el("td", { class: "actions-cell" }, el("div", { class: "actions" }, editButton, deleteButton, enabledSwitch))
       );
       tbody.append(row);
     }
     table.append(tbody);
     wrap.append(table);
     content.append(wrap);
-    content.append(el("p", { class: "hint" }, "提示：如果计划的时间段跨越午夜（例如 22:00 - 06:00），星期指的是开始时间所在的那一天。"));
   }
   function scheduleModal(existing) {
     const isEdit = Boolean(existing);
@@ -2098,8 +2113,10 @@
     const endInput = document.createElement("m3e-time-picker");
     endInput.setAttribute("label", "结束时间");
     endInput.value = s.endTime;
-    const enabledToggle = el("input", { type: "checkbox" }); enabledToggle.checked = s.enabled !== false;
-    const enabledWrap = el("label", { class: "checkline" }, enabledToggle, "启用该计划");
+    const enabledToggle = document.createElement("md-switch");
+    enabledToggle.selected = s.enabled !== false;
+    enabledToggle.setAttribute("aria-label", "启用该计划");
+    const enabledWrap = el("div", { class: "checkline switch-line" }, enabledToggle, "启用该计划");
     // device scope
     let scopeAll = !(s.deviceIds && s.deviceIds.length);
     let scopeSet = new Set(s.deviceIds || []);
@@ -2138,7 +2155,7 @@
       if (!scopeAll && scopeSet.size === 0) { toast("请选择至少一台设备", "", "warning"); return; }
       const payload = {
         name, days: Array.from(daysState).sort(), startTime: startInput.value, endTime: endInput.value,
-        enabled: enabledToggle.checked, deviceIds: scopeAll ? null : Array.from(scopeSet),
+        enabled: Boolean(enabledToggle.selected), deviceIds: scopeAll ? null : Array.from(scopeSet),
       };
       save.disabled = true;
       try {
@@ -2163,12 +2180,13 @@
     });
     setTimeout(() => nameInput.focus(), 30);
   }
-  async function toggleSchedule(s) {
+  async function toggleSchedule(s, nextEnabled) {
+    const enabled = nextEnabled === undefined ? !s.enabled : Boolean(nextEnabled);
     try {
-      await api(`/api/schedules/${s.id}`, { method: "PUT", body: { name: s.name, days: s.days, startTime: s.startTime, endTime: s.endTime, enabled: !s.enabled, deviceIds: s.deviceIds } });
-      toast(s.enabled ? "计划已停用" : "计划已启用", s.name, "success", 2000);
+      await api(`/api/schedules/${s.id}`, { method: "PUT", body: { name: s.name, days: s.days, startTime: s.startTime, endTime: s.endTime, enabled, deviceIds: s.deviceIds } });
+      toast(enabled ? "计划已启用" : "计划已停用", s.name, "success", 2000);
       loadSchedules();
-    } catch (e) { toast("操作失败", e.message, "danger"); }
+    } catch (e) { toast("操作失败", e.message, "danger"); loadSchedules(); }
   }
   function deleteSchedule(s) {
     confirmDialog({

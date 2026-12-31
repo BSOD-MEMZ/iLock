@@ -301,7 +301,6 @@ class AgentApp {
   // Website alerts: one scan at a time, with a per-host report throttle so a
   // persistent window title/DNS entry cannot spam the server.
   std::atomic<bool> webScanRunning_{false};
-  int64_t webHistorySinceMs_ = 0;
   std::unordered_map<std::string, int64_t> webReportSeen_;
 
   Connection::State connState_ = Connection::State::Disconnected;

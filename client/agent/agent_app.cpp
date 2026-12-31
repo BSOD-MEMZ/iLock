@@ -108,8 +108,13 @@ std::vector<std::string> LocalIPv4Addresses() {
   return result;
 }
 
-std::vector<std::string> WebPatternsFromConfig(const nlohmann::json& web) {
-  std::vector<std::string> patterns;
+// Browser history is scanned with a rolling window. Chromium can commit a
+// visit a little after the navigation, and a newly added rule must catch a
+// page the student already has open. The per-host report throttle below
+// prevents a page from alerting more than once.
+constexpr int64_t kWebHistoryLookbackMs = 5 * 60 * 1000;
+
+std::vector<std::string> WebPatternsFromConfig(const nlohmann::json& web) {  std::vector<std::string> patterns;
   if (!web.is_object()) return patterns;
   const auto it = web.find("patterns");
   if (it == web.end() || !it->is_array()) return patterns;
@@ -530,7 +535,6 @@ bool AgentApp::Initialize(HINSTANCE instance, bool requestSettings) {
   SetTimer(hwnd_, TIMER_UI_WATCH, 500, nullptr);
   SetTimer(hwnd_, TIMER_DISCOVERY_RETRY, 20000, nullptr);
   SetTimer(hwnd_, TIMER_UPDATE_APPLY, 15000, nullptr);
-  webHistorySinceMs_ = NowMs() - 60000;
   SetTimer(hwnd_, TIMER_WEB_SCAN, 2000, nullptr);
 
   if (serverUrls_.empty()) {
@@ -976,6 +980,9 @@ void AgentApp::HandleWelcome(const nlohmann::json& msg) {
 }
 
 void AgentApp::ApplyServerConfig(const nlohmann::json& cfg, bool updateLock) {
+  const std::vector<std::string> previousWebPatterns =
+      WebPatternsFromConfig(serverConfig_.webMonitor);
+  const bool previousWebEnabled = WebMonitorEnabled(serverConfig_.webMonitor);
   ServerConfig next;
   if (cfg.contains("schedules") && cfg["schedules"].is_array()) {
     // The server sends every schedule with its deviceIds; the offline cache
@@ -1024,6 +1031,14 @@ void AgentApp::ApplyServerConfig(const nlohmann::json& cfg, bool updateLock) {
 
   serverConfig_ = std::move(next);
   serverConfigSynced_ = true;
+  const bool webRulesChanged =
+      WebPatternsFromConfig(serverConfig_.webMonitor) != previousWebPatterns ||
+      WebMonitorEnabled(serverConfig_.webMonitor) != previousWebEnabled;
+  if (webRulesChanged) {
+    // A rule that was just added/re-enabled must be able to alert immediately,
+    // even if the same host produced an alert earlier in this process.
+    webReportSeen_.clear();
+  }
   nlohmann::json cache = nlohmann::json::object();
   cache["schedules"] = serverConfig_.schedules;
   cache["timezone"] = serverConfig_.timezone;
@@ -1541,12 +1556,9 @@ void AgentApp::StartWebScan() {
   if (quitting_ || webScanRunning_.load()) return;
   const std::vector<std::string> patterns = WebPatternsFromConfig(serverConfig_.webMonitor);
   if (!WebMonitorEnabled(serverConfig_.webMonitor) || patterns.empty() || !IsConnectedNow()) {
-    // Drop the look-back while the monitor is off or offline so enabling it
-    // later cannot surface old browsing as a new alert.
-    webHistorySinceMs_ = NowMs() - 5000;
     return;
   }
-  const int64_t since = webHistorySinceMs_ > 0 ? webHistorySinceMs_ : (NowMs() - 60000);
+  const int64_t since = NowMs() - kWebHistoryLookbackMs;
   if (webScanRunning_.exchange(true)) return;
   const HWND target = hwnd_;
   try {
@@ -1598,7 +1610,6 @@ void AgentApp::OnWebScanResult(WebMonitor::ScanResult* result) {
       }
     }
   }
-  webHistorySinceMs_ = result->startedAtMs - 3000;
   delete result;
 }
 

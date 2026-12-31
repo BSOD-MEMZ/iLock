@@ -1785,6 +1785,9 @@ class Runtime:
         self.cfg.set("web_monitor_enabled", bool(enabled))
         self.cfg.set("blocklist", normalized)
         self.cfg.set("blocklist_updated_at", iso(self.now()))
+        # New/re-enabled rules must be able to alert right away even if this
+        # host was reported under an earlier version of the rule set.
+        self._web_alert_seen.clear()
         await self.push_config()
         return {
             "enabled": bool(enabled),

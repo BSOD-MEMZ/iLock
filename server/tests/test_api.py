@@ -814,12 +814,25 @@ def test_web_alert_reporting_and_dedup(server):
     time.sleep(0.4)
     st = httpx.get(f"{server.base}/api/state", headers=headers).json()
     assert len([e for e in st["events"] if e["type"] == "web_alert"]) == 2
+    # Editing the rules clears the dedupe window, so a re-checked site can
+    # raise a fresh alert immediately.
+    httpx.put(f"{server.base}/api/blocklist", headers=headers,
+              json={"enabled": True, "patterns": ["bilibili.com"]})
+    dev.ws.recv_until(lambda m: m["type"] == "config")
+    dev.ws.send({"type": "web:report", "items": [{"host": "bilibili.com", "source": "history"}]})
+    deadline = time.time() + 4
+    while time.time() < deadline:
+        st = httpx.get(f"{server.base}/api/state", headers=headers).json()
+        if len([e for e in st["events"] if e["type"] == "web_alert"]) >= 3:
+            break
+        time.sleep(0.1)
+    assert len([e for e in st["events"] if e["type"] == "web_alert"]) == 3
     # Disabled monitor ignores reports.
     httpx.put(f"{server.base}/api/blocklist", headers=headers, json={"enabled": False, "patterns": ["qq.com"]})
     dev.ws.send({"type": "web:report", "items": [{"host": "qq.com", "source": "history"}]})
     time.sleep(0.4)
     st = httpx.get(f"{server.base}/api/state", headers=headers).json()
-    assert len([e for e in st["events"] if e["type"] == "web_alert"]) == 2
+    assert len([e for e in st["events"] if e["type"] == "web_alert"]) == 3
 
 
 def test_schedules_api_and_push(server):

@@ -5,7 +5,9 @@
  *
  * A Chromium History database is seeded in a throw-away LOCALAPPDATA with:
  *   - a recent visit to a blocked host (example.com) plus an allowed host;
- *   - an old visit to another blocked host outside the initial look-back.
+ *   - a visit 3 minutes ago to another blocked host (recent.example.com),
+ *     which must still be caught after the server enables the rule;
+ *   - an old visit (10 minutes ago) outside the history look-back window.
  * The mock server pushes webMonitor {enabled:true, patterns:["example.com"]}.
  * The agent must report only the recent blocked host over the WebSocket
  * (`web:report`) from the `history` source, without reporting the old visit or
@@ -77,13 +79,15 @@ async function main() {
   const insert = db.prepare('INSERT INTO urls(url, title, last_visit_time) VALUES (?, ?, ?)');
   const now = BigInt(Date.now());
   const recent = (now + 11644473600000n) * 1000n;
+  const threeMinutesAgo = (now - 3n * 60n * 1000n + 11644473600000n) * 1000n;
   const old = (now - 10n * 60n * 1000n + 11644473600000n) * 1000n;
   insert.run('https://example.com/video', 'Video - Example', recent);
   insert.run('https://allowed.test/', 'Allowed', recent);
+  insert.run('https://recent.example.com/', 'Recent Visit', threeMinutesAgo);
   insert.run('https://old.example.com/', 'Old Visit', old);
   db.close();
 
-  const server = startMockServer(['example.com']);
+  const server = startMockServer(['example.com', 'recent.example.com']);
   const env = {
     ...process.env,
     APPDATA: temp,
@@ -106,6 +110,7 @@ async function main() {
     assert(Array.isArray(report.items), 'web:report.items must be an array');
     const hosts = report.items.map((item) => item.host);
     assert(hosts.includes('example.com'), 'reported hosts: ' + JSON.stringify(hosts));
+    assert(hosts.includes('recent.example.com'), 'recent history must be caught: ' + JSON.stringify(hosts));
     assert(!hosts.includes('allowed.test'), 'allowed host must not be reported: ' + JSON.stringify(hosts));
     assert(!hosts.includes('old.example.com'), 'old history visit must not be reported: ' + JSON.stringify(hosts));
     const item = report.items.find((entry) => entry.host === 'example.com');

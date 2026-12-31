@@ -293,12 +293,27 @@ std::vector<BrowserHistorySource> ChromiumHistorySources() {
   };
   static const Product kProducts[] = {
       {L"Google\\Chrome\\User Data", "chrome"},
+      {L"Google\\Chrome Beta\\User Data", "chrome"},
+      {L"Google\\Chrome Dev\\User Data", "chrome"},
+      {L"Google\\Chrome SxS\\User Data", "chrome"},
       {L"Chromium\\User Data", "chromium"},
       {L"Microsoft\\Edge\\User Data", "edge"},
+      {L"Microsoft\\Edge Beta\\User Data", "edge"},
+      {L"Microsoft\\Edge Dev\\User Data", "edge"},
+      {L"Microsoft\\Edge SxS\\User Data", "edge"},
       {L"BraveSoftware\\Brave-Browser\\User Data", "brave"},
+      {L"BraveSoftware\\Brave-Browser-Beta\\User Data", "brave"},
+      {L"BraveSoftware\\Brave-Browser-Nightly\\User Data", "brave"},
+      {L"Vivaldi\\User Data", "vivaldi"},
+      {L"Yandex\\YandexBrowser\\User Data", "yandex"},
+      {L"Arc\\User Data", "arc"},
       {L"360ChromeX\\Chrome\\User Data", "360chrome"},
       {L"360Chrome\\Chrome\\User Data", "360chrome"},
       {L"Tencent\\QQBrowser\\User Data", "qqbrowser"},
+      // Opera keeps History directly in the profile folder rather than in a
+      // Chrome-style "Default" child directory.
+      {L"Opera Software\\Opera Stable", "opera"},
+      {L"Opera Software\\Opera GX Stable", "opera"},
   };
   std::vector<BrowserHistorySource> out;
   const std::wstring local = GetEnvWide(L"LOCALAPPDATA");
@@ -310,6 +325,11 @@ std::vector<BrowserHistorySource> ChromiumHistorySources() {
       ec.clear();
       continue;
     }
+    const std::filesystem::path direct = base / L"History";
+    if (std::filesystem::is_regular_file(direct, ec)) {
+      out.push_back({direct.wstring(), product.browser});
+    }
+    ec.clear();
     std::filesystem::directory_iterator it(
         base, std::filesystem::directory_options::skip_permission_denied, ec);
     const std::filesystem::directory_iterator end;

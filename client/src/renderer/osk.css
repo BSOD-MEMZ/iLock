@@ -23,12 +23,19 @@
   --osk-top-pad: 2px;
   --osk-bottom-pad: 4px;
   --osk-radius: 12px;
+  --osk-action-radius: 120px;
   --osk-strip-height: 40px;
+  --osk-strip-pad: 36px;
+  --osk-strip-key-width: 36px;
   --osk-side-pad: 0px;
   --osk-font-size: 30px;
   --osk-hint-font-size: 14px;
+  --osk-hint-pad-x: 3px;
+  --osk-hint-pad-y: 1px;
   --osk-label-factor: .62;
   --osk-suggestion-size: 18px;
+  --osk-suggestion-min-width: 44px;
+  --osk-suggestion-pad: 6px;
   --osk-strip-icon-size: 24px;
   --osk-icon-size: 36px;
   --osk-bg: var(--md-sys-color-surface-container-low, #1d1b20);
@@ -100,7 +107,7 @@
   height: var(--osk-strip-height);
   display: flex;
   align-items: stretch;
-  padding-left: max(var(--osk-side-pad), 12px);
+  padding-left: var(--osk-strip-pad);
   background: var(--osk-bg);
 }
 .osk-strip-main {
@@ -132,9 +139,9 @@
 }
 .osk-candidate {
   flex: 0 1 auto;
-  min-width: 44px;
+  min-width: var(--osk-suggestion-min-width);
   height: 100%;
-  padding: 0 .55em;
+  padding: 0 var(--osk-suggestion-pad);
   border: 0;
   border-right: 1px solid var(--osk-divider);
   border-radius: 0;
@@ -176,7 +183,7 @@
 }
 .osk-lang {
   flex: none;
-  width: var(--osk-strip-height);
+  width: var(--osk-strip-key-width);
   height: 100%;
   padding: 0;
   display: grid;
@@ -246,7 +253,7 @@
 .osk-key.osk-enter {
   background: var(--osk-action);
   color: var(--osk-on-action);
-  border-radius: 120px;
+  border-radius: var(--osk-action-radius);
 }
 .osk-key:focus { outline: none; }
 .osk-key:focus-visible { outline: 2px solid var(--osk-accent); outline-offset: -2px; }
@@ -266,8 +273,8 @@
 }
 .osk-hint {
   position: absolute;
-  top: .10em;
-  right: .26em;
+  top: var(--osk-hint-pad-y);
+  right: var(--osk-hint-pad-x);
   z-index: 1;
   font-size: var(--osk-hint-font-size);
   line-height: 1;

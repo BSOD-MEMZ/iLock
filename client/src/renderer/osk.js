@@ -193,11 +193,18 @@
     const vh = Math.max(1, window.innerHeight);
     const landscape = vw > vh;
     const tablet = Math.min(vw, vh) >= 760;
+    // values/config.xml, values-land, values-sw600dp and values-sw600dp-land.
+    const heightDp = tablet
+      ? (landscape ? 283.5 : 302.4)
+      : (landscape ? 176 : 205.6);
+    const stripDp = tablet ? 44 : (landscape ? 36 : 40);
+    const edgeDp = (tablet || landscape) ? 54 : 36;
+    const stripMarginDp = tablet ? (landscape ? 180 : 54) : (landscape ? 54 : 36);
     let total = Math.round(vh * (landscape || tablet ? 0.46 : 0.34));
     total = Math.max(180, Math.min(total, Math.round(vh * 0.55)));
+    const dpScale = total / heightDp;
     const rows = state.layer === "more" ? 5 : 4;
-    const stripRatio = tablet ? 0.155 : (landscape ? 0.205 : 0.195);
-    const strip = Math.min(Math.round(total * stripRatio), Math.round(total * 0.25));
+    const strip = Math.min(Math.round(stripDp * dpScale), Math.round(total * 0.25));
     const interior = total - strip;
     const gapRatio = rows === 5 ? 0.032 : 0.045;
     const gap = Math.max(3, Math.round(interior * gapRatio));
@@ -222,12 +229,19 @@
     const letterRatio = tablet ? 0.45 : 0.55;
     const labelRatio = tablet ? 0.32 : (landscape ? 0.40 : 0.34);
     const hintRatio = tablet ? 0.23 : (landscape ? 0.30 : 0.25);
-    const radius = Math.max(6, Math.min(24, Math.round(keyHeight * 0.16)));
-    const iconSize = Math.max(14, Math.round(keyHeight * 0.55));
-    const stripIcon = Math.max(14, Math.min(Math.round(keyHeight * 0.62), Math.round(strip * 0.55)));
+    const radius = Math.max(6, Math.round(8 * dpScale));
+    const iconSize = Math.max(14, Math.round(24 * dpScale));
+    const stripIcon = Math.max(14, Math.round(24 * dpScale));
+    const suggestion = Math.max(12, Math.round(18 * dpScale));
+    const suggestionMinWidth = Math.max(30, Math.round(44 * dpScale));
+    const suggestionPad = Math.max(4, Math.round(6 * dpScale));
+    const actionRadius = Math.round(120 * dpScale);
+    const stripMargin = Math.max(sidePad, Math.min(Math.round(stripMarginDp * dpScale), Math.round(vw * 0.12)));
+    const stripKeyWidth = Math.round(edgeDp * dpScale);
+    const hintPadX = Math.max(1, Math.round(3 * dpScale));
+    const hintPadY = Math.max(1, Math.round(1.5 * dpScale));
     const font = Math.max(14, Math.round(keyHeight * letterRatio));
     const hintFont = Math.max(10, Math.round(keyHeight * hintRatio));
-    const suggestion = Math.max(13, Math.round(strip * 0.42));
     const style = state.root.style;
     style.setProperty("--osk-key-height", `${keyHeight}px`);
     style.setProperty("--osk-gap", `${gap}px`);
@@ -235,12 +249,19 @@
     style.setProperty("--osk-top-pad", `${topPad}px`);
     style.setProperty("--osk-bottom-pad", `${bottomPad}px`);
     style.setProperty("--osk-radius", `${radius}px`);
+    style.setProperty("--osk-action-radius", `${actionRadius}px`);
     style.setProperty("--osk-strip-height", `${strip}px`);
+    style.setProperty("--osk-strip-pad", `${stripMargin}px`);
+    style.setProperty("--osk-strip-key-width", `${stripKeyWidth}px`);
     style.setProperty("--osk-side-pad", `${sidePad}px`);
     style.setProperty("--osk-font-size", `${font}px`);
     style.setProperty("--osk-hint-font-size", `${hintFont}px`);
+    style.setProperty("--osk-hint-pad-x", `${hintPadX}px`);
+    style.setProperty("--osk-hint-pad-y", `${hintPadY}px`);
     style.setProperty("--osk-label-factor", String(labelRatio / letterRatio));
     style.setProperty("--osk-suggestion-size", `${suggestion}px`);
+    style.setProperty("--osk-suggestion-min-width", `${suggestionMinWidth}px`);
+    style.setProperty("--osk-suggestion-pad", `${suggestionPad}px`);
     style.setProperty("--osk-strip-icon-size", `${stripIcon}px`);
     style.setProperty("--osk-icon-size", `${iconSize}px`);
   }

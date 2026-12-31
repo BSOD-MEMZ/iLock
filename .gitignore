@@ -42,3 +42,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.log
+
+# 本地工作记忆
+.workbuddy/

@@ -306,6 +306,7 @@
     if (!state.lock.locked) {
       el.unlockMsg.textContent = "";
       el.unlockMsg.classList.remove("ok");
+      if (window.ILockOsk) window.ILockOsk.hide();
     }
     document.body.classList.toggle("locked-mode", Boolean(state.lock.locked));
     renderLockInfo();
@@ -733,7 +734,7 @@
     if (state.requestReasonOpen || unlockGesture.track || unlockGesture.animating) return false;
     if (el.powerOverlay && !el.powerOverlay.classList.contains("hidden")) return false;
     if (!(target instanceof Element)) return false;
-    if (target.closest(".bouncer, .request-reason, .volume-layer, .idle-bar, .notif-card, .status-weather, [data-no-unlock-swipe]")) return false;
+    if (target.closest(".bouncer, .request-reason, .volume-layer, .idle-bar, .notif-card, .status-weather, .osk, [data-no-unlock-swipe]")) return false;
     if (target.closest("input, textarea, select, label, md-dialog, md-menu, md-switch, md-slider, md-outlined-text-field, md-chip-set, md-filter-chip")) return false;
     const button = target.closest("button, a");
     if (button) {
@@ -1011,6 +1012,7 @@
   function closeReasonDialog() {
     if (!el.requestReasonDialog) return;
     state.requestReasonOpen = false;
+    if (window.ILockOsk) window.ILockOsk.hide();
     el.requestReasonDialog.classList.remove("open");
     clearTimeout(state.requestReasonCloseTimer);
     state.requestReasonCloseTimer = setTimeout(() => {
@@ -1519,7 +1521,7 @@
     if (!state.lock.locked || event.button !== 0) return;
     if (state.unlockFormOpen || state.requestReasonOpen) return;
     const target = event.target;
-    if (target && target.closest && target.closest("button, a, input, md-dialog, md-menu, md-outlined-text-field, md-switch, md-slider, label, .volume-layer")) return;
+    if (target && target.closest && target.closest("button, a, input, md-dialog, md-menu, md-outlined-text-field, md-switch, md-slider, label, .volume-layer, .osk")) return;
     const zone = Math.min(72, Math.min(window.innerWidth, window.innerHeight) * 0.12);
     let corner = "";
     if (event.clientX <= zone && event.clientY <= zone) corner = "tl";

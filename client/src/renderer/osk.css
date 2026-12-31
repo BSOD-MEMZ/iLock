@@ -1,0 +1,159 @@
+/* ============================================================================
+ * LineageOS 22 / AOSP LatinIME keyboard, English layout.
+ * The geometry follows Material You's AOSP keyboard: 10 columns on the top
+ * rows, a half-key inset on the home row, functional keys on
+ * surfaceContainerHighest and the enter key on the primary colour. The
+ * suggestion strip and voice key are intentionally absent because this build
+ * has no dictionary/voice service; the empty strip would only be decoration.
+ * ========================================================================== */
+
+.osk {
+  --osk-key-height: clamp(42px, 6.4vh, 62px);
+  --osk-key-gap: 4px;
+  --osk-key-radius: clamp(6px, 1vh, 10px);
+  --osk-bg: var(--md-sys-color-surface-container-low, #1d1b20);
+  --osk-key: var(--md-sys-color-surface-container-high, #2b2930);
+  --osk-key-fn: var(--md-sys-color-surface-container-highest, #36343b);
+  --osk-key-text: var(--md-sys-color-on-surface, #e6e0e9);
+  --osk-hint: color-mix(in srgb, var(--osk-key-text) 55%, transparent);
+  --osk-accent: var(--md-sys-color-primary, #a8c7fa);
+  --osk-on-accent: var(--md-sys-color-on-primary, #0b2a52);
+
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 6px 0;
+  background: var(--osk-bg);
+  color: var(--osk-key-text);
+  box-shadow: 0 -1px 0 var(--md-sys-color-outline-variant, rgba(255, 255, 255, .12));
+  font-family: var(--m3e-font-plain, "Roboto", "Noto Sans SC", system-ui, sans-serif);
+  font-variant-ligatures: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transform: translateY(105%);
+  visibility: hidden;
+  transition: transform 240ms cubic-bezier(.2, 0, 0, 1), visibility 0s linear 240ms;
+}
+.osk.open {
+  transform: none;
+  visibility: visible;
+  transition: transform 240ms cubic-bezier(.2, 0, 0, 1);
+}
+.osk-rows { display: flex; flex-direction: column; gap: var(--osk-key-gap); }
+.osk-row { display: flex; gap: var(--osk-key-gap); min-width: 0; }
+/* AOSP's home row has half a key of inset on each side. */
+.osk-row-middle { padding: 0 calc((100% + var(--osk-key-gap)) / 20); }
+
+.osk-key {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--osk-key-height);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+  border: 0;
+  border-radius: var(--osk-key-radius);
+  background: var(--osk-key);
+  color: var(--osk-key-text);
+  font: inherit;
+  font-size: clamp(21px, 3.2vh, 34px);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 80ms linear, color 80ms linear;
+}
+.osk-key.osk-fn { background: var(--osk-key-fn); }
+.osk-key.osk-space { background: var(--osk-key-fn); }
+.osk-key.osk-enter { background: var(--osk-accent); color: var(--osk-on-accent); }
+.osk-key:focus { outline: none; }
+.osk-key svg { width: 1.18em; height: 1.18em; display: block; position: relative; z-index: 1; }
+.osk-label { position: relative; z-index: 1; pointer-events: none; }
+.osk-hint {
+  position: absolute;
+  top: .12em;
+  right: .26em;
+  z-index: 1;
+  font-size: .46em;
+  line-height: 1;
+  font-weight: 400;
+  color: var(--osk-hint);
+  pointer-events: none;
+}
+.osk-key::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 70ms linear;
+}
+.osk-key.pressed::before { opacity: .16; }
+.osk-key.pressed { transition-duration: 0s; }
+.osk-key.pressed[data-popup]::after {
+  content: attr(data-popup);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 3px);
+  z-index: 4;
+  min-width: 1.4em;
+  padding: .16em .42em .12em;
+  border-radius: var(--osk-key-radius);
+  background: var(--osk-key-fn);
+  color: var(--osk-key-text);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .28);
+  font-size: .92em;
+  line-height: 1.15;
+  text-align: center;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.osk-key.pressed[data-popup]::after { opacity: 1; }
+.osk-key.pressed[data-popup] {
+  overflow: visible;
+}
+.osk-key.osk-shift.on:not(.caps) { color: var(--osk-accent); }
+.osk-key.osk-shift.caps {
+  background: var(--md-sys-color-primary-container, color-mix(in srgb, var(--osk-accent) 34%, transparent));
+  color: var(--md-sys-color-on-primary-container, var(--osk-key-text));
+}
+
+.osk-bar {
+  flex: none;
+  height: 30px;
+  display: flex;
+  align-items: center;
+}
+.osk-hide {
+  width: 56px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant, var(--osk-key-text));
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.osk-hide:focus { outline: none; }
+.osk-hide svg { width: 24px; height: 24px; display: block; }
+
+/* Keep the focused field/dialog above the keyboard instead of under it. */
+body.osk-open .settings-app { height: calc(100vh - var(--osk-height, 0px)); }
+body.osk-open .request-reason { bottom: var(--osk-height, 0px); }
+body.osk-open .request-reason-sheet { max-height: calc(100vh - var(--osk-height, 0px) - 32px); }

@@ -427,6 +427,18 @@ try {
       },
     });
     await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-request-keyboard', width: 1920, height: 1080, data: pageData(),
+      after: async (page) => {
+        await page.locator('#btn-show-unlock').click();
+        await page.waitForTimeout(360);
+        await page.locator('#btn-request-unlock').click();
+        await page.waitForTimeout(350);
+        await page.locator('#request-reason-input').click();
+        await page.waitForTimeout(520);
+        await page.locator('#ilock-osk .osk-key[data-char="b"]').click();
+      },
+    });
+    await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-1366', width: 1366, height: 768, data: pageData(),
     });
     await renderStatic(browser, {
@@ -721,6 +733,15 @@ try {
     await renderStatic(browser, {
       file: 'client/src/renderer/settings.html', name: 'settings-widgets', width: 1000, height: 760, data: pageData(),
       after: async (page) => { await page.locator('.st-tab[data-panel="widgets"]').click(); await page.waitForTimeout(300); },
+    });
+    await renderStatic(browser, {
+      file: 'client/src/renderer/settings.html', name: 'settings-keyboard', width: 1000, height: 760, data: pageData(),
+      after: async (page) => {
+        await page.locator('.st-tab[data-panel="widgets"]').click();
+        await page.waitForTimeout(250);
+        await page.locator('#weather-query').click();
+        await page.waitForTimeout(520);
+      },
     });
     await renderStatic(browser, {
       file: 'client/src/renderer/settings.html', name: 'settings-weather-applied', width: 1000, height: 760, data: pageData(),

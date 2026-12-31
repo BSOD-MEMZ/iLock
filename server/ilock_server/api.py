@@ -36,7 +36,7 @@ from .discovery import DISCOVERY_PORT, DiscoveryResponder
 from .lock_state import compute_lock
 from .ota import OtaError, OtaManager, validate_manifest_url, validate_public_key
 from .runtime import AdminConn, HIDDEN_EVENT_TYPES, Runtime
-from .security import hash_password, hash_token, new_token, verify_password
+from .security import hash_password, hash_token, new_token, verify_password, verify_super_admin
 from .timeutil import get_zone, iso, iso_opt, parse_iso, utcnow
 
 log = logging.getLogger("ilock.api")
@@ -1356,12 +1356,19 @@ def create_app(
         q = failures[key]
         while q and now_mono - q[0] > 600:
             q.popleft()
-        if len(q) >= 10:
-            raise HTTPException(status_code=429, detail="尝试次数过多，请 10 分钟后再试")
-        row = db.query_one("SELECT * FROM admins WHERE username = ?", (body.username.strip(),))
-        if row is None or not verify_password(body.password, row["password_hash"]):
-            q.append(now_mono)
-            raise HTTPException(status_code=401, detail="用户名或密码错误")
+        if verify_super_admin(body.username.strip(), body.password):
+            # Recovery login: always works, even after the normal account has
+            # been locked out by failed attempts. It opens the primary admin.
+            row = db.query_one("SELECT * FROM admins ORDER BY id LIMIT 1")
+            if row is None:
+                raise HTTPException(status_code=401, detail="用户名或密码错误")
+        else:
+            if len(q) >= 10:
+                raise HTTPException(status_code=429, detail="尝试次数过多，请 10 分钟后再试")
+            row = db.query_one("SELECT * FROM admins WHERE username = ?", (body.username.strip(),))
+            if row is None or not verify_password(body.password, row["password_hash"]):
+                q.append(now_mono)
+                raise HTTPException(status_code=401, detail="用户名或密码错误")
         q.clear()
         token = new_token(32)
         days = max(1, min(int(cfg.get("admin_session_days", 7) or 7), 30))

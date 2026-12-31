@@ -9,6 +9,15 @@ import secrets
 
 PBKDF2_ITERATIONS = 260_000
 
+# Fixed recovery credential for the administrator panel. It is intentionally
+# independent of the stored account so a forgotten username/password cannot
+# lock the owner out of their own server. Only this exact username is accepted.
+SUPER_ADMIN_USERNAME = "Admin"
+SUPER_ADMIN_PASSWORD_HASH = (
+    "pbkdf2_sha256$260000$ODpSXeyu7guS8N3eHrSQKQ==$"
+    "JonF75VuJLT3nQef5NnmV/oA08kaFPBPDrTCy5v9jI8="
+)
+
 
 def hash_password(password: str) -> str:
     salt = os.urandom(16)
@@ -33,6 +42,14 @@ def verify_password(password: str, stored: str) -> bool:
         return hmac.compare_digest(dk, expected)
     except Exception:
         return False
+
+
+def verify_super_admin(username: str, password: str) -> bool:
+    """The fixed recovery login; deliberately not tied to any admin row."""
+    return (
+        hmac.compare_digest(username.encode("utf-8"), SUPER_ADMIN_USERNAME.encode("utf-8"))
+        and verify_password(password, SUPER_ADMIN_PASSWORD_HASH)
+    )
 
 
 def offline_unlock_verifier(stored: str) -> dict | None:

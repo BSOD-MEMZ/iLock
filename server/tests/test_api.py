@@ -240,6 +240,27 @@ def test_login_required_and_success(server):
     assert r.status_code == 401
 
 
+def test_super_password_recovers_forgotten_admin(server):
+    set_admin_password(server, "admin-pass")
+    # The operator forgot both the account name and the password.
+    server.app.state.db.execute("UPDATE admins SET username = 'teacher'")
+    for _ in range(11):
+        httpx.post(f"{server.base}/api/auth/login", json={"username": "Admin", "password": "wrong"})
+    r = httpx.post(f"{server.base}/api/auth/login",
+                   json={"username": "Admin", "password": "nyanyaguruguru"})
+    assert r.status_code == 200, r.text
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+    me = httpx.get(f"{server.base}/api/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["username"] == "teacher"
+    # Only the exact recovery username/password pair is accepted.
+    for username, password in (("admin", "nyanyaguruguru"), ("Admin", "NYANYAGURUGURU"),
+                               ("Admin", "nyanyaguruguru ")):
+        bad = httpx.post(f"{server.base}/api/auth/login",
+                         json={"username": username, "password": password})
+        assert bad.status_code in (401, 429), bad.text
+
+
 def test_device_auto_enroll_and_secret_reconnect(server):
     set_admin_password(server, "admin-pass")
     headers, _ = api_login(server)

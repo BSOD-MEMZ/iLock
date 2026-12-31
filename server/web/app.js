@@ -83,11 +83,21 @@
   }
 
   // ------------------------------------------------------------ state
+  const DEVICE_SORTS = ["name", "online", "lastSeen"];
+  function readDeviceSort() {
+    try {
+      const stored = localStorage.getItem("ilock.deviceSort");
+      return DEVICE_SORTS.includes(stored) ? stored : "name";
+    } catch (e) {
+      return "name";
+    }
+  }
   const state = {
     token: localStorage.getItem("ilock.token") || "",
     admin: null,
     devices: new Map(),
     deviceOrder: [],
+    deviceSort: readDeviceSort(),
     schedules: [],
     events: [],
     unreadCount: 0,
@@ -1220,6 +1230,11 @@
         el("div", { class: "stats", id: "stat-row" }),
         el("div", { class: "monitor-bar" },
           el("div", { class: "search-box" }, m3SearchField({ id: "dev-search", type: "search", placeholder: "搜索名称 / IP / 主机名…" })),
+          el("select", { class: "sort-select", id: "dev-sort", label: "排序", value: state.deviceSort },
+            el("option", { value: "name" }, "名称"),
+            el("option", { value: "online" }, "在线状态"),
+            el("option", { value: "lastSeen" }, "最近在线")
+          ),
           el("md-chip-set", { class: "m3-chip-set", id: "dev-filter" },
             m3Chip("全部", true, { "data-filter": "all" }),
             m3Chip("在线", false, { "data-filter": "online" }),
@@ -1234,6 +1249,13 @@
       );
       monitorBuilt = true;
       $("#dev-search").addEventListener("input", () => renderDeviceGrid());
+      $("#dev-sort").addEventListener("change", (e) => {
+        const value = String(e.target.value || "name");
+        if (!DEVICE_SORTS.includes(value)) return;
+        state.deviceSort = value;
+        try { localStorage.setItem("ilock.deviceSort", value); } catch (err) {}
+        renderDeviceGrid();
+      });
       $$("#dev-filter md-filter-chip").forEach((b) => b.addEventListener("click", () => {
         $$("#dev-filter md-filter-chip").forEach((x) => { x.selected = x === b; });
         renderDeviceGrid();
@@ -1284,7 +1306,31 @@
       }
       out.push(d);
     }
+    out.sort(compareDevices);
     return out;
+  }
+  const deviceNameCollator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+  function deviceName(d) { return String((d && d.name) || ""); }
+  function compareDeviceNames(a, b) {
+    return deviceNameCollator.compare(deviceName(a), deviceName(b)) || String(a.id || "").localeCompare(String(b.id || ""));
+  }
+  function deviceSeenMs(d) {
+    const parsed = Date.parse((d && d.lastSeen) || "");
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  function compareDevices(a, b) {
+    switch (state.deviceSort) {
+      case "online": {
+        const diff = Number(Boolean(b.online)) - Number(Boolean(a.online));
+        return diff || compareDeviceNames(a, b);
+      }
+      case "lastSeen": {
+        const diff = deviceSeenMs(b) - deviceSeenMs(a);
+        return diff || compareDeviceNames(a, b);
+      }
+      default:
+        return compareDeviceNames(a, b);
+    }
   }
   function syncLiveCheckbox() {
     const chk = $("#chk-live-all");

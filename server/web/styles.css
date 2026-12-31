@@ -173,6 +173,8 @@ md-filled-card.stat.danger { --md-filled-card-container-color: var(--md-sys-colo
   --md-outlined-text-field-outline-color: var(--md-sys-color-outline-variant);
 }
 .monitor-bar > md-chip-set { flex: 0 0 auto; }
+.monitor-bar > .sort-select { flex: 0 0 132px; width: 132px; }
+.sort-select { --md-outlined-select-text-field-container-shape: 8px; }
 .checkline { display: inline-flex; align-items: center; gap: 6px; color: var(--md-sys-color-on-surface-variant); font-size: 14px; font-weight: 400; cursor: pointer; user-select: none; }
 .m3-chip-set { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; align-items: start; }

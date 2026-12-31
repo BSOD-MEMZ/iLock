@@ -13,8 +13,52 @@
   if (window.ILockOsk) return;
 
   const PREFERRED_LANG_KEY = "ilock.oskLang";
-  const PAGE_SIZE = 3;
+  const LANG_CYCLE = ["zh", "en", "ja"];
+  const LANG_LABELS = { zh: "简体中文", en: "English", ja: "日本語" };
+  const NEXT_LANG_SHORT = { zh: "英文", en: "日文", ja: "中文" };
   const MAX_PINYIN = 64;
+
+  // Romaji -> hiragana table.  Includes Hepburn/Kunrei variants, x/l small
+  // kana and "-" as the long vowel mark (chōonpu).  Katakana is derived from
+  // the hiragana block so both scripts always stay in sync.
+  const ROMAJI = {
+    a: "あ", i: "い", u: "う", e: "え", o: "お",
+    ka: "か", ki: "き", ku: "く", ke: "け", ko: "こ",
+    kya: "きゃ", kyu: "きゅ", kyo: "きょ",
+    sa: "さ", si: "し", shi: "し", su: "す", se: "せ", so: "そ",
+    sha: "しゃ", shu: "しゅ", sho: "しょ", sya: "しゃ", syu: "しゅ", syo: "しょ", she: "しぇ",
+    ta: "た", ti: "ち", chi: "ち", tu: "つ", tsu: "つ", te: "て", to: "と",
+    cha: "ちゃ", chu: "ちゅ", cho: "ちょ", tya: "ちゃ", tyu: "ちゅ", tyo: "ちょ", che: "ちぇ",
+    tcha: "っちゃ", tchi: "っち", tchu: "っちゅ", tche: "っちぇ", tcho: "っちょ",
+    na: "な", ni: "に", nu: "ぬ", ne: "ね", no: "の",
+    nya: "にゃ", nyu: "にゅ", nyo: "にょ",
+    ha: "は", hi: "ひ", hu: "ふ", fu: "ふ", he: "へ", ho: "ほ",
+    hya: "ひゃ", hyu: "ひゅ", hyo: "ひょ",
+    fa: "ふぁ", fi: "ふぃ", fe: "ふぇ", fo: "ふぉ",
+    ma: "ま", mi: "み", mu: "む", me: "め", mo: "も",
+    mya: "みゃ", myu: "みゅ", myo: "みょ",
+    ya: "や", yu: "ゆ", yo: "よ", yi: "い", ye: "え",
+    ra: "ら", ri: "り", ru: "る", re: "れ", ro: "ろ",
+    rya: "りゃ", ryu: "りゅ", ryo: "りょ",
+    wa: "わ", wi: "ゐ", we: "ゑ", wo: "を",
+    ga: "が", gi: "ぎ", gu: "ぐ", ge: "げ", go: "ご",
+    gya: "ぎゃ", gyu: "ぎゅ", gyo: "ぎょ",
+    za: "ざ", zi: "じ", ji: "じ", zu: "ず", ze: "ぜ", zo: "ぞ",
+    ja: "じゃ", ju: "じゅ", jo: "じょ", jya: "じゃ", jyu: "じゅ", jyo: "じょ", je: "じぇ",
+    da: "だ", di: "ぢ", du: "づ", de: "で", do: "ど",
+    dya: "ぢゃ", dyu: "ぢゅ", dyo: "ぢょ",
+    ba: "ば", bi: "び", bu: "ぶ", be: "べ", bo: "ぼ",
+    bya: "びゃ", byu: "びゅ", byo: "びょ",
+    pa: "ぱ", pi: "ぴ", pu: "ぷ", pe: "ぺ", po: "ぽ",
+    pya: "ぴゃ", pyu: "ぴゅ", pyo: "ぴょ",
+    va: "ゔぁ", vi: "ゔぃ", vu: "ゔ", ve: "ゔぇ", vo: "ゔぉ",
+    xa: "ぁ", la: "ぁ", xi: "ぃ", li: "ぃ", xu: "ぅ", lu: "ぅ", xe: "ぇ", le: "ぇ", xo: "ぉ", lo: "ぉ",
+    xya: "ゃ", lya: "ゃ", xyu: "ゅ", lyu: "ゅ", xyo: "ょ", lyo: "ょ",
+    xtu: "っ", ltu: "っ", xtsu: "っ", ltsu: "っ",
+    xwa: "ゎ", lwa: "ゎ", xka: "ゕ", lka: "ゕ", xke: "ゖ", lke: "ゖ",
+    xwi: "ゐ", xwe: "ゑ", xwo: "を",
+    "-": "ー", "ー": "ー",
+  };
 
   // Rows and hints are transcribed from java/res/xml/rowkeys_qwerty*.
   const LETTER_ROWS = [
@@ -75,10 +119,11 @@
     preferredLang: "zh",
     lang: "en",
     langForced: false,
-    // pinyin composition
+    // pinyin / kana composition
     pinyin: "",
     candidates: [],
-    page: 0,
+    pageStart: 0,
+    pageShown: 0,
     engine: null,
     enginePromise: null,
     dictLoading: false,
@@ -87,7 +132,8 @@
 
   function readPreferredLang() {
     try {
-      return localStorage.getItem(PREFERRED_LANG_KEY) === "en" ? "en" : "zh";
+      const stored = localStorage.getItem(PREFERRED_LANG_KEY);
+      return LANG_CYCLE.includes(stored) ? stored : "zh";
     } catch (e) {
       return "zh";
     }
@@ -291,7 +337,7 @@
   }
 
   function allowsAutoShift(input) {
-    if (state.lang === "zh" || !input) return false;
+    if (state.lang !== "en" || !input) return false;
     if (input.tagName === "TEXTAREA") return true;
     const type = String(input.type || "text").toLowerCase();
     if (type === "password" || type === "email" || type === "url" || type === "tel") return false;
@@ -323,7 +369,7 @@
   }
   function syncShiftFromContext() {
     if (!state.open) return;
-    if (state.lang === "zh") {
+    if (state.lang !== "en") {
       state.shift = state.caps;
     } else {
       state.shift = state.caps || contextNeedsShift(state.input);
@@ -481,16 +527,72 @@
     return state.enginePromise;
   }
 
+  function toKatakana(text) {
+    let out = "";
+    for (const ch of text) {
+      const code = ch.charCodeAt(0);
+      out += (code >= 0x3041 && code <= 0x3096) ? String.fromCharCode(code + 0x60) : ch;
+    }
+    return out;
+  }
+
+  // Greedy left-to-right conversion; the tail that cannot be converted yet
+  // (a trailing consonant, "x", "l", "sh"...) is returned as `rest` so the
+  // next key press can complete it.
+  function convertRomaji(text) {
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+      const rest = text.slice(i);
+      const c0 = rest[0];
+      if (c0 === "n") {
+        if (rest.length === 1) { out += "ん"; i += 1; continue; }
+        const next = rest[1];
+        if (next === "'") { out += "ん"; i += 2; continue; }
+        if (!"aiueoy".includes(next)) { out += "ん"; i += 1; continue; }
+      } else if (rest.length >= 2 && rest[1] === c0 && "bcdfghjkmpqrstvz".includes(c0)) {
+        out += "っ";
+        i += 1;
+        continue;
+      }
+      let matched = "";
+      for (let len = Math.min(4, rest.length); len >= 1; len--) {
+        if (Object.prototype.hasOwnProperty.call(ROMAJI, rest.slice(0, len))) {
+          matched = rest.slice(0, len);
+          break;
+        }
+      }
+      if (!matched) break;
+      out += ROMAJI[matched];
+      i += matched.length;
+    }
+    return { kana: out, rest: text.slice(i) };
+  }
+
   function updateCandidates() {
-    if (state.lang !== "zh" || !state.pinyin) {
+    if (!state.pinyin || (state.lang !== "zh" && state.lang !== "ja")) {
       state.candidates = [];
-      state.page = 0;
+      state.pageStart = 0;
+      renderStrip();
+      return;
+    }
+    if (state.lang === "ja") {
+      const conv = convertRomaji(state.pinyin);
+      if (conv.kana) {
+        state.candidates = [
+          { word: conv.kana + conv.rest },
+          { word: toKatakana(conv.kana) + conv.rest },
+        ];
+      } else {
+        state.candidates = [];
+      }
+      if (state.pageStart >= state.candidates.length) state.pageStart = 0;
       renderStrip();
       return;
     }
     if (!state.engine) {
       state.candidates = [];
-      state.page = 0;
+      state.pageStart = 0;
       ensurePinyinEngine().then(() => {
         if (state.open && state.lang === "zh" && state.pinyin) updateCandidates();
       }).catch(() => {});
@@ -499,15 +601,14 @@
     }
     const result = state.engine.getCandidates(state.pinyin);
     state.candidates = (result && Array.isArray(result.candidates)) ? result.candidates : [];
-    const maxPage = Math.max(0, Math.ceil(state.candidates.length / PAGE_SIZE) - 1);
-    if (state.page > maxPage) state.page = maxPage;
+    if (state.pageStart >= state.candidates.length) state.pageStart = 0;
     renderStrip();
   }
 
   function clearComposition() {
     state.pinyin = "";
     state.candidates = [];
-    state.page = 0;
+    state.pageStart = 0;
     renderStrip();
   }
 
@@ -516,13 +617,21 @@
     const raw = state.pinyin;
     state.pinyin = "";
     state.candidates = [];
-    state.page = 0;
+    state.pageStart = 0;
     insertText(raw);
     renderStrip();
   }
 
   function selectCandidate(item) {
     if (!item || !item.word || !state.pinyin) return;
+    if (state.lang === "ja") {
+      insertText(item.word);
+      state.pinyin = "";
+      state.candidates = [];
+      state.pageStart = 0;
+      renderStrip();
+      return;
+    }
     const consumed = state.engine
       ? state.engine.computeMatchedLength(item.word, state.pinyin, item.matchedLength || 0)
       : (item.matchedLength || 0);
@@ -530,7 +639,7 @@
     let remaining = state.pinyin.slice(Math.max(0, consumed));
     if (remaining.startsWith("'")) remaining = remaining.slice(1);
     state.pinyin = remaining;
-    state.page = 0;
+    state.pageStart = 0;
     updateCandidates();
   }
 
@@ -548,26 +657,49 @@
 
   function flushCompositionForPunctuation() {
     if (!state.pinyin) return;
-    if (state.candidates.length) {
+    if (state.lang === "ja") {
+      if (state.candidates.length) insertText(state.candidates[0].word);
+      else {
+        const conv = convertRomaji(state.pinyin);
+        insertText(conv.kana + conv.rest);
+      }
+    } else if (state.candidates.length) {
       insertText(state.candidates[0].word);
     } else {
       insertText(state.pinyin);
     }
     state.pinyin = "";
     state.candidates = [];
-    state.page = 0;
+    state.pageStart = 0;
     renderStrip();
   }
 
   function chinesePunctuation(ch) {
     return ({ ",": "，", ".": "。", "?": "？", "!": "！", ":": "：", ";": "；" })[ch] || ch;
   }
+  function japanesePunctuation(ch) {
+    return ({ ",": "、", ".": "。", "?": "？", "!": "！", ":": "：", ";": "；" })[ch] || ch;
+  }
+  // Key caps mirror what the key will insert so Chinese/Japanese mode never
+  // shows a half-width "," or "." while typing full-width punctuation.
+  function displaySymbol(ch) {
+    if (state.lang === "zh") return chinesePunctuation(ch);
+    if (state.lang === "ja") return japanesePunctuation(ch);
+    return ch;
+  }
 
   function handleLetter(ch) {
+    if (state.lang === "ja") {
+      if (state.pinyin.length >= MAX_PINYIN) return;
+      state.pinyin += String(ch).toLowerCase();
+      state.pageStart = 0;
+      updateCandidates();
+      return;
+    }
     if (state.lang === "zh" && !(state.shift || state.caps)) {
       if (state.pinyin.length >= MAX_PINYIN) return;
       state.pinyin += String(ch).toLowerCase();
-      state.page = 0;
+      state.pageStart = 0;
       updateCandidates();
       return;
     }
@@ -584,6 +716,25 @@
   }
 
   function handleSymbolChar(ch) {
+    if (state.lang === "ja") {
+      // "-" is the chōonpu (long vowel mark) in kana input; keep it inside
+      // the romaji buffer so "kohi-" converts to "こひー" as a whole.
+      if (ch === "-") {
+        if (state.pinyin) {
+          if (state.pinyin.length < MAX_PINYIN) {
+            state.pinyin += "-";
+            state.pageStart = 0;
+            updateCandidates();
+          }
+        } else {
+          insertText("ー");
+        }
+        return;
+      }
+      flushCompositionForPunctuation();
+      insertText(japanesePunctuation(ch));
+      return;
+    }
     if (state.lang === "zh") {
       flushCompositionForPunctuation();
       insertText(chinesePunctuation(ch));
@@ -594,8 +745,16 @@
 
   function toggleLanguage() {
     if (state.langForced) return;
-    const next = state.lang === "zh" ? "en" : "zh";
-    if (state.pinyin) commitRawComposition();
+    const index = LANG_CYCLE.indexOf(state.lang);
+    const next = LANG_CYCLE[(index + 1) % LANG_CYCLE.length];
+    if (state.pinyin) {
+      if (state.lang === "ja") {
+        if (state.candidates.length) selectCandidate(state.candidates[0]);
+        else commitRawComposition();
+      } else {
+        commitRawComposition();
+      }
+    }
     state.preferredLang = next;
     savePreferredLang(next);
     state.lang = next;
@@ -603,62 +762,116 @@
     state.shift = false;
     syncShiftFromContext();
     state.lastShiftTap = 0;
+    rebuild();
     renderStrip();
-    updateShiftVisual();
     refreshLangKey();
   }
 
   function refreshLangKey() {
     const key = state.rows && state.rows.querySelector(".osk-lang-key");
     if (!key) return;
-    const label = state.lang === "zh" ? "切换到英文" : "切换到中文";
+    const label = `切换到${NEXT_LANG_SHORT[state.lang] || "英文"}`;
     key.setAttribute("aria-label", label);
     key.title = label;
   }
 
+  let measureCtx = null;
+  function measureText(text, fontSize) {
+    if (!measureCtx) {
+      try { measureCtx = document.createElement("canvas").getContext("2d"); } catch (e) { measureCtx = null; }
+    }
+    if (!measureCtx) return String(text).length * fontSize;
+    measureCtx.font = `400 ${fontSize}px "Roboto", "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif`;
+    return measureCtx.measureText(String(text)).width;
+  }
+
   function rebuildStrip() {
     if (!state.stripMain) return;
-    state.stripMain.innerHTML = "";
-    if (state.lang === "zh") {
-      if (state.dictLoading && !state.pinyin) {
-        state.stripMain.append(el("span", { class: "osk-strip-status" }, "加载中…"));
-      } else if (state.dictFailed && !state.pinyin) {
-        state.stripMain.append(el("span", { class: "osk-strip-status" }, "中文输入不可用"));
+    const strip = state.stripMain;
+    strip.innerHTML = "";
+    if (state.lang !== "zh" && state.lang !== "ja") return;
+    const isZh = state.lang === "zh";
+    if (isZh && state.dictLoading && !state.pinyin) {
+      strip.append(el("span", { class: "osk-strip-status" }, "加载中…"));
+      return;
+    }
+    if (isZh && state.dictFailed && !state.pinyin) {
+      strip.append(el("span", { class: "osk-strip-status" }, "中文输入不可用"));
+      return;
+    }
+    if (state.pinyin) {
+      const preedit = el("span", { class: "osk-preedit", lang: "en" }, state.pinyin);
+      strip.append(preedit);
+      let used = preedit.getBoundingClientRect().width + 2;
+      const total = state.candidates.length;
+      if (state.pageStart >= total) state.pageStart = 0;
+      const start = state.pageStart;
+      if (start > 0) {
+        const prev = el("button", {
+          class: "osk-candidate-page", type: "button", "aria-label": "上一页候选词",
+          onpointerdown: (e) => {
+            e.preventDefault(); e.stopPropagation();
+            state.pageStart = Math.max(0, state.pageStart - Math.max(1, state.pageShown || 1));
+            rebuildStrip();
+          },
+        }, "‹");
+        strip.append(prev);
+        used += prev.getBoundingClientRect().width;
       }
-      if (state.pinyin) {
-        state.stripMain.append(el("span", { class: "osk-preedit", lang: "en" }, state.pinyin));
-        const start = state.page * PAGE_SIZE;
-        const end = start + PAGE_SIZE;
-        if (state.page > 0) {
-          state.stripMain.append(el("button", {
-            class: "osk-candidate-page", type: "button", "aria-label": "上一页候选词",
-            onpointerdown: (e) => { e.preventDefault(); e.stopPropagation(); state.page = Math.max(0, state.page - 1); rebuildStrip(); },
-          }, "‹"));
-        }
-        for (const item of state.candidates.slice(start, end)) {
-          state.stripMain.append(el("button", {
-            class: "osk-candidate", type: "button", "data-word": item.word,
-            onpointerdown: (e) => { e.preventDefault(); e.stopPropagation(); selectCandidate(item); },
-          }, item.word));
-        }
-        if (state.candidates.length > end) {
-          state.stripMain.append(el("button", {
-            class: "osk-candidate-page", type: "button", "aria-label": "下一页候选词",
-            onpointerdown: (e) => { e.preventDefault(); e.stopPropagation(); state.page += 1; rebuildStrip(); },
-          }, "…"));
-        }
-        if (!state.candidates.length && state.dictLoading) {
-          state.stripMain.append(el("span", { class: "osk-strip-status" }, "加载中…"));
-        } else if (!state.candidates.length && state.dictFailed) {
-          state.stripMain.append(el("span", { class: "osk-strip-status" }, "中文输入不可用"));
-        }
-      } else if (!state.dictLoading && !state.dictFailed) {
-        // SuggestionStripView reserves three slots with two dividers even
-        // when the dictionary has nothing to suggest (phone screenshot).
-        for (let i = 0; i < 3; i++) {
-          state.stripMain.append(el("span", { class: "osk-empty-slot", "aria-hidden": "true" }));
+      const cs = getComputedStyle(state.root);
+      const fontSize = parseFloat(cs.getPropertyValue("--osk-suggestion-size")) || 18;
+      const minWidth = parseFloat(cs.getPropertyValue("--osk-suggestion-min-width")) || 44;
+      const pad = parseFloat(cs.getPropertyValue("--osk-suggestion-pad")) || 6;
+      const pageWidth = fontSize * 1.8;
+      const avail = Math.max(0, strip.clientWidth - used);
+      const widths = [];
+      let shown = 0;
+      let sum = 0;
+      for (let i = start; i < total; i++) {
+        const w = Math.max(minWidth, measureText(state.candidates[i].word, fontSize) + pad * 2 + 3);
+        if (shown > 0 && sum + w > avail) break;
+        widths.push(w);
+        sum += w;
+        shown += 1;
+      }
+      if (start + shown < total) {
+        while (shown > 1 && sum + pageWidth > avail) {
+          shown -= 1;
+          sum -= widths.pop();
         }
       }
+      for (let i = 0; i < shown; i++) {
+        const item = state.candidates[start + i];
+        const button = el("button", {
+          class: "osk-candidate", type: "button", "data-word": item.word,
+          onpointerdown: (e) => { e.preventDefault(); e.stopPropagation(); selectCandidate(item); },
+        }, item.word);
+        button.style.flex = `1 1 ${widths[i].toFixed(1)}px`;
+        button.style.minWidth = "0";
+        strip.append(button);
+      }
+      state.pageShown = shown;
+      if (start + shown < total) {
+        strip.append(el("button", {
+          class: "osk-candidate-page", type: "button", "aria-label": "下一页候选词",
+          onpointerdown: (e) => {
+            e.preventDefault(); e.stopPropagation();
+            state.pageStart = start + Math.max(1, shown);
+            rebuildStrip();
+          },
+        }, "…"));
+      }
+      if (isZh && !total && state.dictLoading) {
+        strip.append(el("span", { class: "osk-strip-status" }, "加载中…"));
+      } else if (isZh && !total && state.dictFailed) {
+        strip.append(el("span", { class: "osk-strip-status" }, "中文输入不可用"));
+      }
+      return;
+    }
+    // SuggestionStripView reserves three slots with two dividers even when
+    // the input method has nothing to suggest (phone screenshot).
+    for (let i = 0; i < 3; i++) {
+      strip.append(el("span", { class: "osk-empty-slot", "aria-hidden": "true" }));
     }
   }
   function renderStrip() { rebuildStrip(); }
@@ -729,7 +942,7 @@
     }
     if (opts.action === "layer") {
       state.layer = opts.target || "letters";
-      state.shift = state.lang === "zh" ? state.caps : (state.caps || contextNeedsShift(state.input));
+      state.shift = state.lang !== "en" ? state.caps : (state.caps || contextNeedsShift(state.input));
       rebuild();
       return;
     }
@@ -743,13 +956,16 @@
       return;
     }
     if (opts.action === "enter") {
-      if (state.lang === "zh" && state.pinyin) commitRawComposition();
+      if (state.lang === "ja" && state.pinyin) {
+        if (state.candidates.length) selectCandidate(state.candidates[0]);
+        else commitRawComposition();
+      } else if (state.lang === "zh" && state.pinyin) commitRawComposition();
       else if (state.lang === "zh" && state.candidates.length) selectFirstCandidate();
       else submitEnter();
       return;
     }
     if (opts.action === "space") {
-      if (state.lang === "zh" && state.pinyin) {
+      if ((state.lang === "zh" || state.lang === "ja") && state.pinyin) {
         selectFirstCandidate();
       } else {
         insertText(" ");
@@ -792,9 +1008,9 @@
   }
 
   function backspaceAction() {
-    if (state.lang === "zh" && state.pinyin) {
+    if ((state.lang === "zh" || state.lang === "ja") && state.pinyin) {
       state.pinyin = state.pinyin.slice(0, -1);
-      state.page = 0;
+      state.pageStart = 0;
       updateCandidates();
       return;
     }
@@ -842,11 +1058,26 @@
   }
 
   function makeLangKey() {
-    const label = state.lang === "zh" ? "切换到英文" : "切换到中文";
+    const label = `切换到${NEXT_LANG_SHORT[state.lang] || "英文"}`;
     return makeKey({
       action: "language", cls: "osk-lang-key", html: ICONS.globe,
       weight: 1, ariaLabel: label,
     });
+  }
+
+  function makeSpaceKey(weight) {
+    const lang = LANG_LABELS[state.lang] || "";
+    return makeKey({
+      action: "space", cls: "osk-space", label: lang, weight,
+      ariaLabel: lang ? `空格，${lang}` : "空格",
+    });
+  }
+
+  // Chinese/Japanese modes type full-width punctuation, so show that form on
+  // the key cap instead of the half-width ASCII character.
+  function symbolKey(ch) {
+    const shown = displaySymbol(ch);
+    return makeKey({ char: ch, label: shown, ariaLabel: shown });
   }
 
   function rebuild() {
@@ -878,51 +1109,51 @@
       ]);
       const bottom = [
         makeKey({ action: "layer", target: "symbols", cls: "osk-fn", label: "?123", weight: 1.5 }),
-        makeKey({ cls: "osk-fn", char: ",", label: ",", weight: 1 }),
+        symbolKey(","),
       ];
       // key_space_5kw.xml: with language switching the globe key takes 10 %
       // and the spacebar becomes 40 %; without it the spacebar is 50 %.
       if (!state.langForced) bottom.push(makeLangKey());
       bottom.push(
-        makeKey({ action: "space", cls: "osk-space", label: " ", weight: state.langForced ? 5 : 4, ariaLabel: "空格" }),
-        makeKey({ cls: "osk-fn", char: ".", label: ".", weight: 1 }),
+        makeSpaceKey(state.langForced ? 5 : 4),
+        symbolKey("."),
         makeKey({ action: "enter", cls: "osk-enter", html: enterIcon(), weight: 1.5, ariaLabel: "换行" })
       );
       row(bottom);
     } else if (state.layer === "symbols") {
-      row(SYMBOL_ROWS[0].map((ch) => makeKey({ char: ch, label: ch })));
-      row(SYMBOL_ROWS[1].map((ch) => makeKey({ char: ch, label: ch })), "osk-row-middle");
+      row(SYMBOL_ROWS[0].map((ch) => symbolKey(ch)));
+      row(SYMBOL_ROWS[1].map((ch) => symbolKey(ch)), "osk-row-middle");
       row([
         makeKey({ action: "layer", target: "more", cls: "osk-fn", label: "= <", weight: 1.5, ariaLabel: "更多符号" }),
-        ...SYMBOL_ROWS[2].map((ch) => makeKey({ char: ch, label: ch })),
+        ...SYMBOL_ROWS[2].map((ch) => symbolKey(ch)),
         makeKey({ action: "backspace", cls: "osk-fn", html: ICONS.backspace, weight: 1.5, ariaLabel: "删除" }),
       ]);
       row([
         makeKey({ action: "layer", target: "letters", cls: "osk-fn", label: "ABC", weight: 1.5 }),
-        makeKey({ cls: "osk-fn", char: SYMBOL_BOTTOM[0], label: SYMBOL_BOTTOM[0], weight: 1 }),
-        makeKey({ cls: "osk-fn", char: SYMBOL_BOTTOM[1], label: SYMBOL_BOTTOM[1], weight: 1 }),
-        makeKey({ action: "space", cls: "osk-space", label: " ", weight: 3, ariaLabel: "空格" }),
-        makeKey({ cls: "osk-fn", char: SYMBOL_BOTTOM[3], label: SYMBOL_BOTTOM[3], weight: 1 }),
-        makeKey({ cls: "osk-fn", char: SYMBOL_BOTTOM[4], label: SYMBOL_BOTTOM[4], weight: 1 }),
+        symbolKey(SYMBOL_BOTTOM[0]),
+        symbolKey(SYMBOL_BOTTOM[1]),
+        makeSpaceKey(3),
+        symbolKey(SYMBOL_BOTTOM[3]),
+        symbolKey(SYMBOL_BOTTOM[4]),
         makeKey({ action: "enter", cls: "osk-enter", html: enterIcon(), weight: 1.5, ariaLabel: "换行" }),
       ]);
     } else {
       // More symbols (rows_symbols_shift.xml): number row + three shifted rows.
-      row(SYMBOL_ROWS[0].map((ch) => makeKey({ char: ch, label: ch })));
-      row(MORE_SYMBOL_ROWS[0].map((ch) => makeKey({ char: ch, label: ch })));
-      row(MORE_SYMBOL_ROWS[1].map((ch) => makeKey({ char: ch, label: ch })), "osk-row-middle");
+      row(SYMBOL_ROWS[0].map((ch) => symbolKey(ch)));
+      row(MORE_SYMBOL_ROWS[0].map((ch) => symbolKey(ch)));
+      row(MORE_SYMBOL_ROWS[1].map((ch) => symbolKey(ch)), "osk-row-middle");
       row([
         makeKey({ action: "layer", target: "symbols", cls: "osk-fn", label: "?123", weight: 1.5, ariaLabel: "符号" }),
-        ...MORE_SYMBOL_ROWS[2].map((ch) => makeKey({ char: ch, label: ch })),
+        ...MORE_SYMBOL_ROWS[2].map((ch) => symbolKey(ch)),
         makeKey({ action: "backspace", cls: "osk-fn", html: ICONS.backspace, weight: 1.5, ariaLabel: "删除" }),
       ]);
       row([
         makeKey({ action: "layer", target: "letters", cls: "osk-fn", label: "ABC", weight: 1.5 }),
-        makeKey({ cls: "osk-fn", char: ",", label: ",", weight: 1 }),
-        makeKey({ cls: "osk-fn", char: "<", label: "<", weight: 1 }),
-        makeKey({ action: "space", cls: "osk-space", label: " ", weight: 3, ariaLabel: "空格" }),
-        makeKey({ cls: "osk-fn", char: ">", label: ">", weight: 1 }),
-        makeKey({ cls: "osk-fn", char: ".", label: ".", weight: 1 }),
+        symbolKey(","),
+        symbolKey("<"),
+        makeSpaceKey(3),
+        symbolKey(">"),
+        symbolKey("."),
         makeKey({ action: "enter", cls: "osk-enter", html: enterIcon(), weight: 1.5, ariaLabel: "换行" }),
       ]);
     }
@@ -987,10 +1218,11 @@
     state.lang = state.langForced ? "en" : state.preferredLang;
     state.layer = "letters";
     state.caps = false;
-    state.shift = state.lang === "zh" ? false : contextNeedsShift(input);
+    state.shift = state.lang !== "en" ? false : contextNeedsShift(input);
     state.pinyin = "";
     state.candidates = [];
-    state.page = 0;
+    state.pageStart = 0;
+    state.pageShown = 0;
     state.pointerTarget = null;
     syncThemeClass();
     updateKeyboardMetrics();
@@ -1032,7 +1264,8 @@
     state.layer = "letters";
     state.pinyin = "";
     state.candidates = [];
-    state.page = 0;
+    state.pageStart = 0;
+    state.pageShown = 0;
     state.caps = false;
     state.shift = false;
     document.body.classList.remove("osk-open");

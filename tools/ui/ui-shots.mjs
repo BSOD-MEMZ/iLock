@@ -456,6 +456,89 @@ try {
       },
     });
     await renderStatic(browser, {
+      file: 'client/src/renderer/lock.html', name: 'lock-osk-langs', width: 1920, height: 1080, data: pageData(),
+      after: async (page) => {
+        await page.locator('#btn-show-unlock').click();
+        await page.waitForTimeout(360);
+        await page.locator('#btn-request-unlock').click();
+        await page.waitForTimeout(350);
+        await page.locator('#request-reason-input').click();
+        await page.waitForTimeout(520);
+
+        const labels = () => page.evaluate(() => {
+          const osk = document.getElementById('ilock-osk');
+          const space = osk.querySelector('.osk-space .osk-label');
+          const comma = osk.querySelector('.osk-key[data-char=","] .osk-label');
+          const period = osk.querySelector('.osk-key[data-char="."] .osk-label');
+          return {
+            space: space ? space.textContent : null,
+            comma: comma ? comma.textContent : null,
+            period: period ? period.textContent : null,
+          };
+        });
+        const keyValue = () => page.evaluate(() => {
+          const field = document.getElementById('request-reason-input');
+          const inner = field && field.shadowRoot && field.shadowRoot.querySelector('textarea, input');
+          return inner ? inner.value : '';
+        });
+
+        const zh = await labels();
+        if (zh.space !== '简体中文' || zh.comma !== '，' || zh.period !== '。') {
+          throw new Error('Chinese keyboard labels are wrong: ' + JSON.stringify(zh));
+        }
+        for (const ch of 'xian') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
+        await page.waitForSelector('#ilock-osk .osk-candidate', { timeout: 8000 });
+        await page.waitForTimeout(160);
+        const strip = await page.evaluate(() => {
+          const main = document.querySelector('#ilock-osk .osk-strip-main');
+          const items = [...main.querySelectorAll('.osk-candidate')];
+          return {
+            count: items.length,
+            overflow: main.scrollWidth - main.clientWidth,
+            words: items.map((node) => node.dataset.word),
+          };
+        });
+        if (strip.count < 6) throw new Error('candidate strip only shows ' + strip.count + ' candidates');
+        if (strip.overflow > 1) throw new Error('candidate strip overflows by ' + strip.overflow + 'px');
+        await page.locator('#ilock-osk .osk-candidate').first().click();
+        await page.waitForTimeout(120);
+
+        await page.locator('#ilock-osk .osk-lang-key').click();
+        await page.waitForTimeout(150);
+        const en = await labels();
+        if (en.space !== 'English' || en.comma !== ',' || en.period !== '.') {
+          throw new Error('English keyboard labels are wrong: ' + JSON.stringify(en));
+        }
+
+        await page.locator('#ilock-osk .osk-lang-key').click();
+        await page.waitForTimeout(150);
+        const ja = await labels();
+        if (ja.space !== '日本語' || ja.comma !== '、' || ja.period !== '。') {
+          throw new Error('Japanese keyboard labels are wrong: ' + JSON.stringify(ja));
+        }
+        for (const ch of 'kohi') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
+        // The hyphen key lives on the symbols layer and is the chōonpu in kana mode.
+        await page.locator('#ilock-osk .osk-key[data-key="layer"]').filter({ hasText: '?123' }).click();
+        await page.locator('#ilock-osk .osk-key[data-char="-"]').click();
+        await page.locator('#ilock-osk .osk-key[data-key="layer"]').filter({ hasText: 'ABC' }).click();
+        await page.waitForSelector('#ilock-osk .osk-candidate', { timeout: 4000 });
+        const kanaWords = await page.locator('#ilock-osk .osk-candidate').allTextContents();
+        if (kanaWords[0] !== 'こひー' || kanaWords[1] !== 'コヒー') {
+          throw new Error('kana candidates are wrong: ' + JSON.stringify(kanaWords));
+        }
+        await page.locator('#ilock-osk .osk-candidate').nth(1).click();
+        await page.waitForTimeout(120);
+        // x/l small kana: xa -> ぁ, ltsu -> ッ (katakana candidate)
+        for (const ch of 'xa') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
+        await page.locator('#ilock-osk .osk-candidate').first().click();
+        for (const ch of 'ltsu') await page.locator(`#ilock-osk .osk-key[data-char="${ch}"]`).click();
+        await page.locator('#ilock-osk .osk-candidate').nth(1).click();
+        await page.waitForTimeout(120);
+        const value = await keyValue();
+        if (value !== '先コヒーぁッ') throw new Error('kana input produced: ' + JSON.stringify(value));
+      },
+    });
+    await renderStatic(browser, {
       file: 'client/src/renderer/lock.html', name: 'lock-1366', width: 1366, height: 768, data: pageData(),
     });
     await renderStatic(browser, {

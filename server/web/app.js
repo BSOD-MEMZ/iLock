@@ -244,11 +244,15 @@
     if (maxLength !== undefined && maxLength !== null) enforceMaxLength(node, Number(maxLength));
     return node;
   }
-  function createSelectNode(attrs) {
+  function createSelectNode(attrs, children = []) {
     const node = document.createElement("md-outlined-select");
     const mapped = Object.assign({}, attrs);
     mapped.class = stripClassToken(mapped.class, "input");
     applyAttrs(node, mapped);
+    for (const c of children) {
+      if (c === null || c === undefined || c === false) continue;
+      node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
     return node;
   }
   function createOptionNode(attrs, children) {
@@ -286,7 +290,7 @@
     }
     if (tag === "input") return createInputNode(attrs || {});
     if (tag === "textarea") return createTextareaNode(attrs || {});
-    if (tag === "select") return createSelectNode(attrs || {});
+    if (tag === "select") return createSelectNode(attrs || {}, flat);
     if (tag === "option") return createOptionNode(attrs || {}, flat);
     const node = document.createElement(tag);
     applyAttrs(node, attrs);
@@ -1217,6 +1221,12 @@
     const view = $("#view-monitor");
     if (!monitorBuilt) {
       view.innerHTML = "";
+      const sortSelect = el("select", { class: "sort-select", id: "dev-sort", label: "排序" },
+        el("option", { value: "name" }, "名称"),
+        el("option", { value: "online" }, "在线状态"),
+        el("option", { value: "lastSeen" }, "最近在线")
+      );
+      sortSelect.value = state.deviceSort;
       view.append(
         el("div", { class: "page-head" },
           el("div", {}, el("h2", {}, "设备监控")),
@@ -1230,11 +1240,7 @@
         el("div", { class: "stats", id: "stat-row" }),
         el("div", { class: "monitor-bar" },
           el("div", { class: "search-box" }, m3SearchField({ id: "dev-search", type: "search", placeholder: "搜索名称 / IP / 主机名…" })),
-          el("select", { class: "sort-select", id: "dev-sort", label: "排序", value: state.deviceSort },
-            el("option", { value: "name" }, "名称"),
-            el("option", { value: "online" }, "在线状态"),
-            el("option", { value: "lastSeen" }, "最近在线")
-          ),
+          sortSelect,
           el("md-chip-set", { class: "m3-chip-set", id: "dev-filter" },
             m3Chip("全部", true, { "data-filter": "all" }),
             m3Chip("在线", false, { "data-filter": "online" }),

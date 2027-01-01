@@ -478,7 +478,7 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 
 ### 无外网 / U 盘离线 OTA
 
-主源和备用源都不可用（例如主源服务器维护、Netlify 额度用尽）时，仍可把已签名的发布目录带过去：
+U 盘离线更新从 0.2.3 开始支持。主源和备用源都不可用（例如主源服务器维护、Netlify 额度用尽）时，仍可把已签名的发布目录带过去：
 
 1. 在发布机执行 `tools\release\publish.ps1 -SkipEcs -PublishDir <U盘>\iLockUpdate`。
    清单里的 URL 仍指向 IP 源；离线包按文件名取文件，因此 U 盘更新不访问网络。
@@ -492,23 +492,18 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 
 ### 已有服务端切换到 IP 源
 
-0.2.4 之前的服务端仍把 Netlify 当主源；Netlify 额度用尽时它拉不到 0.2.4 的清单，
-因此无法自己完成迁移。已有服务端任选一种方式切换一次，之后就能自动升级：
+0.2.4 之前（包括已发布的 0.2.1）的服务端只接受 HTTPS 清单地址，旧版校验会直接拒绝裸 IP 的
+`http://123.56.69.24/...`；同时它仍把 Netlify 当主源，而 Netlify 额度用尽时也拉不到新版清单。
+因此已有服务端不能靠改地址或等 OTA 自己完成迁移，必须手动升级一次：
 
-1. 运行新的 `server/dist/iLockServerSetup.exe` 覆盖安装（保留 `data`）。0.2.4 启动时把
-   旧的 Netlify 默认地址迁到 IP 主源，并保留 Netlify 作为备用源。
-2. 用管理员令牌调用一次 `PUT /api/ota/config`，只改主源地址：
+1. 在服务端运行新的 `server/dist/iLockServerSetup.exe` 覆盖安装。0.2.4 启动时把旧的
+   Netlify 默认地址迁到 IP 主源，并保留 Netlify 作为备用源。安装后 OTA 恢复自动更新。
+2. 如果服务端已经跑着 0.2.3（带 U 盘离线更新）且无法运行安装包，可按上一节做 U 盘离线包
+   先升到 0.2.4；0.2.1 没有离线更新功能，不适用。
 
-   ```powershell
-   $login = Invoke-RestMethod -Method Post http://<服务端>:8000/api/auth/login `
-     -ContentType 'application/json' -Body '{"username":"admin","password":"<密码>"}'
-   Invoke-RestMethod -Method Put http://<服务端>:8000/api/ota/config `
-     -Headers @{ Authorization = "Bearer $($login.token)" } -ContentType 'application/json' `
-     -Body '{"manifestUrl":"http://123.56.69.24/iLock/manifest.json"}'
-   ```
-
-   服务端下次检查（默认 10 分钟）会从 IP 源拉到 0.2.4 并自动升级；升级后备用源也会生效。
-3. 按上一节做一次 U 盘离线包，插到服务端。旧版完成升级后同样会迁移到 IP 源。
+安装完成后，新的 `PUT /api/ota/config` 仍可修改主源和备用源（`manifestUrl` /
+`fallbackManifestUrl`）；`GET /api/ota/status` 会返回当前从哪个源取到了清单
+（`manifestSource` 为 `network` 或 `fallback`）。
 
 
 ### 发布一次更新

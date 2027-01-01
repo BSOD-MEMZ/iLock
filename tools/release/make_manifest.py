@@ -1,4 +1,4 @@
-"""Build and sign the Netlify release manifest used by the iLock OTA API.
+"""Build and sign a release manifest for the iLock OTA sources.
 
 The Ed25519 implementation lives in ``server/ilock_server/ota.py`` so this
 tool has no extra dependencies (the server venv works as-is):
@@ -6,17 +6,16 @@ tool has no extra dependencies (the server venv works as-is):
     server\\.venv\\Scripts\\python.exe tools\\release\\make_manifest.py keygen
 
     server\\.venv\\Scripts\\python.exe tools\\release\\make_manifest.py manifest \\
-      --server server\\dist\\iLockServer-0.2.0.zip \\
+      --server server\\dist\\iLockServer-0.2.3.zip \\
       --client client\\dist\\iLockClient-win32-x64.zip \\
-      --base-url https://xxtsoft.top/support/iLock \\
+      --base-url http://123.56.69.24/iLock \\
       --private-key %USERPROFILE%\\.ilock\\release-private-key.pem \\
       --publish-dir D:\\Dev\\xxt85web\\support\\iLock
 
 ``--publish-dir`` writes the manifest plus ``server-<ver>.zip`` and
-``client-<ver>.zip`` directly into the publish directory (for example
-``D:\\Dev\\xxt85web\\support\\iLock``) so the directory can be committed and
-deployed to Netlify as is. The server's OTA settings then only need
-``https://your-site/support/iLock/manifest.json`` and the printed public key.
+``client-<ver>.zip`` directly into the publish directory. A manifest is only
+valid for the origin it was signed for, so ``tools/release/publish.ps1`` signs
+one manifest per source: the bare-IP mirror and the Netlify backup.
 """
 
 from __future__ import annotations
@@ -231,14 +230,14 @@ def main() -> int:
     keygen.add_argument("--force", action="store_true")
     keygen.set_defaults(func=cmd_keygen)
 
-    manifest = sub.add_parser("manifest", help="create + sign manifest.json and optional Netlify publish folder")
+    manifest = sub.add_parser("manifest", help="create + sign manifest.json and optional publish folder")
     manifest.add_argument("--server", required=True, help="versioned server ZIP (iLockServer-<version>.zip)")
     manifest.add_argument("--client", required=True, help="client ZIP (iLockClient-win32-x64.zip)")
     manifest.add_argument("--version", help="default version for both packages")
     manifest.add_argument("--server-version")
     manifest.add_argument("--client-version")
     manifest.add_argument("--channel", default="stable")
-    manifest.add_argument("--base-url", required=True, help="public Netlify site root, e.g. https://site.netlify.app")
+    manifest.add_argument("--base-url", required=True, help="public source root, e.g. http://123.56.69.24/iLock")
     manifest.add_argument("--private-key", required=True)
     manifest.add_argument("--out", default="manifest.json")
     manifest.add_argument("--publish-dir", help="write packages (or their parts) + manifest into a static publish directory")

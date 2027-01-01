@@ -1,4 +1,4 @@
-"""OTA manifest signature, Netlify check/download and LAN download tests."""
+"""OTA manifest signature, primary/fallback source and LAN download tests."""
 
 from __future__ import annotations
 
@@ -278,6 +278,11 @@ def test_manifest_signature_and_validation():
         validate_manifest_url("http://ilock-test.netlify.app/manifest.json")
     assert caught.value.code == "insecure_manifest_url"
     assert validate_manifest_url("http://127.0.0.1:1234/manifest.json")[0].startswith("http://127.0.0.1")
+    # The release mirror is reached by bare IP without a certificate; the
+    # manifest signature authenticates it, so HTTP is accepted for IP literals.
+    assert validate_manifest_url("http://123.56.69.24/iLock/manifest.json")[1] == (
+        "http", "123.56.69.24", 80)
+    assert validate_manifest_url("http://[::1]:8080/manifest.json")[0].startswith("http://[::1]")
     assert validate_manifest_url("https://ilock-test.netlify.app/manifest.json")[1] == (
         "https", "ilock-test.netlify.app", 443)
 
@@ -318,6 +323,7 @@ def test_ota_check_download_and_lan_package(server):
         config = {
             "enabled": False,
             "manifestUrl": f"{fake.base_url}/manifest.json",
+            "fallbackManifestUrl": "",
             "channel": "stable",
             "intervalMinutes": 10,
             "publicKey": public_key_base64(seed),
@@ -376,6 +382,74 @@ def test_ota_check_download_and_lan_package(server):
         fake.close()
 
 
+def test_ota_uses_fallback_source_when_primary_fails(server):
+    from ilock_server.security import hash_password
+
+    version = "9.9.9"
+    server_bytes = b"PK\x03\x04server-package-9.9.9"
+    client_bytes = b"PK\x03\x04client-package-9.9.9"
+    backup = FakeNetlify({}, {
+        f"/releases/server-{version}.zip": server_bytes,
+        f"/releases/client-{version}.zip": client_bytes,
+    })
+    try:
+        seed = new_seed()
+        backup.manifest = sign_manifest(
+            build_manifest(backup.base_url, version, server_bytes, client_bytes), seed)
+        server.app.state.db.execute(
+            "UPDATE admins SET password_hash = ?", (hash_password("admin-pass"),))
+        r = httpx.post(f"{server.base}/api/auth/login",
+                       json={"username": "admin", "password": "admin-pass"})
+        headers = {"Authorization": f"Bearer {r.json()['token']}"}
+
+        import socket
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        dead_url = f"http://127.0.0.1:{dead_port}/manifest.json"
+        r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
+            "enabled": False,
+            "manifestUrl": dead_url,
+            "fallbackManifestUrl": f"{backup.base_url}/manifest.json",
+            "channel": "stable",
+            "intervalMinutes": 10,
+            "autoApply": False,
+            "publicKey": public_key_base64(seed),
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["ota"]["fallbackManifestUrl"] == f"{backup.base_url}/manifest.json"
+
+        r = httpx.post(f"{server.base}/api/ota/check", headers=headers)
+        assert r.status_code == 200, r.text
+        ota = r.json()["ota"]
+        assert ota["last"]["result"] == "ok"
+        assert ota["manifestSource"] == "fallback"
+        assert ota["updates"]["client"]["available"] is True
+
+        # The verified manifest points at the backup origin, so downloads and
+        # the If-None-Match cache follow that same source.
+        r = httpx.post(f"{server.base}/api/ota/download", headers=headers, json={"target": "client"})
+        assert r.status_code == 200, r.text
+        assert r.json()["ota"]["updates"]["client"]["downloaded"] is True
+        assert r.json()["ota"]["updates"]["client"]["downloadUrl"] == f"/api/updates/client/{version}.zip"
+        r = httpx.post(f"{server.base}/api/ota/check", headers=headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["ota"]["last"]["result"] == "not_modified"
+        assert r.json()["ota"]["manifestSource"] == "fallback"
+
+        # When both sources fail, the error names the backup failure too.
+        r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
+            "fallbackManifestUrl": f"http://127.0.0.1:{dead_port}/backup.json",
+        })
+        assert r.status_code == 200, r.text
+        r = httpx.post(f"{server.base}/api/ota/check", headers=headers)
+        assert r.status_code == 502
+        assert "备用源" in r.json()["detail"]
+    finally:
+        backup.close()
+
+
 def test_client_update_offer_and_authorization(server):
     from ilock_server.security import hash_password
     from tests.test_api import Device
@@ -399,6 +473,7 @@ def test_client_update_offer_and_authorization(server):
         r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
             "enabled": False,
             "manifestUrl": f"{fake.base_url}/manifest.json",
+            "fallbackManifestUrl": "",
             "channel": "stable",
             "intervalMinutes": 10,
             "autoApply": False,
@@ -494,6 +569,7 @@ def test_split_client_artifact_is_verified_and_assembled(server):
         r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
             "enabled": False,
             "manifestUrl": f"{fake.base_url}/manifest.json",
+            "fallbackManifestUrl": "",
             "channel": "stable",
             "intervalMinutes": 10,
             "publicKey": public_key_base64(seed),
@@ -557,6 +633,7 @@ def test_usb_offline_bundle_updates_without_network(server, tmp_path, monkeypatc
     r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
         "enabled": False,
         "manifestUrl": "https://offline.invalid/manifest.json",
+        "fallbackManifestUrl": "",
         "channel": "stable",
         "intervalMinutes": 10,
         "autoApply": False,
@@ -620,6 +697,7 @@ def test_usb_offline_bundle_requires_valid_signature(server, tmp_path, monkeypat
         r = httpx.put(f"{server.base}/api/ota/config", headers=headers, json={
             "enabled": False,
             "manifestUrl": f"{fake.base_url}/manifest.json",
+            "fallbackManifestUrl": "",
             "channel": "stable",
             "intervalMinutes": 10,
             "autoApply": False,
@@ -766,6 +844,7 @@ def test_server_package_stage_apply_and_archive_validation(server, tmp_path):
         config = {
             "enabled": False,
             "manifestUrl": f"{fake.base_url}/manifest.json",
+            "fallbackManifestUrl": "",
             "channel": "stable",
             "intervalMinutes": 10,
             "autoApply": False,
@@ -813,16 +892,39 @@ def test_server_package_stage_apply_and_archive_validation(server, tmp_path):
 
 
 def test_ota_is_enabled_by_default_and_migrated(server, tmp_path):
-    from ilock_server.config import Config
+    from ilock_server.config import (
+        Config,
+        DEFAULT_OTA_FALLBACK_MANIFEST_URL,
+        DEFAULT_OTA_MANIFEST_URL,
+        LEGACY_OTA_MANIFEST_URL,
+    )
     from ilock_server.db import Database
 
-    # A fresh install silently enables OTA out of the box.
+    # A fresh install silently enables OTA out of the box and points at the IP
+    # mirror, with the Netlify site kept as the backup source.
     fresh = Config(Database(tmp_path / "fresh.db"))
     assert bool(fresh.get("ota_enabled")) is True
+    assert fresh.get("ota_manifest_url") == DEFAULT_OTA_MANIFEST_URL
+    assert fresh.get("ota_fallback_manifest_url") == DEFAULT_OTA_FALLBACK_MANIFEST_URL
+
+    # An install still stored on the Netlify URL (and without the new fallback
+    # setting) moves to the mirror but keeps Netlify as the fallback. The
+    # migration happens once, so a later explicit choice is preserved.
+    cfg = server.app.state.cfg
+    server.app.state.db.execute("DELETE FROM settings WHERE key = 'ota_fallback_manifest_url'")
+    cfg.set("ota_manifest_url", LEGACY_OTA_MANIFEST_URL)
+    migrated = Config(server.app.state.db)
+    assert migrated.get("ota_manifest_url") == DEFAULT_OTA_MANIFEST_URL
+    assert migrated.get("ota_fallback_manifest_url") == DEFAULT_OTA_FALLBACK_MANIFEST_URL
+    cfg.set("ota_manifest_url", LEGACY_OTA_MANIFEST_URL)
+    explicit = Config(server.app.state.db)
+    assert explicit.get("ota_manifest_url") == LEGACY_OTA_MANIFEST_URL
+    cfg.set("ota_manifest_url", "https://release.example/manifest.json")
+    custom = Config(server.app.state.db)
+    assert custom.get("ota_manifest_url") == "https://release.example/manifest.json"
 
     # An older install that stored "disabled" is migrated on startup, since
     # there is no admin UI to turn OTA back on.
-    cfg = server.app.state.cfg
     cfg.set("ota_enabled", False)
     assert bool(Config(server.app.state.db).get("ota_enabled")) is True
 

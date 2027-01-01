@@ -145,6 +145,7 @@ class ClientUpdateAuthorizeBody(BaseModel):
 class OtaConfigBody(BaseModel):
     enabled: bool | None = None
     manifestUrl: str | None = Field(default=None, max_length=500)
+    fallbackManifestUrl: str | None = Field(default=None, max_length=500)
     channel: str | None = Field(default=None, max_length=40)
     intervalMinutes: int | None = None
     autoApply: bool | None = None
@@ -2267,7 +2268,7 @@ def create_app(
         return FileResponse(zip_path, media_type="application/zip", filename=CLIENT_ZIP_NAME,
                             headers={"Cache-Control": "no-store"})
 
-    # ----------------------------------------------------------- OTA / Netlify
+    # ------------------------------------------------------------- OTA source
     @app.get("/api/ota/status")
     async def ota_status(session: dict = Depends(require_admin)):
         return {"ok": True, "ota": ota.status()}
@@ -2290,6 +2291,17 @@ def create_app(
             if url != str(cfg.get("ota_manifest_url") or ""):
                 cfg.set("ota_manifest_url", url)
                 changed.append("manifestUrl")
+                source_changed = True
+        if body.fallbackManifestUrl is not None:
+            url = body.fallbackManifestUrl.strip()
+            if url:
+                try:
+                    validate_manifest_url(url)
+                except OtaError as exc:
+                    raise HTTPException(status_code=400, detail=exc.message)
+            if url != str(cfg.get("ota_fallback_manifest_url") or ""):
+                cfg.set("ota_fallback_manifest_url", url)
+                changed.append("fallbackManifestUrl")
                 source_changed = True
         if body.channel is not None:
             channel = body.channel.strip() or "stable"

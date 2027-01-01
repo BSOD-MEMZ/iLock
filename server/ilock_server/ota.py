@@ -1,11 +1,13 @@
-"""Netlify-hosted release manifest checks and verified package cache.
+"""Signed release manifest checks and verified package cache.
 
-The management server treats Netlify as a signed control plane. It fetches a
-small JSON manifest, verifies its Ed25519 signature with an administrator
-configured public key, and (on request) downloads the referenced server/client
-ZIPs into ``data/updates`` after checking size and SHA-256. Student machines
-never contact Netlify directly; the server serves a verified client package
-from its own LAN address (see ``GET /api/updates/client/{version}.zip``).
+The management server treats the static release mirror as a signed control
+plane. It fetches a small JSON manifest from the primary source, falls back to
+the backup source when that fails, verifies the Ed25519 signature with an
+administrator configured public key, and (on request) downloads the referenced
+server/client ZIPs into ``data/updates`` after checking size and SHA-256.
+Student machines never contact the release site directly; the server serves a
+verified client package from its own LAN address (see
+``GET /api/updates/client/{version}.zip``).
 
 Only the manifest check/download half is implemented here. Applying a server
 package needs a stable launcher and version directories and is intentionally
@@ -241,11 +243,21 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def validate_manifest_url(url: str) -> tuple[str, tuple[str, str, int]]:
     """Validate the configured manifest URL and return its pinned origin.
 
-    HTTPS is required. Plain HTTP is only accepted for a loopback address so
-    local development and tests can run a mock Netlify site.
+    HTTPS is required for host names. Plain HTTP is accepted for a bare IP
+    (loopback is used by tests/local development): the main mirror has no
+    registered domain, while the signed manifest still authenticates the
+    releases and pins every artifact URL to that same origin.
     """
     value = str(url or "").strip()
     if not value:
@@ -257,8 +269,9 @@ def validate_manifest_url(url: str) -> tuple[str, tuple[str, str, int]]:
         raise OtaError("invalid_manifest_url", "更新清单地址应以 https:// 开头")
     if parts.fragment:
         raise OtaError("invalid_manifest_url", "更新清单地址不能包含片段")
-    if parts.scheme != "https" and not _is_loopback_host(parts.hostname.lower()):
-        raise OtaError("insecure_manifest_url", "更新清单地址必须使用 HTTPS")
+    host = parts.hostname.lower()
+    if parts.scheme != "https" and not (_is_loopback_host(host) or _is_ip_literal(host)):
+        raise OtaError("insecure_manifest_url", "更新清单地址必须使用 HTTPS（纯 IP 地址除外）")
     return value, _origin(value)
 
 
@@ -1131,6 +1144,7 @@ class OtaManager:
         return {
             "enabled": bool(self.cfg.get("ota_enabled")),
             "manifestUrl": str(self.cfg.get("ota_manifest_url") or ""),
+            "fallbackManifestUrl": str(self.cfg.get("ota_fallback_manifest_url") or ""),
             "channel": str(self.cfg.get("ota_channel") or DEFAULT_CHANNEL),
             "intervalMinutes": int(self.cfg.get("ota_interval_minutes") or DEFAULT_INTERVAL_MINUTES),
             "autoApply": bool(self.cfg.get("ota_auto_apply", True)),
@@ -1208,45 +1222,78 @@ class OtaManager:
                     except OSError:
                         log.warning("offline update bundle at %s could not be read", root)
 
-                url, _origin_value = validate_manifest_url(str(self.cfg.get("ota_manifest_url") or ""))
-                same_source = (
-                    state.get("manifestUrl") == url
-                    and state.get("channel") == channel
-                    and isinstance(state.get("manifest"), dict)
+                sources: list[tuple[str, str]] = []
+                primary_url, _origin_value = validate_manifest_url(
+                    str(self.cfg.get("ota_manifest_url") or "")
                 )
-                etag = str(state.get("etag") or "") if same_source else ""
-                fetched = await asyncio.to_thread(fetch_manifest, url, etag)
-                if fetched is None:
-                    state["checkedAt"] = iso(utcnow())
-                    state["result"] = "not_modified"
-                    state["message"] = "更新清单未变化"
-                    state["manifestUrl"] = url
-                    state["channel"] = channel
-                    state["offlineRoot"] = ""
-                    state["manifestSource"] = "network"
-                    self._save_state(state)
-                    return self.status()
+                sources.append(("network", primary_url))
+                fallback_text = str(self.cfg.get("ota_fallback_manifest_url") or "").strip()
+                if fallback_text:
+                    try:
+                        fallback_url, _fallback_origin = validate_manifest_url(fallback_text)
+                    except OtaError as exc:
+                        log.warning("ignoring invalid fallback manifest URL: %s", exc.message)
+                    else:
+                        if fallback_url != primary_url:
+                            sources.append(("fallback", fallback_url))
 
-                manifest = validate_manifest(
-                    fetched["body"], channel=channel, public_key=public_key, manifest_url=url,
-                )
-                # A signed release may add versions, but must never silently
-                # roll a known release back to an older download.
-                previous = state.get("manifest") if same_source else None
-                _ensure_no_version_regression(previous, manifest)
-                state.update({
-                    "manifestUrl": url,
-                    "channel": channel,
-                    "etag": str(fetched.get("etag") or ""),
-                    "checkedAt": iso(utcnow()),
-                    "result": "ok",
-                    "message": "",
-                    "manifest": manifest,
-                    "offlineRoot": "",
-                    "manifestSource": "network",
-                })
-                self._save_state(state)
-                return self.status()
+                failures: list[tuple[str, OtaError]] = []
+                for index, (source, url) in enumerate(sources):
+                    same_source = (
+                        state.get("manifestUrl") == url
+                        and state.get("channel") == channel
+                        and isinstance(state.get("manifest"), dict)
+                    )
+                    etag = str(state.get("etag") or "") if same_source else ""
+                    try:
+                        fetched = await asyncio.to_thread(fetch_manifest, url, etag)
+                        if fetched is None:
+                            state["checkedAt"] = iso(utcnow())
+                            state["result"] = "not_modified"
+                            state["message"] = "更新清单未变化"
+                            state["manifestUrl"] = url
+                            state["channel"] = channel
+                            state["offlineRoot"] = ""
+                            state["manifestSource"] = source
+                            self._save_state(state)
+                            return self.status()
+
+                        manifest = validate_manifest(
+                            fetched["body"], channel=channel, public_key=public_key,
+                            manifest_url=url,
+                        )
+                        # A signed release may add versions, but must never silently
+                        # roll a known release back to an older download.
+                        previous = state.get("manifest") if same_source else None
+                        _ensure_no_version_regression(previous, manifest)
+                        state.update({
+                            "manifestUrl": url,
+                            "channel": channel,
+                            "etag": str(fetched.get("etag") or ""),
+                            "checkedAt": iso(utcnow()),
+                            "result": "ok",
+                            "message": "",
+                            "manifest": manifest,
+                            "offlineRoot": "",
+                            "manifestSource": source,
+                        })
+                        self._save_state(state)
+                        return self.status()
+                    except OtaError as exc:
+                        failures.append((source, exc))
+                        if index + 1 < len(sources):
+                            log.warning(
+                                "release source %s failed (%s); trying %s",
+                                url, exc.message, sources[index + 1][0],
+                            )
+                            continue
+                        primary_error = failures[0][1]
+                        if len(failures) == 1:
+                            raise
+                        fallback_error = failures[-1][1]
+                        combined = f"{primary_error.message}；备用源：{fallback_error.message}"
+                        log.warning("all release sources failed: %s", combined)
+                        raise OtaError(primary_error.code, combined, primary_error.status_code) from exc
             except OtaError as exc:
                 self._error_state(state, exc)
                 raise

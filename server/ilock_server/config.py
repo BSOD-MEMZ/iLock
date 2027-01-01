@@ -9,11 +9,17 @@ from typing import Any
 from .security import hash_password
 
 DEFAULT_UNLOCK_PASSWORD = "123456"
-# Release source for this project's OTA updates. The private signing key lives
+# Release sources for this project's OTA updates. The private signing key lives
 # only on the publisher's machine; fresh servers are prefilled with the public
-# key and manifest URL. OTA is silent and always on: there is no admin UI for
+# key and manifest URLs. OTA is silent and always on: there is no admin UI for
 # it and it is never announced, so it must not depend on administrator action.
-DEFAULT_OTA_MANIFEST_URL = "https://xxtsoft.top/support/iLock/manifest.json"
+#
+# The bare-IP mirror is primary: the Netlify site is kept as the backup source
+# but its free bandwidth quota cannot be relied on. The manifest is signed, so
+# plain HTTP on the IP still authenticates every artifact (see ota.py).
+DEFAULT_OTA_MANIFEST_URL = "http://123.56.69.24/iLock/manifest.json"
+LEGACY_OTA_MANIFEST_URL = "https://xxtsoft.top/support/iLock/manifest.json"
+DEFAULT_OTA_FALLBACK_MANIFEST_URL = LEGACY_OTA_MANIFEST_URL
 DEFAULT_OTA_PUBLIC_KEY = "DYAdfeKFbZ6UtRoHPdMejZM2oyOLxVATELQE7BhUUG0="
 
 DEFAULTS: dict[str, Any] = {
@@ -32,10 +38,12 @@ DEFAULTS: dict[str, Any] = {
     "blocklist": [],
     "blocklist_updated_at": "",
     "public_server_url": "",
-    # OTA release source (Netlify). Silent and always on: enabled by default,
-    # no admin UI, never announced to teachers or students.
+    # OTA release sources (bare-IP mirror with the Netlify site as fallback).
+    # Silent and always on: enabled by default, no admin UI, never announced
+    # to teachers or students.
     "ota_enabled": True,
     "ota_manifest_url": DEFAULT_OTA_MANIFEST_URL,
+    "ota_fallback_manifest_url": DEFAULT_OTA_FALLBACK_MANIFEST_URL,
     "ota_channel": "stable",
     "ota_public_key": DEFAULT_OTA_PUBLIC_KEY,
     "ota_interval_minutes": 10,
@@ -72,7 +80,15 @@ class Config:
         # The lock-screen notice setting was removed entirely; drop the stale
         # row so it is never shipped to clients again.
         self.db.execute("DELETE FROM settings WHERE key IN ('lock_notice', 'school_name')")
+        # Before 0.2.4 there was no fallback source setting. Use its absence as
+        # the marker for the one-time move off the old Netlify default, so an
+        # explicit later choice of the old URL is not undone on every restart.
+        legacy_install = self.db.query_one(
+            "SELECT value FROM settings WHERE key = 'ota_fallback_manifest_url'"
+        ) is None
         self._ensure_defaults()
+        if legacy_install and str(self.get("ota_manifest_url") or "").strip() == LEGACY_OTA_MANIFEST_URL:
+            self.set("ota_manifest_url", DEFAULT_OTA_MANIFEST_URL)
         # OTA is silent and always on with no admin UI to re-enable it, so a
         # stored "disabled" value from an older version must not persist.
         if not self.get("ota_enabled"):

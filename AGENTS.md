@@ -44,7 +44,7 @@
 - 界面截图：`cd tools/ui; npm run shots -- --only=admin,settings`（需要 Edge 和运行中的服务端）
 - 原生卸载/更新服务编译：`cd client/service; powershell -ExecutionPolicy Bypass -File build.ps1`
 - 管理端启动器/安装包：`cd server; powershell -ExecutionPolicy Bypass -File scripts\pack.ps1`（重新编译 `iLockServerLauncher.exe`，生成 `server/dist/iLockServerSetup.exe`、`server/dist/iLockServer-<version>.zip`，内置便携 Python）
-- OTA 发布（签名并写入 `D:\Dev\xxt85web\support\iLock`）：`powershell -ExecutionPolicy Bypass -File tools\release\publish.ps1`；签名私钥默认在 `%USERPROFILE%\.ilock\release-private-key.pem`
+- OTA 发布（签名并上传 ECS 主源 `http://123.56.69.24/iLock`，同时写入 `D:\Dev\xxt85web\support\iLock` 的 Netlify 备用清单）：`powershell -ExecutionPolicy Bypass -File tools\release\publish.ps1`；签名私钥默认在 `%USERPROFILE%\.ilock\release-private-key.pem`（本机也接受 `D:\release-private-key.pem`），ECS SSH 私钥默认在 `D:\Misc\key.pem`；只验证签名/分卷而不上传用 `-SkipEcs`
 
 ## 打包交付
 

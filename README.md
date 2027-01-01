@@ -42,7 +42,7 @@
 | 全局壁纸与个性化策略 | 管理员可在「系统设置」上传全局锁屏壁纸（学生端强制使用，移除后恢复各自选择），并开启「锁定学生个性化功能」以禁用学生端的壁纸、主题、虚化/压暗与锁屏组件编辑；「系统设置」按 基础 / 锁屏与个性化 / 实时画面 / 用户数据 分页 |
 | 学生端安装 | 管理面板提供单文件安装程序 `iLockSetup.exe`（Inno Setup），欢迎页可填写机器名称和服务器 IP（IP 留空则通过局域网 UDP 自动发现），随后写入 `bootstrap.json` 并加入集控；安装器写入开机自启动、开始菜单、桌面快捷方式与卸载项。旧的 `install.ps1` / `install.cmd` 仍作为全自动兜底保留 |
 | 管理端安装 | `server/scripts/pack.ps1` 生成 `iLockServerSetup.exe`（Inno Setup）：安装向导允许选择安装目录、阅读并同意 EULA、选择桌面快捷方式，内置便携 Python 与 iLock 服务端，注册 LocalSystem 的 `iLockServer` 开机自启服务，创建开始菜单「iLock 管理面板」快捷方式（`http://127.0.0.1:8000/`），并放行 TCP 8000 / UDP 47800 防火墙端口 |
-| 版本更新（OTA） | 完全静默、默认启用：管理面板没有任何更新入口，也不会出现更新相关通知。服务端按检查间隔自动验签、下载并校验签名清单中的服务端/学生端包；`iLockServerLauncher.exe` 负责版本目录的自动切换、健康检查与失败回滚，学生在未锁定且无设置/消息窗口时由静默更新器切换版本，新版本连不回服务器会自动回滚。学生端包只通过服务端局域网地址分发，不直接访问 Netlify |
+| 版本更新（OTA） | 完全静默、默认启用：管理面板没有任何更新入口，也不会出现更新相关通知。服务端按检查间隔从主发布源（`http://123.56.69.24/iLock/manifest.json`）拉取签名清单，失败时回退到 Netlify 备用源，自动验签、下载并校验服务端/学生端包；`iLockServerLauncher.exe` 负责版本目录的自动切换、健康检查与失败回滚，学生在未锁定且无设置/消息窗口时由静默更新器切换版本，新版本连不回服务器会自动回滚。学生端包只通过服务端局域网地址分发，不直接访问发布源 |
 | 远程卸载 | 管理端可在设备侧栏、设备详情或批量栏对在线学生机执行「卸载学生端」。按机器安装的客户端由 LocalSystem 的 `iLockService` 验证服务器一次性授权后清理并调用 Inno 卸载器；按用户安装的客户端由代理启动当前用户清理器。程序、服务、开机启动、快捷方式、卸载项与本机数据都会被清理，离线设备不会执行 |
 | 退出与卸载保护 | 学生右键托盘「退出 iLock」或从控制面板卸载时，必须输入当前锁屏密码；在线校验通过后服务端写入不可忽略的 `client_exit` / `client_uninstall` 通知（实时 toast、未读徽标、通知中心，页面隐藏时还尝试系统桌面通知）。离线时，已缓存服务端离线校验器的设备可用当前解锁密码本地校验（不产生服务端通知）；从未同步过校验器的已纳管设备离线时不予放行 |
 | 首次使用向导 | 管理端首次登录自动打开全屏使用向导（之后可从右上角用户菜单「使用向导」重看）；欢迎页沿用 PixelMusic 的 Compose SetupScreen 布局语言（标题/测试版胶囊、双层动态正弦波和随步骤形变旋转的扩展 FAB 底栏），插画为 iLock 原创的「教师控制台锁定学生机」矢量场景；向导含「导入用户数据」页（对照 PixelMusic 的备份恢复页），之后用逐步卡片教老师安装学生端、设置解锁密码、新建计划和日常使用 |
@@ -63,7 +63,7 @@ ilock/
 │  │  ├─ lock_state.py         手动覆盖 + 计划 → 最终锁定状态
 │  │  ├─ blocklist.py          域名规则规范化与匹配
 │  │  ├─ discovery.py          局域网 UDP 发现应答（47800）与服务端实例 ID
-│  │  ├─ ota.py                Netlify 清单验签/分卷下载、服务端包暂存与切换请求
+│  │  ├─ ota.py                OTA 清单验签/主备源回退/分卷下载、服务端包暂存与切换请求
 │  │  ├─ uninstall.ps1         密码校验 + 通知服务端的卸载脚本（含 -GateOnly 模式）
 │  │  ├─ config.py / db.py     设置与 SQLite 封装
 │  │  ├─ security.py           密码哈希（PBKDF2）、令牌
@@ -434,13 +434,14 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 
 ## OTA 更新（服务端自动切换/回滚、学生端静默更新）
 
-服务端把静态站点上的 **Ed25519 签名清单**作为发布源。新安装默认预填清单地址
-`https://xxtsoft.top/support/iLock/manifest.json` 和本项目公钥（见
-`server/ilock_server/config.py`）。OTA 是**静默且默认启用**的：没有管理界面入口，
+服务端把静态站点上的 **Ed25519 签名清单**作为发布源，主源是 `http://123.56.69.24/iLock/manifest.json`，
+备用源是 `https://xxtsoft.top/support/iLock/manifest.json`；新安装默认预填这两个地址和本项目公钥
+（见 `server/ilock_server/config.py`）。主源服务器没有可用的备案域名，只能用裸 IP 提供访问，因此主源是 HTTP；清单签名与
+包 SHA-256 仍会强制校验，所以能证明发布内容没有被改动。OTA 是**静默且默认启用**的：没有管理界面入口，
 也没有任何面向管理员或学生的更新提示（升级安装时旧的 `ota_enabled=false` 会在启动
 时自动迁移为启用）。服务端按检查间隔自动执行：
 
-1. 拉取清单、验签并按 `If-None-Match` 缓存；
+1. 从主源拉取清单（主源失败时尝试备用源），验签并按 `If-None-Match` 缓存；
 2. 自动下载服务端/学生端包到 `data/updates`，逐段和整体校验 SHA-256；
 3. 把服务端包安全解压到 `releases\<version>\app`，写 `data\update\apply.json`；
 4. `iLockServerLauncher.exe`（注册为 `iLockServer` 服务）停止旧服务端进程，原子切换
@@ -468,7 +469,7 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 运维 API（仅管理员令牌调用，界面上没有入口）：
 
 - `GET /api/ota/status` — 当前/可用版本、缓存、启动器状态和最近切换结果
-- `PUT /api/ota/config` — 清单地址 / 通道 / 检查间隔 / 自动应用 / 发布公钥
+- `PUT /api/ota/config` — 主清单地址 / 备用清单地址 / 通道 / 检查间隔 / 自动应用 / 发布公钥
 - `POST /api/ota/check` — 立即拉取并验签
 - `POST /api/ota/download` — `{"target":"server"|"client"}`，校验后写入 `data/updates`
 - `POST /api/ota/stage` / `POST /api/ota/apply` — 手动暂存/切换服务端更新
@@ -477,16 +478,37 @@ server\.venv\Scripts\python.exe tools\sim\loadtest.py --scenario scale --devices
 
 ### 无外网 / U 盘离线 OTA
 
-发布源不可用（例如 Netlify 额度用尽）时，仍可把已签名的发布目录带过去：
+主源和备用源都不可用（例如主源服务器维护、Netlify 额度用尽）时，仍可把已签名的发布目录带过去：
 
-1. 在发布机执行 `tools\release\publish.ps1 -PublishDir <U盘>\iLockUpdate`（仍用默认的
-   `-BaseUrl`，清单签名不变）。
+1. 在发布机执行 `tools\release\publish.ps1 -SkipEcs -PublishDir <U盘>\iLockUpdate`。
+   清单里的 URL 仍指向 IP 源；离线包按文件名取文件，因此 U 盘更新不访问网络。
 2. 把 U 盘插到管理端服务器上。服务端每 5 秒检查各盘符根目录的
    `<盘符>:\iLockUpdate\manifest.json`；发现新的签名清单后自动按原有流程验签、校验
    SHA-256、缓存并应用服务端包，同时缓存学生端包并通过局域网分发。
 3. 更新完成后拔掉 U 盘即可。U 盘里只需 `manifest.json` 和同目录下的
    `server-*.zip`、`client-*.zip`（或分卷 `.partN`），布局与 `publish.ps1` 输出一致。
    无效签名、损坏文件或被篡改的分卷都会被拒绝。
+
+
+### 已有服务端切换到 IP 源
+
+0.2.4 之前的服务端仍把 Netlify 当主源；Netlify 额度用尽时它拉不到 0.2.4 的清单，
+因此无法自己完成迁移。已有服务端任选一种方式切换一次，之后就能自动升级：
+
+1. 运行新的 `server/dist/iLockServerSetup.exe` 覆盖安装（保留 `data`）。0.2.4 启动时把
+   旧的 Netlify 默认地址迁到 IP 主源，并保留 Netlify 作为备用源。
+2. 用管理员令牌调用一次 `PUT /api/ota/config`，只改主源地址：
+
+   ```powershell
+   $login = Invoke-RestMethod -Method Post http://<服务端>:8000/api/auth/login `
+     -ContentType 'application/json' -Body '{"username":"admin","password":"<密码>"}'
+   Invoke-RestMethod -Method Put http://<服务端>:8000/api/ota/config `
+     -Headers @{ Authorization = "Bearer $($login.token)" } -ContentType 'application/json' `
+     -Body '{"manifestUrl":"http://123.56.69.24/iLock/manifest.json"}'
+   ```
+
+   服务端下次检查（默认 10 分钟）会从 IP 源拉到 0.2.4 并自动升级；升级后备用源也会生效。
+3. 按上一节做一次 U 盘离线包，插到服务端。旧版完成升级后同样会迁移到 IP 源。
 
 
 ### 发布一次更新
@@ -503,22 +525,34 @@ Ed25519 签名 Base64 放在 `signature`。清单结构见 [docs/ota.md](docs/ot
    cd ..\server; powershell -ExecutionPolicy Bypass -File scripts\pack.ps1
    ```
 
-3. 签名并发布到网站仓库目录（默认 `D:\Dev\xxt85web\support\iLock`）：
+3. 签名并发布到 IP 主源，同时把 Netlify 备用清单写到网站仓库目录：
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File tools\release\publish.ps1
    ```
 
-   发布脚本读取 `%USERPROFILE%\.ilock\release-private-key.pem`（可用
-   `ILOCK_RELEASE_KEY` 覆盖），写入 `manifest.json`、`server-<版本>.zip` 与
-   `client-<版本>.zip`。GitHub 拒绝超过 100 MiB 的单文件，因此学生端 ZIP（当前约
-   148 MiB）会被自动拆成 `.part1`、`.part2` 等分卷；清单的 `parts` 字段和签名会
-   固定每个分卷的 SHA-256，服务端下载后逐段校验再拼接成完整 ZIP。
-   想先验证签名与分卷流程而不动正式目录时，可传 `-PublishDir <临时目录>` 配合
-   `-PrivateKey <临时密钥>` 和 `-BaseUrl`；临时密钥签出的清单不能发布到正式目录。
+   默认会生成两份独立签名的清单：主清单的包 URL 指向 `http://123.56.69.24/iLock`，
+   备用清单指向 `https://xxtsoft.top/support/iLock`，两边使用同一组包文件。
+   主源通过 SSH 发布：先上传到站根目录的临时目录，在校验包文件与清单之后原子切换
+   `manifest.json`，删除旧版分卷，并通过 HTTP 回读清单逐字节比对。脚本还会用服务端
+   内置的生产公钥验证私钥，临时密钥生成的清单会被拒绝上传。
 
-4. 在 `xxt85web` 仓库提交并 push `support/iLock/`，Netlify 部署后服务端下次检查即生效。
-   第一次使用前需生成一次签名密钥：
+   需要的本机文件：
+
+   - 发布私钥：`%USERPROFILE%\.ilock\release-private-key.pem`（也可放在
+     `D:\release-private-key.pem`）；可用 `ILOCK_RELEASE_KEY` / `-PrivateKey` 覆盖。
+   - ECS SSH 私钥：`D:\Misc\key.pem`；可用 `ILOCK_OTA_KEY` / `-EcsKey` 覆盖。
+
+   备用清单、`server-<版本>.zip` 与 `client-<版本>.zip` 仍写入
+   `D:\Dev\xxt85web\support\iLock`。GitHub 拒绝超过 100 MiB 的单文件，因此学生端 ZIP
+   （当前约 148 MiB）会被自动拆成 `.part1`、`.part2` 等分卷；清单的 `parts` 字段和签名
+   固定每个分卷的 SHA-256，服务端下载后逐段校验再拼接成完整 ZIP。
+
+   想先验证签名与分卷流程而不发布到正式位置时，传 `-SkipEcs -PublishDir <临时目录>`
+   配合 `-PrivateKey <临时密钥>` 和 `-BaseUrl`；临时密钥签出的清单不能发布到正式目录。
+
+4. 在 `xxt85web` 仓库提交并 push `support/iLock/`，Netlify 额度恢复后备用源才会生效；
+   主源在上一步已经即时生效。第一次使用前需生成一次签名密钥：
 
    ```powershell
    server\.venv\Scripts\python.exe tools\release\make_manifest.py keygen `
@@ -547,6 +581,7 @@ Ed25519 签名 Base64 放在 `signature`。清单结构见 [docs/ota.md](docs/ot
 - OTA 的版本目录与切换从 0.2.0 才开始存在：0.1.0 服务端/学生端不能由 OTA 自己升级到本版本，需要先运行一次新的 `iLockServerSetup.exe` / `iLockSetup.exe`。稳定根目录的启动器、更新器、`iLockService.exe` 与便携 Python runtime 也只在安装器中更新，不随 OTA 版本切换而替换。
 - 服务端 OTA 包与安装器共享便携 Python runtime：新版本若新增 Python 依赖，必须随安装器发布（OTA 切换后可能因缺少依赖被回滚）。
 - 自动应用服务端更新会重启服务端并短暂断开所有学生机连接；OTA 静默运行、没有界面开关，如需人工介入可用 `PUT /api/ota/config` 关闭 `autoApply` 后走下载/暂存/应用的运维 API。
+- OTA 主源是裸 IP 的 HTTP（备用源 Netlify 为 HTTPS）。清单与包仍强制验证 Ed25519 签名和 SHA-256，但能阻断网络的人可以让服务端更新失败，或重放旧清单（无法伪造新包）。需要抗重放或更高可用性时，应给发布源配置已备案域名和 HTTPS，再把 `ota_manifest_url` 改成域名地址。
 - 学生端静默更新的健康检查依赖新版本在 90 秒内连回服务端；服务器不可达时更新会回滚并在下一版推出前不再自动尝试同一版本。按用户安装且没有 `iLockService` 的客户端只能更新当前用户可写的安装目录。
 - 管理端安装包内置 `server/.venv` 的 site-packages 与基础 Python 运行时，体积较大；未配置 `ILOCK_SIGN_THUMBPRINT` 时 `iLockServerSetup.exe` 与 `iLockServerLauncher.exe` 未做 Authenticode 签名。
 - 离线密码校验（解锁、设置页连接校验、托盘退出、本地卸载）使用 `state.json` 中受 DPAPI 保护的 `offlineUnlock`。该缓存只在成功收到服务端 `welcome`/`config` 后写入；从旧版本升级后尚未重新连接过服务器的已纳管设备没有这份缓存，离线时无法完成这些操作，需要先连接服务器。在线校验被服务端拒绝（密码错误、设备被禁用等）时不会退回离线校验；离线校验不会产生 `client_exit` / `client_uninstall` 服务端通知。从未连接过服务器的设备尚未纳管，可直接退出/卸载。

@@ -543,6 +543,9 @@ Ed25519 签名 Base64 放在 `signature`。清单结构见 [docs/ota.md](docs/ot
      `D:\release-private-key.pem`）；可用 `ILOCK_RELEASE_KEY` / `-PrivateKey` 覆盖。
    - ECS SSH 私钥：`D:\Misc\key.pem`；可用 `ILOCK_OTA_KEY` / `-EcsKey` 覆盖。
 
+   主源由 `123.56.69.24` 的 nginx 提供，站点配置保存在 `tools/release/nginx-ota.conf`
+   （部署到 `/etc/nginx/conf.d/ilock-ota.conf`，文件目录为 `/var/www/ilock-ota/iLock`）。
+
    备用清单、`server-<版本>.zip` 与 `client-<版本>.zip` 仍写入
    `D:\Dev\xxt85web\support\iLock`。GitHub 拒绝超过 100 MiB 的单文件，因此学生端 ZIP
    （当前约 148 MiB）会被自动拆成 `.part1`、`.part2` 等分卷；清单的 `parts` 字段和签名

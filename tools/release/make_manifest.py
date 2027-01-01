@@ -6,7 +6,7 @@ tool has no extra dependencies (the server venv works as-is):
     server\\.venv\\Scripts\\python.exe tools\\release\\make_manifest.py keygen
 
     server\\.venv\\Scripts\\python.exe tools\\release\\make_manifest.py manifest \\
-      --server server\\dist\\iLockServer-0.2.3.zip \\
+      --server server\\dist\\iLockServer-0.2.4.zip \\
       --client client\\dist\\iLockClient-win32-x64.zip \\
       --base-url http://123.56.69.24/iLock \\
       --private-key %USERPROFILE%\\.ilock\\release-private-key.pem \\
